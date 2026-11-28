@@ -12,31 +12,42 @@ const names=q=>aliases.find(a=>a.some(x=>norm(x)===norm(q)))||[q];
 const railNames=W.VoyageBTSNetwork?.unique||[];
 function labels(s){
  const [name,lat,lon,zh,en,th]=s;
- const a=aliases.find(x=>x.some(v=>norm(v)===norm(name)||norm(v)===norm(th)||norm(v)===norm(en)));
- const r=railNames.find(x=>[x.en,x.th,x.zh].some(v=>norm(v)===norm(name)));
- return {name,lat,lon,zh:zh||a?.[0]||r?.zh||"",en:en||a?.[1]||r?.en||(!/[\u0E00-\u0E7F]/.test(name)?name:""),local:th||a?.[2]||r?.th||(/[\u0E00-\u0E7F]/.test(name)?name:"")};
+ const parts=String(name||"").split(";").map(x=>x.trim()).filter(Boolean),thai=parts.find(x=>/[\u0E00-\u0E7F]/.test(x)),eng=parts.find(x=>/[A-Za-z]/.test(x)&&!/[\u0E00-\u0E7F]/.test(x));
+ const ns=[name,th,en,thai,eng].filter(Boolean).map(norm);
+ const a=aliases.find(x=>x.some(v=>ns.includes(norm(v))));
+ const r=railNames.find(x=>[x.en,x.th,x.zh].some(v=>ns.includes(norm(v))));
+ return {name,lat,lon,zh:zh||a?.[0]||r?.zh||"",en:en||eng||a?.[1]||r?.en||"",local:th||thai||a?.[2]||r?.th||""};
 }
-function display(p){return [...new Set([p.zh,p.en,p.local,p.name].filter(Boolean))].join(" · ")+(!p.zh?"（中文未收錄）":"")+(!p.local?"（泰文未收錄）":"")}
+function display(p){return [...new Set([p.zh,p.en,p.local,...String(p.name||"").split(";").map(x=>x.trim())].filter(Boolean))].join(" · ")+(!p.zh?"（中文未收錄）":"")+(!p.local?"（泰文未收錄）":"")}
 function nearby(data,p,radius=800){return data.stops.map((s,i)=>({i,m:hav(p,{lat:s[1],lon:s[2]})})).filter(s=>s.m<=radius).sort((a,b)=>a.m-b.m)}
+const urbanOperator=p=>/Bangkok Mass Transit Authority|Thai Smile Bus|Bangkok Metropolitan Administration|Krungthep Thanakom|Property Management of Chulalongkorn University|องค์การขนส่งมวลชนกรุงเทพ|ไทย สมายล์ บัส|กรุงเทพมหานคร/i.test(p[2]||"");
 function routeStatic(data,a,b,radius=800){
- const start=new Map(nearby(data,a,radius).map(x=>[x.i,x.m])),end=new Map(nearby(data,b,radius).map(x=>[x.i,x.m]));
- if(!start.size||!end.size)return {routes:[],nearStart:start.size,nearEnd:end.size};
- const ps=data.patterns,from=[],to=[],direct=[],maxLegs=2;
- const leg=(p,i,j)=>{const ss=p[3].slice(i,j+1).map(v=>labels(data.stops[v[0]]));return {mode:"BUS",line:p[0],operator:p[2],headsign:p[1]||data.stops[p[3].at(-1)[0]][0],directionVerified:true,headsignIsTerminal:!p[1],stations:ss,sequenceComplete:true,stationCount:j-i,duration:0}};
- const make=(legs,walkA,walkB)=>({kind:"otp-th-static",country:"TH",origin:a,destination:b,legs,transfers:legs.length-1,minutes:null,walkA,walkB,source:data.source,label:"OTP 官方靜態站序（非當日班表）",requestedAt:data.generated,validThrough:data.validThrough,score:walkA+walkB+legs.reduce((n,l)=>n+l.stationCount*70,0)+(legs.length-1)*550});
+ const ps=data.patterns.filter(urbanOperator),used=new Set();for(const p of ps)for(const v of p[3])used.add(v[0]);
+ const start=new Map(nearby(data,a,radius).filter(x=>used.has(x.i)).map(x=>[x.i,x.m])),end=new Map(nearby(data,b,radius).filter(x=>used.has(x.i)).map(x=>[x.i,x.m]));
+ const meta={routes:[],nearStart:start.size,nearEnd:end.size,urbanPatterns:ps.length,urbanStops:used.size};
+ if(!start.size||!end.size)return meta;
+ const from=[],to=[],direct=[];
+ const leg=(p,i,j)=>({mode:"BUS",line:p[0],operator:p[2],headsign:p[1]||data.stops[p[3].at(-1)[0]][0],directionVerified:true,headsignIsTerminal:!p[1],stations:p[3].slice(i,j+1).map(v=>labels(data.stops[v[0]])),sequenceComplete:true,stationCount:j-i,duration:0});
+ const cost=(dist,i,j)=>dist+70*(j-i);
+ const make=(parts,walkA,walkB,score)=>({kind:"otp-th-static",country:"TH",origin:a,destination:b,legs:parts.map(([p,i,j])=>leg(p,i,j)),transfers:parts.length-1,minutes:null,walkA,walkB,source:data.source,label:"OTP 官方靜態站序（非當日班表）",requestedAt:data.generated,validThrough:data.validThrough,score});
+ const bestPush=(arr,x)=>{arr.push(x);arr.sort((a,b)=>a.score-b.score);if(arr.length>4)arr.length=4};
  for(const p of ps){const seq=p[3],starts=[],ends=[];for(let i=0;i<seq.length;i++){const [s,pick,drop]=seq[i];if(pick&&start.has(s))starts.push(i);if(drop&&end.has(s))ends.push(i)}
   if(starts.length)from.push([p,starts]);if(ends.length)to.push([p,ends]);
-  for(const i of starts)for(const j of ends)if(j>i&&seq[i][0]!==seq[j][0])direct.push(make([leg(p,i,j)],start.get(seq[i][0]),end.get(seq[j][0])));
+  for(const i of starts)for(const j of ends)if(j>i&&seq[i][0]!==seq[j][0]){const wa=start.get(seq[i][0]),wb=end.get(seq[j][0]);bestPush(direct,{parts:[[p,i,j]],wa,wb,score:cost(wa+wb,i,j)})}
  }
- const candidates=direct;
+ let candidates=direct;
  if(!direct.length){
- // One transfer at the same official stop ID only; no guessed crossing or reverse-direction boarding.
- const incoming=new Map();
- for(const [p,indices] of to)for(const j of indices)for(let k=0;k<j;k++){const [s,pick]=p[3][k];if(!pick)continue;let arr=incoming.get(s);if(!arr)incoming.set(s,arr=[]);arr.push([p,k,j])}
- for(const [p,indices] of from)for(const i of indices)for(let j=i+1;j<p[3].length;j++){const [s,,drop]=p[3][j];if(!drop)continue;for(const [q,k,l] of incoming.get(s)||[]){if(p===q||p[0]===q[0]&&p[2]===q[2])continue;const score=start.get(p[3][i][0])+end.get(q[3][l][0])+70*(j-i+l-k)+550;if(candidates.length>40&&score>candidates.reduce((m,x)=>Math.min(m,x.score),Infinity)+1500)continue;candidates.push(make([leg(p,i,j),leg(q,k,l)],start.get(p[3][i][0]),end.get(q[3][l][0])));if(candidates.length>150){candidates.sort((a,b)=>a.score-b.score);candidates.length=50}}}
+  const outgoing=new Map(),incoming=new Map(),service=p=>p[2]+"|"+p[0];
+  const keep=(map,stop,x)=>{let by=map.get(stop);if(!by)map.set(stop,by=new Map());const key=service(x.p),old=by.get(key);if(!old||x.score<old.score)by.set(key,x)};
+  for(const [p,indices] of from)for(const i of indices){const wa=start.get(p[3][i][0]);for(let j=i+1;j<p[3].length;j++){const [s,,drop]=p[3][j];if(drop)keep(outgoing,s,{p,i,j,wa,score:cost(wa,i,j)})}}
+  for(const [p,indices] of to)for(const j of indices){const wb=end.get(p[3][j][0]);for(let i=0;i<j;i++){const [s,pick]=p[3][i];if(pick)keep(incoming,s,{p,i,j,wb,score:cost(wb,i,j)})}}
+  for(const [stop,left] of outgoing){const right=incoming.get(stop);if(!right)continue;
+   const la=[...left.values()].sort((a,b)=>a.score-b.score).slice(0,4),ra=[...right.values()].sort((a,b)=>a.score-b.score).slice(0,4);
+   for(const x of la)for(const y of ra){if(service(x.p)===service(y.p))continue;bestPush(candidates,{parts:[[x.p,x.i,x.j],[y.p,y.i,y.j]],wa:x.wa,wb:y.wb,score:x.score+y.score+550})}
+  }
  }
- const seen=new Set();const routes=candidates.sort((a,b)=>a.score-b.score).filter(r=>{const k=r.legs.map(l=>[l.operator,l.line,l.headsign, ...[l.stations[0],l.stations.at(-1)].map(x=>[norm(x.name),x.lat.toFixed(4),x.lon.toFixed(4)].join(":"))].join("|")).join(";");if(seen.has(k))return false;seen.add(k);return true}).slice(0,4);
- return {routes,nearStart:start.size,nearEnd:end.size};
+ const seen=new Set();meta.routes=candidates.map(x=>make(x.parts,x.wa,x.wb,x.score)).filter(r=>{const k=r.legs.map(l=>[l.operator,l.line,l.headsign,l.stations[0].name,l.stations.at(-1).name].join("|")).join(";");if(seen.has(k))return false;seen.add(k);return true});
+ return meta;
 }
 async function request(url,fetcher=fetch){const c=new AbortController(),timer=setTimeout(()=>c.abort(),18000);try{const res=await fetcher(url,{signal:c.signal,credentials:"omit",headers:{Accept:"application/json"}});if(!res.ok)throw Error("資料來源 HTTP "+res.status);return await res.json()}finally{clearTimeout(timer)}}
 let networkPromise;
@@ -101,7 +112,7 @@ function present(r,meta){
 }
 async function search(){
  let token=++generation;const b=section.querySelector("[data-th-integrated]");if(b)b.disabled=true;const t=trip();
- try{for(let i=0;i<2;i++){if(!state[i]||state[i].tripId!==t.id||state[i].text!==fields[i].value){const p=fromText(fields[i].value);if(p&&metro(p)){set(i,{...p,name:fields[i].value});}else{await choose(i);show("請先從候選地點選擇正確位置，再按查詢。");return}}}
+ try{for(let i=0;i<2;i++){if(!state[i]||state[i].tripId!==t.id||state[i].text!==fields[i].value){const p=fromText(fields[i].value);if(p&&metro(p)){set(i,{...p,name:fields[i].value});}else{await choose(i);if(active()&&trip().id===t.id&&token===generation)show("請先從候選地點選擇正確位置，再按查詢。");return}}}
  const a=state[0],z=state[1];if(hav(a,z)<100){show("兩地距離太近，請確認地點");return}
  const now=generation;token=now;show("正在搜尋附近公車站及正確停靠方向…");let d;try{d=await network()}catch{}
  if(!active()||now!==generation||trip().id!==t.id)return;
