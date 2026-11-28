@@ -9,7 +9,7 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
  const current=s=>!closed&&active===s&&generation===s.gen;
  const stop=()=>{const s=active;active=null;if(s){s.progress?.close();s.adapter?.close()}};
  const fail=(s,error)=>{if(current(s)){stop();onError(String(error?.message||error||"CHAT_TIMELINE_ERROR"))}};
- function state(){const s=active;return {ready:!!s?.received,hasOlder:s?.hasOlder??true,gap:s?.coverage?.state().gap??true,confirmed:s?.progress?.state().confirmed??null}};
+ function state(){const s=active;return {ready:!!s?.received,hasOlder:s?.hasOlder??true,gap:s?.coverage?.state().gap??true,confirmed:s?.confirmed??null}};
  function ingest(s,rows,hasOlder){
   if(!current(s))return;
   if(!Array.isArray(rows)||typeof hasOlder!=="boolean")throw Error("CHAT_TIMELINE_PAGE");
@@ -24,11 +24,11 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
   starting=true;stop();const s={gen:++generation,received:false,hasOlder:true,loading:false};active=s;
   try{
    const cursor=await readConfirmed();if(!current(s))return false;
-   s.coverage=createCoverage({uid,readCursor:cursor,maxRows});
+   s.confirmed=cursor;s.coverage=createCoverage({uid,readCursor:cursor,maxRows});
    s.progress=createReadProgress({initial:cursor,write:async attempted=>{
     if(!current(s)||!foreground())throw Error("CHAT_READ_PAUSED");
     const ack=await writeReceipt(attempted);
-    if(current(s)){s.coverage.confirm(ack);onChange({...state(),confirmed:ack})}
+    if(current(s)){s.coverage.confirm(ack);s.confirmed=ack;onChange(state())}
     return ack;
    }});
    s.adapter=await createAdapter();if(!current(s)){s.adapter?.close();return false}
