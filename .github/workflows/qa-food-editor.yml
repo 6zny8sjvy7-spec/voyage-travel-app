@@ -1,10 +1,11 @@
 name: VOYAGE food editor browser QA
 on:
   push:
-    branches: [main]
+    branches: [main, qa/food-links-area]
     paths:
       - 'index.html'
       - 'ops/qa/food-editor-browser.mjs'
+      - 'ops/qa/food-links-area-browser.mjs'
       - '.github/workflows/qa-food-editor.yml'
   workflow_dispatch:
 permissions:
@@ -25,4 +26,6 @@ jobs:
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
           npx playwright install --with-deps chromium webkit
       - name: Test exact production food-editor source against synthetic data
-        run: node ops/qa/food-editor-browser.mjs
+        run: |
+          node ops/qa/food-editor-browser.mjs
+          node ops/qa/food-links-area-browser.mjs
