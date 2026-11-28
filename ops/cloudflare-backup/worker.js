@@ -40,20 +40,30 @@ async function handle(req,env){
  }catch{return json(503,{error:"backup_unavailable"})}
 }
 // Scheduler has a separate scoped invocation credential. It never receives recovery keys or plaintext.
-async function scheduled(_event,env){
- const token=env.REPLICATION_INVOKE_TOKEN;
- if(typeof token!=="string"||!(/^[a-f0-9]{64}$/).test(token)){
-  console.warn("VOYAGE_REPLICATION_SCHEDULER_NOT_CONFIGURED");
-  return;
- }
+async function runReplication(env,request,logger,timeoutSignal){
+ const fail=(code)=>{logger.warn(code);throw Error(code)};
+ const raw=env.REPLICATION_INVOKE_TOKEN;
+ if(typeof raw!=="string"||!raw.trim())fail("VOYAGE_REPLICATION_SCHEDULER_SECRET_MISSING");
+ const token=raw.trim();
+ if(!/^[a-f0-9]{64}$/.test(token))fail("VOYAGE_REPLICATION_SCHEDULER_SECRET_FORMAT_INVALID");
+ let r;
  try{
-  const r=await fetch("https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-revision-backup?mode=replicate",{
-   method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:AbortSignal.timeout(45000)
+  r=await request("https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-revision-backup?mode=replicate",{
+   method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:timeoutSignal()
   });
-  const status=r.status;
-  if(r.body)await r.body.cancel();
-  if(status!==200){console.warn("VOYAGE_REPLICATION_SCHEDULER_HTTP_"+status);throw Error("replication_not_ok")}
-  console.log("VOYAGE_REPLICATION_SCHEDULER_OK");
- }catch{throw Error("VOYAGE_REPLICATION_SCHEDULER_FAILED")}
+ }catch{fail("VOYAGE_REPLICATION_SCHEDULER_TRANSPORT_FAILED")}
+ if(r.status!==200){
+  try{if(r.body)await r.body.cancel()}catch{}
+  fail("VOYAGE_REPLICATION_SCHEDULER_HTTP_"+r.status);
+ }
+ let result;
+ try{result=await r.json()}catch{fail("VOYAGE_REPLICATION_SCHEDULER_RESPONSE_INVALID")}
+ if(result?.state==="ok"&&Number.isInteger(result.verified)&&result.verified>=0&&result.verified<=3){
+  logger.log("VOYAGE_REPLICATION_SCHEDULER_VERIFIED_"+result.verified);return;
+ }
+ if(result?.state==="trial_limit_reached"&&result.verified===0){logger.log("VOYAGE_REPLICATION_SCHEDULER_TRIAL_LIMIT_REACHED");return}
+ if(result?.state==="busy"&&result.verified===0)fail("VOYAGE_REPLICATION_SCHEDULER_BUSY");
+ fail("VOYAGE_REPLICATION_SCHEDULER_RESPONSE_INVALID");
 }
+async function scheduled(_event,env){await runReplication(env,fetch,console,()=>AbortSignal.timeout(45000))}
 export default {fetch:handle,scheduled};
