@@ -136,8 +136,11 @@ for(let i=0;i<2;i++){const f=fields[i],tools=E("div",null,{class:"voyage-bus-too
 }
 function show(text){result.replaceChildren(E("p",text,{class:"v2-route-status"}))}
 function mapLink(s,caption){return E("a",caption,{href:"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(s.lat+","+s.lon),target:"_blank",rel:"noopener noreferrer"})}
-function present(r,meta){
- result.replaceChildren(E("h3",r.legs.some(l=>l.mode!=="BUS")?"🚆 綜合交通搭乘資訊":"🚌 公車搭乘資訊"));
+function present(r,meta,{alternative=false,busMeta=null}={}){
+ const title=E("h3",r.legs.some(l=>l.mode!=="BUS")?"🚆 綜合交通搭乘資訊":"🚌 公車搭乘資訊");
+ result.replaceChildren();
+ if(alternative){const notice=E("section",null,{class:"voyage-bus-route","data-voyage-auto-alternative":"true",role:"status"});notice.append(E("strong","純公車查無完整路線"),E("p",r.lastMile?"已自動查到公車／鐵路等替代交通的部分路線，最後一段需另外安排。":"已自動查到其他大眾運輸搭乘方式，可參考下方綜合轉乘。"),E("p",busMeta?"公車資料搜尋範圍："+busMeta.radius+" 公尺；目的地附近 "+busMeta.nearEnd+" 個已收錄站點。這不代表當地沒有公車。":"純公車來源未能提供完整站序；不代表當地沒有公車。",{class:"v1-sub"}));result.append(notice)}
+ result.append(title);
  const total=r.legs.reduce((n,l)=>n+l.stationCount,0);result.append(E("p","共搭乘 "+total+" 站 · "+(r.transfers?"轉乘 "+r.transfers+" 次":"不需轉乘")));
  result.append(E("p",r.kind==="otp-th-static"?"OTP 官方靜態停靠順序；非班表或即時資料。資料有效期："+(r.validThrough||"來源未提供")+"。未來旅行日期須重新核對營運。":"Transitous 公開交通路線，依查詢日期取得，非即時到站倒數。",{class:"v1-sub"}));
  if(meta)result.append(E("p","出發地附近 "+meta.nearStart+" 個站點、"+(r.lastMile?"接駁火車站":"目的地")+"附近 "+meta.nearEnd+" 個站點（"+(meta.radius||800)+" 公尺直線範圍）",{class:"v1-sub"}));if(r.lastMile)result.append(E("p","此為部分可核實的大眾運輸站序，不是完整抵達景點的路線。最後一段需另行確認。",{class:"v2-route-status"}));
@@ -157,9 +160,19 @@ async function search(){
  const a=state[0],z=state[1];if(hav(a,z)<100){show("兩地距離太近，請確認地點");return}
  const now=generation;token=now;show(mixedMode()?"正在搜尋公車、鐵路及渡船的綜合搭乘路線…":"正在搜尋附近公車站及正確停靠方向…");let d,national=false;try{d=await mobility.network();national=true}catch{try{d=await network()}catch{}}await loadTranslations();
  if(!active()||now!==generation||trip().id!==t.id)return;
- const regional=!metro(a)||!metro(z),mixed=mixedMode();let meta=null;if(d){if(mobility){meta=mobility.staged(d,a,z,mixed&&national?"mixed":regional?"regional":"urban");if(meta.routes.length){present(convertRoute(d,meta,a,z),meta);return}if(mixed&&national){const partial=mobility.lastMile(d,a,z);if(partial){present(convertRoute(d,partial,a,z),partial);return}}}else{meta=routeStatic(d,a,z,800,{regional});if(meta.routes.length){present(meta.routes[0],meta);return}}}
+ const regional=!metro(a)||!metro(z),mixed=mixedMode();let meta=null;if(d){if(mobility){meta=mobility.staged(d,a,z,mixed&&national?"mixed":regional?"regional":"urban");if(meta.routes.length){present(convertRoute(d,meta,a,z),meta);return}}else{meta=routeStatic(d,a,z,800,{regional});if(meta.routes.length){present(meta.routes[0],meta);return}}}
  const date=$("transitPlanDate")?.value,clock=$("transitTime")?.value;const time=date&&clock?date+"T"+clock+":00+07:00":undefined;
- let rs=[],failure="";try{rs=await live(a,z,t,time,fetch,{mixed})}catch(e){failure=e.message}if(!active()||now!==generation||trip().id!==t.id)return;if(!rs.length){show("已確認出發地及目的地："+display(a)+" → "+display(z)+"。"+(meta?"已查官方路網："+(meta.radius||800)+" 公尺內出發站 "+meta.nearStart+"、目的站 "+meta.nearEnd+"，沒有可核實的完整搭乘路線。":"靜態路網暫不可用。")+(failure?" 外部路線服務未完成查詢。":" 外部路線服務也沒有可核實的公車站序。"));result.append(E("p",regional?"這是跨城行程，可能需要城際火車／客運再轉計程車；本次沒有查到完整可驗證的搭法。":"可改選附近上車站或調整交通模式。",{class:"v1-sub"}),mapLink(a,"出發地地圖"),E("span"," · "),mapLink(z,"目的地地圖"));if(!mixed)result.append(btn("改用綜合轉乘查詢",()=>{[...section.querySelectorAll(".v5-mode-switch button")].find(x=>x.textContent.includes("綜合"))?.click();requestAnimationFrame(()=>search())}));return}present(rs[0],null)
+ let rs=[],failure="";try{rs=await live(a,z,t,time,fetch,{mixed})}catch(e){failure=e.message}if(!active()||now!==generation||trip().id!==t.id)return;if(!rs.length){
+ if(!mixed){
+  show("純公車未查到完整路線，正在自動查詢綜合轉乘…");
+  let combined=null,partial=null;
+  if(national&&mobility){combined=mobility.staged(d,a,z,"mixed");if(combined.routes.length){present(convertRoute(d,combined,a,z),combined,{alternative:true,busMeta:meta});return}}
+  let other=[];try{other=await live(a,z,t,time,fetch,{mixed:true})}catch{}
+  if(!active()||now!==generation||trip().id!==t.id)return;
+  if(other.length){present(other[0],null,{alternative:true,busMeta:meta});return}
+  if(national&&mobility){partial=mobility.lastMile(d,a,z);if(partial){present(convertRoute(d,partial,a,z),partial,{alternative:true,busMeta:meta});return}}
+ }else if(national&&mobility){const partial=mobility.lastMile(d,a,z);if(partial){present(convertRoute(d,partial,a,z),partial);return}}
+ show("已確認出發地及目的地："+display(a)+" → "+display(z)+"。"+(meta?"已查官方路網："+(meta.radius||800)+" 公尺內出發站 "+meta.nearStart+"、目的站 "+meta.nearEnd+"，沒有可核實的完整搭乘路線。":"靜態路網暫不可用。")+(failure?" 外部路線服務未完成查詢。":" 外部路線服務也沒有可核實的公車站序。"));result.append(E("p",regional?"這是跨城行程，可能需要城際火車／客運再轉計程車；本次沒有查到完整可驗證的搭法。":"可改選附近上車站或調整交通模式。",{class:"v1-sub"}),mapLink(a,"出發地地圖"),E("span"," · "),mapLink(z,"目的地地圖"));if(!mixed)result.append(E("p","也已自動查詢綜合轉乘，仍未取得可核實的完整或部分搭乘路線；不代表當地沒有其他交通。",{class:"v1-sub"}));return}present(rs[0],null)
  }catch(e){if(active()&&trip().id===t.id&&token===generation)show("公車查詢未完成："+e.message+"。請稍後重試或改用已確認的站點。")}finally{if(b)b.disabled=false}
 }
 function refresh(){const is=active(),mode=W.VoyageTransitUIV5?.mode||"",k=trip().id+"|"+trip().city;if(k!==lastKey||mode!==lastMode){cancel();if(k!==lastKey){state.fill(null);boxes.forEach(x=>x.replaceChildren())}lastKey=k;lastMode=mode}
