@@ -85,7 +85,7 @@ function renderIdeas(box){
   const actions=E('div',{class:'ideas-actions'});
   actions.append(button('📅 加入每日行程',()=>arrange(item),'primary'),button('編輯',()=>openNew(item)),button('刪除收藏',()=>{
    if(!confirm('確定刪除「'+item.name+'」的收藏嗎？已加入每日行程的活動不會刪除。'))return;
-   const index=list().indexOf(item);if(index>=0)list().splice(index,1);
+   const index=list().indexOf(item);if(index<0)return;const t=current();if(t.cloudId&&!window.VoyageDeleteIntent?.record(t,[{collection:"ideaPlaces",item}]))return;list().splice(index,1);
    U.save();U.renderMore();
   }));
   card.append(actions);grid.append(card);
