@@ -7,9 +7,9 @@ export function chooseChatIdentity({roomId,trip,profile,identity,membership}){
  if(!uuid.test(roomId)||!trip||trip.id!==roomId||!Array.isArray(trip.people))throw Error("CHAT_ACCESS_DENIED");
  const valid=n=>typeof n==="string"&&n===n.trim()&&n.length>=1&&n.length<=30&&!["我","裝置恢復","裝置配對"].includes(n);
  const canonical=trip.people.filter(valid),fold=n=>n.normalize("NFKC").toLowerCase();
- const nickname=profile??(membership===true?identity?.nickname:null);
+ const nickname=profile??(membership===true?(trip.owner===identity?.id?trip.ownerNickname:identity?.nickname):null);
  if(!valid(nickname)||!canonical.includes(nickname)||canonical.filter(n=>fold(n)===fold(nickname)).length!==1)throw Error("CHAT_ACCESS_DENIED");
- return {roomId,nickname};
+ return {roomId,nickname,members:[...new Set(canonical)].filter(n=>canonical.filter(x=>fold(x)===fold(n)).length===1)};
 }
 export async function loadAuthorizedContext({fetcher,base,publicKey,bearer,roomId,signal}){
  if(base!=="https://jebxjyxpuxgnmowndhqb.supabase.co"||typeof publicKey!=="string"||!publicKey||typeof bearer!=="string"||!bearer||!/^[0-9a-f-]{36}$/.test(roomId))throw Error("CHAT_ACCESS_DENIED");
@@ -19,7 +19,7 @@ export async function loadAuthorizedContext({fetcher,base,publicKey,bearer,roomI
  };
  const user=await call("/auth/v1/user");if(!user?.id)throw Error("CHAT_ACCESS_DENIED");
  // RLS authorizes the selected trip; only names/owner are retrieved, not the itinerary.
- const rows=await call("/rest/v1/voyage_trips?id=eq."+roomId+"&select=id,owner,people:payload-%3Epeople");
+ const rows=await call("/rest/v1/voyage_trips?id=eq."+roomId+"&select=id,owner,people:payload-%3Epeople,ownerNickname:payload-%3E%3EfriendsOwnerNickname");
  if(!Array.isArray(rows)||rows.length!==1)throw Error("CHAT_ACCESS_DENIED");
  const profiles=await call("/rest/v1/rpc/voyage_trip_password_profiles","POST");
  if(!profiles||typeof profiles!=="object"||Array.isArray(profiles))throw Error("CHAT_ACCESS_DENIED");
@@ -41,9 +41,10 @@ export async function issueChatLease({roomId,bearer,loadContext,uidFor,sign,now=
  const issued=now(),until=issued+600;
  if(!Number.isSafeInteger(issued)||issued<=0)throw Error("CHAT_CLOCK_INVALID");
  const claims={chat_room:roomId,chat_name:identity.nickname,chat_until:until};
+ const members=await Promise.all(identity.members.map(async name=>({id:await uidFor(roomId,name),name})));if(members.some(m=>!/^vc_[0-9a-f]{64}$/.test(m.id))||new Set(members.map(m=>m.id)).size!==members.length)throw Error("CHAT_MEMBER_MAP_INVALID");
  const token=await sign({uid,claims,issued,expires:issued+300});
  if(typeof token!=="string"||!token)throw Error("CHAT_SIGN_FAILED");
- return {token,uid,roomId,nickname:identity.nickname,expiresAt:until};
+ return {token,uid,roomId,nickname:identity.nickname,expiresAt:until,members};
 }
 export async function firebaseChatUid(roomId,nickname){
  const bytes=new TextEncoder().encode(JSON.stringify(["voyage-chat-room-nickname-v1",roomId,nickname]));
