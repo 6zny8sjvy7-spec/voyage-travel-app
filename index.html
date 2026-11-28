@@ -1293,7 +1293,7 @@ function foodRegion(x,t){
 }
 let foodAreaFilter=new Map();
 // Food map uses only confirmed coordinates or explicit destination-coordinate links.
-const foodMapMode=new Map(),foodMapUi=new Map();
+const foodMapMode=new Map();
 let foodMapAssets=null,activeFoodMap=null;
 function foodCoord(lat,lon){if(lat===null||lat===undefined||lat===""||lon===null||lon===undefined||lon==="")return null;const a=Number(lat),o=Number(lon);return Number.isFinite(a)&&Number.isFinite(o)&&a>=-90&&a<=90&&o>=-180&&o<=180?{lat:a,lon:o}:null}
 function foodSignature(x){return JSON.stringify([String(x.name??""),String(x.address??""),String(x.url??"")])}
@@ -1338,7 +1338,7 @@ function mountFoodMap(t,panel,regionFilter,regions,rows){
  const disposeMap=()=>{for(const m of markers){try{m.remove()}catch{}}markers=[];if(mapObj){try{mapObj.remove()}catch{}mapObj=null}canvas.replaceChildren()};
  const dispose=()=>{if(disposed)return;disposed=true;generation++;clearTimeout(loadTimer);observer?.disconnect();disposeMap();if(activeFoodMap===dispose)activeFoodMap=null};activeFoodMap=dispose;
  const gps=button("◎ 我的位置",()=>{if(!navigator.geolocation){status.textContent="此瀏覽器不支援定位";return}gps.disabled=true;navigator.geolocation.getCurrentPosition(p=>{if(!alive())return;gps.disabled=false;origin=foodCoord(p.coords.latitude,p.coords.longitude);if(origin){radius.disabled=false;radius.value="3";draw(true)}},()=>{if(!alive())return;gps.disabled=false;status.textContent="無法取得位置，仍可依區域查看所有收藏"},{enableHighAccuracy:false,timeout:12000,maximumAge:30000})});
- const all=button("全部收藏",()=>{radius.value="0";draw(true)});
+ const all=button("不限距離",()=>{radius.value="0";draw(true)});
  top.append(gps,all,kinds,radius);panel.append(top,status,canvas,near);
  const selected=()=>t.foodWishlist.map((x,i)=>({x,i,region:regions[i]?.label||"區域待確認",point:foodCoordinates(x)})).filter(y=>(!regionFilter.value||regionFilter.value===y.region)&&(!kinds.value||kinds.value===y.x.kind));
  function popup(y){const root=E("div",{class:"v3-food-map-popup"},[E("strong",{text:y.x.name||"未命名美食"}),E("p",{class:"v1-sub",text:y.region}),E("p",{class:"v1-sub",text:String(y.x.notes??"")})]);const link=foodSafeUrl(y.x.url);if(link)root.append(E("a",{href:link.href,target:"_blank",rel:"noopener noreferrer",text:"📍 開啟原始網址"}));else if(y.point)root.append(E("a",{href:"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(y.point.lat+","+y.point.lon),target:"_blank",rel:"noopener noreferrer",text:"📍 開啟 Google 地圖"}));const schedule=[...rows[y.i]?.[0]?.querySelectorAll("button")||[]].find(n=>n.textContent.includes("安排到行程"));if(schedule)root.append(button("安排到行程",()=>schedule.click()));return root}
@@ -1353,12 +1353,12 @@ function mountFoodMap(t,panel,regionFilter,regions,rows){
  if(origin){if(engine==="bright"){const el=E("div",{class:"v3-food-gps-dot",title:"我的位置"});markers.push(new window.maplibregl.Marker({element:el}).setLngLat([origin.lon,origin.lat]).addTo(mapObj))}else markers.push(L.circleMarker([origin.lat,origin.lon],{radius:7,color:"#fff",weight:2,fillColor:"#397bd8",fillOpacity:1}).addTo(mapObj))}
  if(fit||!initialFit){initialFit=true;const points=visible.map(y=>y.point);if(origin)points.push(origin);if(points.length){if(engine==="bright"){const bb=new window.maplibregl.LngLatBounds();for(const p of points)bb.extend([p.lon,p.lat]);mapObj.fitBounds(bb,{padding:44,maxZoom:15,duration:0})}else mapObj.fitBounds(points.map(p=>[p.lat,p.lon]),{padding:[35,35],maxZoom:15})}}
  }
- const center=foodCoord(t.lat,t.lon)||{lat:13.7563,lon:100.5018};
+ const tripCenter=foodCoord(t.lat,t.lon),center=tripCenter||{lat:0,lon:0},initialZoom=tripCenter?12:2;
  function fallback(){if(!alive()||engine==="fallback")return;clearTimeout(loadTimer);disposeMap();initialFit=false;engine="fallback";engineName="備用地圖";
- try{if(!window.L)throw Error("地圖元件未載入");mapObj=L.map(canvas,{scrollWheelZoom:false}).setView([center.lat,center.lon],12);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(mapObj);draw(true)}catch{disposeMap();engineName="地圖暫不可用，收藏仍可查看";draw()}}
+ try{if(!window.L)throw Error("地圖元件未載入");mapObj=L.map(canvas,{scrollWheelZoom:false}) .setView([center.lat,center.lon],initialZoom);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(mapObj);draw(true)}catch{disposeMap();engineName="地圖暫不可用，收藏仍可查看";draw()}}
  kinds.onchange=()=>draw(true);radius.onchange=()=>draw(true);regionFilter.addEventListener("change",()=>draw(true));
  observer=new MutationObserver(()=>{if(!panel.isConnected)dispose()});observer.observe(document.body,{childList:true,subtree:true});
- draw();const run=++generation;loadFoodBright().then(gl=>{if(!alive()||run!==generation)return;try{engine="bright";engineName="Bright";mapObj=new gl.Map({container:canvas,style:"https://tiles.openfreemap.org/styles/bright",center:[center.lon,center.lat],zoom:12,attributionControl:true});mapObj.addControl(new gl.NavigationControl({showCompass:false}),"top-right");loadTimer=setTimeout(()=>fallback(),15000);mapObj.once("load",()=>{if(!alive()||engine!=="bright")return;clearTimeout(loadTimer);draw(true)});mapObj.on("error",()=>{if(alive()&&engine==="bright"&&!initialFit)fallback()})}catch{fallback()}}).catch(()=>fallback());
+ draw();const run=++generation;loadFoodBright().then(gl=>{if(!alive()||run!==generation)return;try{engine="bright";engineName="Bright";mapObj=new gl.Map({container:canvas,style:"https://tiles.openfreemap.org/styles/bright",center:[center.lon,center.lat],zoom:initialZoom,attributionControl:true});mapObj.addControl(new gl.NavigationControl({showCompass:false}),"top-right");loadTimer=setTimeout(()=>fallback(),15000);mapObj.once("load",()=>{if(!alive()||engine!=="bright")return;clearTimeout(loadTimer);draw(true)});mapObj.on("error",()=>{if(alive()&&engine==="bright"&&!initialFit)fallback()})}catch{fallback()}}).catch(()=>fallback());
  return {draw,dispose};
 }
 function editFoodWishlist(t,id){
