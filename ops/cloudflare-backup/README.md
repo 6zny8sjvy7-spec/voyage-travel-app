@@ -15,4 +15,11 @@ No live app integration, credentials, personal travel records, or provider resou
 - Test synthetic concurrent writes, loss of acknowledgement, outage, switch-back, and data integrity. Confirm free-tier budgets; no paid upgrades or data deletions.
 - Only after verified restoration and explicit production cutover may the website be configured to use a second provider.
 
-Status: staging receiver/schema only; no Cloudflare account connection, no deployment, no replication, no live failover. Existing app unchanged.
+## First Git-connected deployment (2026-11-29)
+
+- Existing Worker `muddy-haze-dafc` is connected to `main` with root `ops/cloudflare-backup` and deploy command `npx wrangler deploy`.
+- This documentation-only commit requests the first post-connection build. It changes no application code, data, binding or secret.
+- Owner reported the unauthenticated endpoint still returned Hello World before this commit. After the build, expect HTTP 401 `unauthorized`; 503 `not_configured` requires checking runtime bindings and secret. A successful build alone does not validate D1 writes or restoration.
+- Production replication and live failover remain disabled until authenticated synthetic round-trip tests and independent recovery checks pass.
+
+Status: receiver/schema prepared; Git connection configured; deployment unverified; no replication or live failover. Existing app unchanged.
