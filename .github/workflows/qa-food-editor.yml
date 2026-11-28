@@ -6,6 +6,7 @@ on:
       - 'index.html'
       - 'ops/qa/food-editor-browser.mjs'
       - 'ops/qa/food-links-area-browser.mjs'
+      - 'ops/qa/food-map-browser.mjs'
       - '.github/workflows/qa-food-editor.yml'
   workflow_dispatch:
 permissions:
@@ -29,3 +30,4 @@ jobs:
         run: |
           node ops/qa/food-editor-browser.mjs
           node ops/qa/food-links-area-browser.mjs
+          node ops/qa/food-map-browser.mjs
