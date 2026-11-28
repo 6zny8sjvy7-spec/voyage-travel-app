@@ -46,12 +46,17 @@ async function runReplication(env,request,logger,timeoutSignal){
  if(typeof raw!=="string"||!raw.trim())fail("VOYAGE_REPLICATION_SCHEDULER_SECRET_MISSING");
  const token=raw.trim();
  if(!/^[a-f0-9]{64}$/.test(token))fail("VOYAGE_REPLICATION_SCHEDULER_SECRET_FORMAT_INVALID");
+ let signal;
+ try{signal=timeoutSignal()}catch{fail("VOYAGE_REPLICATION_SCHEDULER_TIMEOUT_INIT_FAILED")}
  let r;
  try{
   r=await request("https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-revision-backup?mode=replicate",{
-   method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:timeoutSignal()
+   method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"manual",signal
   });
- }catch{fail("VOYAGE_REPLICATION_SCHEDULER_TRANSPORT_FAILED")}
+ }catch(err){
+  const kind=err?.name==="TypeError"?"TYPE_ERROR":err?.name==="TimeoutError"?"TIMEOUT":err?.name==="AbortError"?"ABORTED":"OTHER";
+  fail("VOYAGE_REPLICATION_SCHEDULER_TRANSPORT_"+kind);
+ }
  if(r.status!==200){
   try{if(r.body)await r.body.cancel()}catch{}
   fail("VOYAGE_REPLICATION_SCHEDULER_HTTP_"+r.status);
@@ -65,5 +70,5 @@ async function runReplication(env,request,logger,timeoutSignal){
  if(result?.state==="busy"&&result.verified===0)fail("VOYAGE_REPLICATION_SCHEDULER_BUSY");
  fail("VOYAGE_REPLICATION_SCHEDULER_RESPONSE_INVALID");
 }
-async function scheduled(_event,env){await runReplication(env,fetch,console,()=>AbortSignal.timeout(45000))}
+async function scheduled(_event,env){await runReplication(env,(url,init)=>globalThis.fetch(url,init),console,()=>AbortSignal.timeout(45000))}
 export default {fetch:handle,scheduled};
