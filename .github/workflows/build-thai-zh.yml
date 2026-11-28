@@ -22,8 +22,8 @@ jobs:
       - name: Translate only public station labels (no personal data)
         run: |
           git fetch origin main
-          git checkout origin/main -- v2-review-20261112/assets/bangkok-bus-network.json
-          python scripts/translate-thai-stop-labels.py v2-review-20261112/assets/bangkok-bus-network.json v2-review-20261112/assets/thai-stop-zh.json
+          git checkout origin/main -- v2-review-20261112/assets/thailand-transit-network.json
+          python scripts/translate-thai-stop-labels.py v2-review-20261112/assets/thailand-transit-network.json v2-review-20261112/assets/thai-stop-zh.json
       - name: Publish labelled Chinese reference data
         run: |
           git config user.name 'github-actions[bot]'
