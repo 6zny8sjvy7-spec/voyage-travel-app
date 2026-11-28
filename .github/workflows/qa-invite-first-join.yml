@@ -1,0 +1,113 @@
+name: VOYAGE invitation and new friend QA
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-invite-first-join.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check canonical deployment and install browsers
+        run: |
+          set -eu
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          for i in $(seq 1 48); do
+            if curl -fsSL "$root" -o /tmp/root.html && grep -Fq 'voyage-friends-v1.js?v=20261128-invite2' /tmp/root.html; then break; fi
+            sleep 5
+          done
+          grep -Fq 'voyage-friends-v1.js?v=20261128-invite2' /tmp/root.html
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium webkit
+      - name: Test isolated synthetic trip and simplified mobile UI
+        run: |
+          node --input-type=module <<'JS'
+          import {chromium,webkit} from 'playwright';
+          import assert from 'node:assert/strict';
+          import {randomUUID} from 'node:crypto';
+          const root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/';
+          const run=process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,nick='QA '+run,secret=randomUUID();
+          const seed={id:'qa-password-'+run,name:'VOYAGE QA password '+run,country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7563,lon:100.5018,startDate:'2027-03-19',days:[[],[]],people:['我'],packing:[],wishlist:[],foodWishlist:[],expenses:[],documents:[]};
+          let a,b;
+          try{
+            a=await webkit.launch();b=await chromium.launch();
+            const ca=await a.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),cb=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+            await ca.addInitScript(t=>{if(!sessionStorage.getItem('qa-seeded')){localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id);sessionStorage.setItem('qa-seeded','1')}Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async s=>{window.qaCopied=s}}})},seed);
+            const pa=await ca.newPage(),pb=await cb.newPage();
+            for(const p of [pa,pb]){p.on('dialog',d=>d.accept());p.on('pageerror',e=>console.log('PAGEERROR',e.message))}
+            await pa.goto(root,{waitUntil:'domcontentloaded'});await pa.waitForFunction(()=>window.VoyageFriendsIdentity&&window.VoyageUI);
+            await pa.evaluate(()=>window.VoyageUI.showPage('collab'));
+            await pa.locator('#voyageFriendsName').fill(nick);
+            await pa.locator('#voyageSharePassword').fill(secret);await pa.locator('#voyageSharePasswordConfirm').fill(secret);
+            await pa.getByRole('button',{name:'建立共編並產生邀請連結'}).click();
+            await pa.getByText('已設定 · 換裝置使用同一組密碼',{exact:true}).waitFor({timeout:60000});
+            assert.equal(await pa.locator('#voyageTripCode').count(),0);
+            assert.equal(await pa.locator('#voyageSharePassword').count(),0);
+            assert.equal(await pa.locator('#voyageTripPassword').isVisible(),false);
+            await pb.goto(root,{waitUntil:'domcontentloaded'});
+            await pb.locator('#voyageFirstRun[open]').waitFor({timeout:30000});
+            assert.equal(await pb.locator('#voyageRestoreTripId').count(),0);
+            await pb.locator('#voyageRestoreNickname').fill(nick);
+            assert.equal(await pb.locator('#voyageRestoreName').isVisible(),false);
+            await pb.locator('#voyageRestorePassword').fill('incorrect QA password');
+            await pb.getByRole('button',{name:'驗證旅行密碼'}).first().click();
+            await pb.getByText('暱稱或旅行密碼錯誤',{exact:true}).waitFor({timeout:30000});
+            assert.equal(await pb.locator('#voyageRestoreName').isVisible(),false);
+            await pb.locator('#voyageRestorePassword').fill(secret);
+            await pb.getByRole('button',{name:'驗證旅行密碼'}).first().click();
+            await pb.locator('#voyageRestoreName').waitFor({timeout:30000});
+            await pb.locator('#voyageRestoreName').selectOption(nick);
+            await pb.getByRole('button',{name:'進入旅行'}).first().click();
+            await pb.waitForFunction(n=>window.VoyageFriendsIdentity.name()===n&&trip().name.startsWith('VOYAGE QA password')&&!!trip().cloudId,nick,{timeout:60000});
+            await pb.locator('#voyageFirstRun').waitFor({state:'hidden'});
+            assert.equal(await pb.evaluate(n=>trip().people.filter(x=>x===n).length,nick),1);
+            await pb.evaluate(()=>{trip().days[0].push({id:'qa-edit',name:'QA edit',time:'10:00'});save();render()});
+            await pa.waitForFunction(()=>trip().days[0].some(x=>x.id==='qa-edit'),null,{timeout:60000});
+            await pb.evaluate(()=>window.VoyageUI.showPage('collab'));
+            await pb.getByText('已設定 · 換裝置使用同一組密碼',{exact:true}).waitFor({timeout:30000});
+            assert.equal(await pb.getByText('修改旅行密碼',{exact:true}).count(),0);
+            assert.equal(await pb.getByRole('button',{name:'產生朋友邀請連結'}).count(),0);
+            // Hold one real background read while tapping generate: the action must wait, not disappear.
+            await pa.evaluate(()=>window.VoyageUI.showPage('collab'));
+            await pa.getByText('✓ 邀請連結已產生',{exact:true}).waitFor({timeout:30000});
+            const original=await pa.locator('#voyageFriendsLink').inputValue();
+            let intercepted=false,release;
+            const gate=new Promise(r=>release=r);
+            const pattern='**/rest/v1/voyage_trips?id=eq.*';
+            const handler=async route=>{if(!intercepted){intercepted=true;await gate}await route.continue()};
+            await pa.route(pattern,handler);
+            await pa.locator('summary').filter({hasText:'其他同步設定'}).click();
+            await pa.getByRole('button',{name:'同步所有共編旅行'}).click();
+            for(let i=0;i<100&&!intercepted;i++)await new Promise(r=>setTimeout(r,100));
+            assert(intercepted,'background sync did not start');
+            await pa.getByRole('button',{name:'重新產生朋友邀請連結'}).click();
+            release();await pa.unroute(pattern,handler);
+            await pa.waitForFunction(old=>document.querySelector('#voyageFriendsLink')?.value!==old&&!!document.querySelector('#voyageFriendsLink')?.value,original,{timeout:60000});
+            const invite=await pa.locator('#voyageFriendsLink').inputValue();
+            assert(invite.startsWith(root+'#invite=')&&!invite.includes(secret));
+            const cf=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+            const pf=await cf.newPage();const friend='QA friend '+run;
+            await pf.goto(invite,{waitUntil:'domcontentloaded'});
+            await pf.locator('#voyageFriendsName').waitFor({timeout:30000});
+            assert.equal(await pf.locator('#voyageFriendsName').inputValue(),'');
+            await pf.locator('#voyageFriendsName').fill(friend);
+            await pf.locator('#voyageSharePassword').fill('incorrect QA password');
+            await pf.getByRole('button',{name:'加入旅行',exact:true}).click();
+            await pf.getByText(/未完成：旅行連結或密碼錯誤/).waitFor({timeout:30000});
+            assert.equal(await pf.locator('#voyageFriendsName').isDisabled(),false);
+            await pf.locator('#voyageFriendsName').fill(friend);
+            await pf.locator('#voyageSharePassword').fill(secret);
+            await pf.getByRole('button',{name:'加入旅行',exact:true}).click();
+            await pf.waitForFunction(n=>window.VoyageFriendsIdentity.name()===n&&trip().people.includes(n)&&!!trip().cloudId,friend,{timeout:60000});
+            await pa.waitForFunction(n=>trip().people.includes(n),friend,{timeout:60000});
+            assert.equal(await pa.evaluate(n=>trip().people.filter(x=>x===n).length,friend),1);
+            console.log('PASS: invite generated during active sync, explicit link, first-time nickname editable after wrong password, verified join and member sync');
+            console.log('PASS: no extra URL, nickname and password, wrong password rejected without exposing names, recovery, no duplicate people, cloud edit, owner-only controls');
+          }finally{await a?.close();await b?.close()}
+          JS
