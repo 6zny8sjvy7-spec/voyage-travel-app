@@ -27,11 +27,18 @@ export async function seal(r,key,keyId) {
   if(bytes(canonical(e)).length>1450000) throw Error('oversize_record');
   return e;
 }
+// Independent recovery: source database not needed; authenticated metadata comes from D1 key.
+export async function recoverRevision(id,version,e,key,keyId) {
+  if(!UUID.test(id)||!Number.isSafeInteger(version)||version<1||version>999999999999999||e.alg!=='AES-256-GCM'||e.key_id!==keyId||unb64(e.iv).length!==12) throw Error('wrong_envelope');
+  const plain=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(e.iv),additionalData:aad(id,version,keyId),tagLength:128},key,unb64(e.ciphertext))));
+  if(plain.format!=='voyage-revision-v1') throw Error('wrong_format');
+  validate({trip_id:id,version,kind:plain.kind,row_json:plain.row_json});
+  return plain;
+}
 export async function open(r,e,key,keyId) {
   validate(r);
-  if(e.alg!=='AES-256-GCM'||e.key_id!==keyId||unb64(e.iv).length!==12) throw Error('wrong_envelope');
-  const plain=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(e.iv),additionalData:aad(r.trip_id,r.version,keyId),tagLength:128},key,unb64(e.ciphertext))));
-  if(plain.format!=='voyage-revision-v1'||plain.kind!==r.kind||plain.row_json!==r.row_json) throw Error('source_mismatch');
+  const plain=await recoverRevision(r.trip_id,r.version,e,key,keyId);
+  if(plain.kind!==r.kind||plain.row_json!==r.row_json) throw Error('source_mismatch');
   return plain;
 }
 // transport(method, path, envelope) returns {status,body}. The caller owns auth, TLS, timeouts.
