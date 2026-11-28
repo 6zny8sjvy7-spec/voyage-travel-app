@@ -30,6 +30,46 @@ function keyReady() {
   } catch { return false; }
  })();
 }
+
+// Temporary, time-limited commissioning probe. No real trip claims, no tokens in responses.
+// The digest is not a credential; plaintext challenge is not committed.
+const COMMISSION_DIGEST = "a0cfaedf5e65fb6146cdb58b93001a4e022e2ff53842d3877bf5283942aab17d";
+const COMMISSION_END = 1795896671;
+const WEB_API_KEY = "AIzaSyAzpsgKRP3IqDuocdtNedKVJuydrXu8GQw";
+let exchangeProbe: Promise<{exchangeReady:boolean;claimsReady:boolean;firestoreDenied:boolean;code:string}> | undefined;
+async function allowedCommission(value:string) {
+ if(!/^[A-Za-z0-9_-]{32}$/.test(value)||Math.floor(Date.now()/1000)>COMMISSION_END)return false;
+ const h = new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
+ return Array.from(h,x=>x.toString(16).padStart(2,"0")).join("")===COMMISSION_DIGEST;
+}
+function runExchangeProbe() {
+ return exchangeProbe ??= (async ()=>{
+  let exchangeReady=false,claimsReady=false,firestoreDenied=false;
+  const fail=(code:string)=>({exchangeReady,claimsReady,firestoreDenied,code});
+  try {
+   const a=account(),issued=Math.floor(Date.now()/1000),uid="voyage-chat-probe-v1";
+   const token=await signFirebaseCustomToken({serviceEmail:a.client_email,privateKeyPem:a.private_key,uid,claims:{chat_probe:true},issued,expires:issued+60});
+   const r=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key="+WEB_API_KEY,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,returnSecureToken:true}),redirect:"error",signal:AbortSignal.timeout(10000)});
+   if(!r.ok){
+    const e=await r.json().catch(()=>({})), raw=String(e?.error?.message??"");
+    const known=["INVALID_CUSTOM_TOKEN","CREDENTIAL_MISMATCH","OPERATION_NOT_ALLOWED","PROJECT_NOT_FOUND","API_KEY_INVALID","TOO_MANY_ATTEMPTS_TRY_LATER"];
+    return fail(known.find(x=>raw===x||raw.startsWith(x+" :"))??"FIREBASE_EXCHANGE_HTTP_"+r.status);
+   }
+   const data=await r.json();
+   if(typeof data.idToken!=="string"||typeof data.refreshToken!=="string")return fail("FIREBASE_RESPONSE_INVALID");
+   exchangeReady=true;
+   const segment=data.idToken.split(".")[1];
+   const base=segment.replace(/-/g,"+").replace(/_/g,"/");
+   const claims=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(base.padEnd(Math.ceil(base.length/4)*4,"=")),x=>x.charCodeAt(0))));
+   claimsReady=claims.sub===uid&&claims.aud===PROJECT&&claims.iss==="https://securetoken.google.com/"+PROJECT&&claims.chat_probe===true&&!claims.chat_room;
+   if(!claimsReady)return fail("PROBE_CLAIMS_INVALID");
+   const check=await fetch("https://firestore.googleapis.com/v1/projects/"+PROJECT+"/databases/(default)/documents/rooms/00000000-0000-0000-0000-000000000000/messages/probe",{headers:{Authorization:"Bearer "+data.idToken},redirect:"error",signal:AbortSignal.timeout(10000)});
+   firestoreDenied=check.status===403;
+   return fail(firestoreDenied?"PROBE_PASS":"FIRESTORE_DENIAL_NOT_CONFIRMED_"+check.status);
+  } catch {return fail("PROBE_NETWORK_OR_RUNTIME_ERROR")}
+ })();
+}
+
 Deno.serve(async req=>{
  const origin=req.headers.get("origin");
  const headers={"Content-Type":"application/json","Cache-Control":"no-store","Vary":"Origin","Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, POST, OPTIONS"};
@@ -37,7 +77,13 @@ Deno.serve(async req=>{
  if(origin && origin!==ORIGIN)return json(403,{code:"CHAT_ORIGIN_DENIED"});
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
  if(req.method==="GET"){
-  const ready=await keyReady();
+  const ready=await keyReady(),challenge=new URL(req.url).searchParams.get("commission");
+  if(challenge!==null){
+   if(!await allowedCommission(challenge))return json(403,{code:"PROBE_NOT_AUTHORIZED"});
+   if(!ready)return json(503,{signerReady:false,issuanceEnabled:false});
+   const result=await runExchangeProbe();
+   return json(result.code==="PROBE_PASS"?200:503,{signerReady:ready,issuanceEnabled:false,...result});
+  }
   return json(ready?200:503,{signerReady:ready,issuanceEnabled:false});
  }
  if(req.method!=="POST")return json(405,{code:"CHAT_METHOD_DENIED"});
