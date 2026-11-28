@@ -82,6 +82,7 @@ async function join(name,password=""){
  if(!t){t=copy(row.payload);if(trips.some(x=>x.id===t.id))t.id=D.uid();t.friendsOriginalId=row.payload.id;trips.push(t)}
  bind(t,row);const actual=baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
 
+let activityHistory=[],activityHistoryMore=true,activityHistoryBusy=false,activityHistoryError="";
 let releaseInfo=null,activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
 function activityReadKey(){return "voyage-activity-read-"+identityId()}
 function activityRead(){return Number(localStorage.getItem(activityReadKey())||0)}
@@ -91,9 +92,9 @@ function activityUI(){
  const css=activityNode("style");css.textContent=`
  #voyageActivityBell{position:fixed;top:calc(env(safe-area-inset-top,0px) + 9px);right:12px;z-index:1100;display:flex;align-items:center;gap:5px;min-height:40px;border:1px solid #dedbe8;border-radius:99px;background:#fff;color:#303851;padding:7px 11px;box-shadow:0 3px 12px #26334c22;font-size:14px;font-weight:800}
  #voyageActivityBell .va-count{background:#d84949;color:white;border-radius:99px;padding:0 6px;font-size:11px;line-height:20px}
- #voyageActivityPanel{position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);right:12px;z-index:1101;width:min(360px,calc(100vw - 24px));max-height:65vh;overflow:auto;background:var(--card,#fff);color:var(--ink,#27334f);border:1px solid var(--line,#ddd);border-radius:18px;box-shadow:0 14px 45px #26334c38;padding:14px}
+ #voyageActivityPanel{position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);right:12px;z-index:1101;width:min(360px,calc(100vw - 24px));max-height:65vh;max-height:65dvh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--card,#fff);color:var(--ink,#27334f);border:1px solid var(--line,#ddd);border-radius:18px;box-shadow:0 14px 45px #26334c38;padding:14px}
  #voyageActivityPanel[hidden],#voyageActivityToast[hidden]{display:none!important}
- #voyageActivityPanel .va-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px}
+ #voyageActivityPanel .va-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;position:sticky;top:-14px;z-index:2;padding:8px 0;background:var(--card,#fff);border-bottom:1px solid var(--line,#ddd)}
  #voyageActivityPanel .va-row{padding:11px 0;border-top:1px solid var(--line,#ddd);overflow-wrap:anywhere}
  #voyageActivityPanel .va-meta{color:var(--muted,#718096);font-size:12px;margin-top:3px}
  #voyageActivityToast{position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);left:50%;transform:translateX(-50%);z-index:1102;width:min(410px,calc(100vw - 28px));background:#263759;color:white;border:0;border-radius:15px;padding:13px 16px;text-align:left;box-shadow:0 7px 25px #26334c44;overflow-wrap:anywhere}
@@ -105,20 +106,26 @@ function activityUI(){
  activityBell.addEventListener("click",toggle);activityToast.addEventListener("click",()=>{activityPanel.hidden=false;activityBell.setAttribute("aria-expanded","true");activityToast.hidden=true;markActivityRead();renderActivity()});document.body.append(activityBell,activityPanel,activityToast);
 }
 function markActivityRead(){if(activityRows.length)localStorage.setItem(activityReadKey(),String(Math.max(activityRead(),...activityRows.map(x=>Number(x.id)))))}
+function activityCombined(latest,history){return [...new Map([...history,...latest].map(x=>[String(x.id),x])).values()].sort((a,b)=>Number(b.id)-Number(a.id))}
+async function loadOlderActivity(){if(!auth||activityHistoryBusy||!activityHistoryMore)return;const uid=identityId(),rows=activityCombined(activityRows,activityHistory),oldest=rows[rows.length-1]?.id;if(!oldest)return;activityHistoryBusy=true;activityHistoryError="";renderActivity();try{const older=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+"&id=lt."+encodeURIComponent(oldest)+"&order=id.desc&limit=60",null,await token(),"GET");if(uid!==identityId()||uid!==activityUser)return;activityHistory=activityCombined(activityHistory,older);activityHistoryMore=older.length===60;}catch(e){activityHistoryError="暫時無法載入更早通知，請再試一次。"}finally{activityHistoryBusy=false;renderActivity()}}
 function renderActivity(){
  if(!activityBell)return;const unread=activityRows.filter(x=>Number(x.id)>activityRead()).length;
  activityBell.replaceChildren(activityNode("span","","🔔 通知"));if(unread||releaseInfo)activityBell.append(activityNode("span","va-count",String(unread+(releaseInfo?1:0))));
  if(activityPanel.hidden)return;
+ const previousScroll=activityPanel.scrollTop;
  const head=activityNode("div","va-head"),close=activityNode("button","secondary","關閉");close.type="button";close.onclick=()=>{activityPanel.hidden=true;activityBell.setAttribute("aria-expanded","false")};head.append(activityNode("strong","","旅行更新通知"),close);activityPanel.replaceChildren(head);
  if(releaseInfo){const release=activityNode("div","va-row");release.append(activityNode("strong","","VOYAGE 網站功能更新"),activityNode("div","va-meta",releaseInfo.summary||"有新的網站功能版本。"),activityNode("div","va-meta","旅行資料會保留。請完成目前編輯後再更新。"));const update=activityNode("button","secondary","更新網站");update.onclick=applyRelease;release.append(update);activityPanel.append(release)}if(!activityRows.length&&!releaseInfo)activityPanel.append(activityNode("p","va-meta","目前沒有新通知"));
- for(const x of activityRows){const item=activityNode("div","va-row");item.append(activityNode("strong","",x.actor_name+" "+x.detail),activityNode("div","va-meta",x.trip_name+" · "+new Date(x.created_at).toLocaleString("zh-TW")));activityPanel.append(item)}
+ for(const x of activityCombined(activityRows,activityHistory)){const item=activityNode("div","va-row");item.append(activityNode("strong","",x.actor_name+" "+x.detail),activityNode("div","va-meta",x.trip_name+" · "+new Date(x.created_at).toLocaleString("zh-TW")));activityPanel.append(item)}
+ if(activityHistoryError)activityPanel.append(activityNode("p","va-meta",activityHistoryError));
+ if(activityHistoryMore&&(activityRows.length===60||activityHistory.length)){const more=activityNode("button","secondary",activityHistoryBusy?"載入中…":"載入更早通知");more.type="button";more.disabled=activityHistoryBusy;more.onclick=loadOlderActivity;activityPanel.append(more)}else if(activityHistory.length)activityPanel.append(activityNode("p","va-meta","已載入所有可查看的通知"));
+ activityPanel.scrollTop=previousScroll;
 }
 async function pollActivity(){
  if(!auth||document.hidden)return;
  try{
- const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[]}
+ const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[];activityHistory=[];activityHistoryMore=true;activityHistoryBusy=false;activityHistoryError=""}
  const rows=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+"&order=id.desc&limit=60",null,await token(),"GET");
- activityUI();const fresh=rows.filter(x=>Number(x.id)>activitySeen);activityRows=rows;
+ activityUI();const fresh=rows.filter(x=>Number(x.id)>activitySeen);if(activityHistory.length||!activityHistoryMore)activityHistory=activityCombined(activityRows,activityHistory);activityRows=rows;
  if(fresh.length){activitySeen=Math.max(activitySeen,...fresh.map(x=>Number(x.id)));if(activityPanel.hidden){activityToast.textContent=fresh[0].actor_name+" "+fresh[0].detail+(fresh.length>1?" · 另有 "+(fresh.length-1)+" 則更新":"");activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>{activityToast.hidden=true},6500)}}
  activityReady=true;if(!activityPanel.hidden)markActivityRead();renderActivity();
  }catch(e){console.warn("VOYAGE activity",e.message)}
