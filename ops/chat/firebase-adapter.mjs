@@ -41,9 +41,16 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
   },
   async loadOlder(){
    if(closed||loading||exhausted||!cursor)return {rows:[],hasOlder:false};
-   loading=true;try{await ready();const snap=await sdk.getDocsFromServer(sdk.query(col,...base(),sdk.startAfter(cursor),sdk.limit(pageSize)));
+   loading=true;try{await ready();const snap=await sdk.getDocsFromServer(sdk.query(col,...base(),sdk.startAt(cursor),sdk.limit(pageSize)));
     if(closed||snap.metadata?.fromCache||snap.docs.some(d=>d.metadata?.hasPendingWrites))throw Error("CHAT_SERVER_ACK_REQUIRED");
-    const rows=snap.docs.map(decode);if(snap.docs.length)cursor=snap.docs.at(-1);exhausted=rows.length<pageSize;
+    // Include the previously confirmed boundary so coverage can prove page adjacency.
+    // No forward movement or exhausted flag on an inconsistent server response.
+    const rows=snap.docs.map(decode),boundary=decode(cursor);
+    const first=rows[0];
+    if(!first||rows.length>pageSize||new Set(rows.map(m=>m.id)).size!==rows.length||first.id!==boundary.id||first.at!==boundary.at||first.senderId!==boundary.senderId||first.text!==boundary.text||first.replyTo!==boundary.replyTo||first.displayName!==boundary.displayName)throw Error("CHAT_PAGE_BOUNDARY_MISMATCH");
+    const cmp=(a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0);
+    if(rows.some((m,i)=>i>0&&cmp(rows[i-1],m)<=0))throw Error("CHAT_PAGE_ORDER_INVALID");
+    cursor=snap.docs.at(-1);exhausted=rows.length<pageSize;
     return {rows,hasOlder:!exhausted};
    }finally{loading=false}
   },
