@@ -8,6 +8,29 @@ const hav=(a,b)=>{const r=Math.PI/180,x=(b.lat-a.lat)*r,y=(b.lon-a.lon)*r,h=Math
 const point=(lat,lon)=>lat!==""&&lon!==""&&lat!=null&&lon!=null&&Number.isFinite(+lat)&&Number.isFinite(+lon)&&Math.abs(+lat)<=90&&Math.abs(+lon)<=180?{lat:+lat,lon:+lon}:null;
 const metro=p=>p&&p.lat>=13.35&&p.lat<=14.15&&p.lon>=99.95&&p.lon<=101.05;
 const aliases=[["暹羅百麗宮","Siam Paragon","สยามพารากอน"],["恰圖恰週末市集","Chatuchak Weekend Market","ตลาดนัดจตุจักร","乍都乍","洽圖洽","恰圖恰市集","札都甲"],["民主紀念碑","Democracy Monument","อนุสาวรีย์ประชาธิปไตย"],["勝利紀念碑","Victory Monument","อนุสาวรีย์ชัยสมรภูมิ"],["暹羅天地","ICONSIAM","ไอคอนสยาม"],["四面佛","Erawan Shrine","ศาลท้าวมหาพรหม"],["中央世界購物中心","CentralWorld","เซ็นทรัลเวิลด์","中央世界","中央世界購物商場","中央世界購物廣場","中央世界购物广场","中央世界购物中心","Central World"],["考山路","Khao San Road","ถนนข้าวสาร"],["大皇宮","Grand Palace","พระบรมมหาราชวัง"],["水門市場","Pratunam Market","ตลาดประตูน้ำ"],["曼谷火車站","Hua Lamphong","หัวลำโพง"],["阿索克","Asok","อโศก"],["暹羅","Siam","สยาม"],["三燕","Sam Yan","สามย่าน"],["帕亞泰","Phaya Thai","พญาไท"],["廊曼機場","Don Mueang Airport","ท่าอากาศยานดอนเมือง"]];
+aliases.push(
+ ["廊曼火車站","SRT Don Muang","SRT ดอนเมือง","Don Muang Railway Station","Don Mueang Railway Station"],
+ ["廊曼機場三樓下車處","Donmueang Airport (Drop off @ Floor 3)","สนามบินดอนเมือง (จุดจอดส่งสาย A ชั้น 3)"],
+ ["農維瓦特火車站","SRT Nong Wiwat","SRT หนองวิวัฒน์","Nong Wiwat","หนองวิวัฒน์"],
+ ["東雅囊火車站","SRT Don Ya Nang","SRT ดอนหญ้านาง","Don Ya Nang","ดอนหญ้านาง"],
+ ["班帕奇交匯站","SRT Ban Phachi Junction","SRT ชุมทางบ้านภาชี","Ban Phachi Junction","ชุมทางบ้านภาชี"],
+ ["大城火車站","SRT Ayutthaya","SRT อยุธยา","Ayutthaya Railway Station","สถานีรถไฟอยุธยา"],
+ ["華富里","Lop Buri","ลพบุรี","Lopburi"],
+ ["曼谷中央車站","Krung Thep Aphiwat","กรุงเทพอภิวัฒน์","SRT Krung Thep Aphiwat","SRT กรุงเทพอภิวัฒน์","Bang Sue Grand Station"],
+ ["恰圖恰公園（第 1 站）","Chatuchak Park ( Stop 1)","สวนจตุจักร (จุดที่ 1)"],
+ ["拉差丹利 Big C","Big C Rajdamri","บิ๊กซีราชดำริ","Big C Ratchadamri"],
+ ["莫奇第二客運站","Mochit 2","อู่หมอชิต 2","Mo Chit 2"],
+ ["中央拉瑪三購物中心","Central RAMA 3","เซ็นทรัลพระราม 3"],
+ ["泰國陸路運輸局","Department of Land Transport","กรมการขนส่งทางบก"],
+ ["民主紀念碑（後方站牌）","After Democracy Monument","หลังอนุสาวรีย์ประชาธิปไตย"],
+ ["民主紀念碑（前方站牌）","Before Democracy Monument","ก่อนอนุสาวรีย์ประชาธิปไตย"],
+ ["暹羅廣場","Siam Square","สยามสแควร์"],["Terminal 21 阿索克","Terminal 21 Asok","เทอร์มินอล 21 อโศก"],
+ ["曼谷河畔夜市","Asiatique The Riverfront","เอเชียทีค เดอะ ริเวอร์ฟร้อนท์"],
+ ["喬德夜市","Jodd Fairs","จ๊อดแฟร์"],["唐人街","Yaowarat Road","ถนนเยาวราช","Chinatown Bangkok"],
+ ["鄭王廟","Wat Arun","วัดอรุณ"],["臥佛寺","Wat Pho","วัดโพธิ์"],["MBK 購物中心","MBK Center","เอ็มบีเค เซ็นเตอร์"],
+ ["蘇凡納布機場","Suvarnabhumi Airport","ท่าอากาศยานสุวรรณภูมิ","素萬那普機場"],
+ ["大城府","Ayutthaya","พระนครศรีอยุธยา"],["芭達雅","Pattaya","พัทยา"],["華欣","Hua Hin","หัวหิน"],["清邁","Chiang Mai","เชียงใหม่"],["北碧","Kanchanaburi","กาญจนบุรี"]
+);
 const outsidePlaces=[["大府城獅子園","大城府獅子園","大城獅子園","大城獅子王動物園","大城府獅子動物園","Sriayuthaya Lion Park","Sri Ayutthaya Lion Park"]];
 const knownOutside=q=>outsidePlaces.some(a=>a.some(x=>norm(x)===norm(q)));
 const thailand=p=>p&&p.lat>=5.5&&p.lat<=20.6&&p.lon>=97.3&&p.lon<=105.7;
