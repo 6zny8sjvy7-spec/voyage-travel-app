@@ -3,8 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'ops/chat/firestore.rules.draft'
-      - 'ops/chat/firestore-rules.test.mjs'
+      - 'ops/chat/**'
       - '.github/workflows/qa-chat-rules-isolated.yml'
   workflow_dispatch:
 permissions:
@@ -20,6 +19,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
+      - name: Test room and reader integration with synthetic data
+        run: node --test ops/chat/room-integration.test.mjs
       - name: Test rules only against disposable demo project
         shell: bash
         run: |
