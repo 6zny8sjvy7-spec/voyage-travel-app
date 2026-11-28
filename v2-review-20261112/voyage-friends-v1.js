@@ -82,7 +82,7 @@ async function join(name,password=""){
  if(!t){t=copy(row.payload);if(trips.some(x=>x.id===t.id))t.id=D.uid();t.friendsOriginalId=row.payload.id;trips.push(t)}
  bind(t,row);const actual=baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
 
-let activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
+let releaseInfo=null,activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
 function activityReadKey(){return "voyage-activity-read-"+identityId()}
 function activityRead(){return Number(localStorage.getItem(activityReadKey())||0)}
 function activityNode(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n}
@@ -107,10 +107,10 @@ function activityUI(){
 function markActivityRead(){if(activityRows.length)localStorage.setItem(activityReadKey(),String(Math.max(activityRead(),...activityRows.map(x=>Number(x.id)))))}
 function renderActivity(){
  if(!activityBell)return;const unread=activityRows.filter(x=>Number(x.id)>activityRead()).length;
- activityBell.replaceChildren(activityNode("span","","🔔 通知"));if(unread)activityBell.append(activityNode("span","va-count",String(unread)));
+ activityBell.replaceChildren(activityNode("span","","🔔 通知"));if(unread||releaseInfo)activityBell.append(activityNode("span","va-count",String(unread+(releaseInfo?1:0))));
  if(activityPanel.hidden)return;
  const head=activityNode("div","va-head"),close=activityNode("button","secondary","關閉");close.type="button";close.onclick=()=>{activityPanel.hidden=true;activityBell.setAttribute("aria-expanded","false")};head.append(activityNode("strong","","旅行更新通知"),close);activityPanel.replaceChildren(head);
- if(!activityRows.length)activityPanel.append(activityNode("p","va-meta","目前沒有新通知"));
+ if(releaseInfo){const release=activityNode("div","va-row");release.append(activityNode("strong","","VOYAGE 網站功能更新"),activityNode("div","va-meta",releaseInfo.summary||"有新的網站功能版本。"),activityNode("div","va-meta","旅行資料會保留。請完成目前編輯後再更新。"));const update=activityNode("button","secondary","更新網站");update.onclick=applyRelease;release.append(update);activityPanel.append(release)}if(!activityRows.length&&!releaseInfo)activityPanel.append(activityNode("p","va-meta","目前沒有新通知"));
  for(const x of activityRows){const item=activityNode("div","va-row");item.append(activityNode("strong","",x.actor_name+" "+x.detail),activityNode("div","va-meta",x.trip_name+" · "+new Date(x.created_at).toLocaleString("zh-TW")));activityPanel.append(item)}
 }
 async function pollActivity(){
@@ -263,5 +263,33 @@ function compactNames(prefix,names,total){const wrap=E("div",{class:"v1-sub"});c
 const foods=pages.foods;if(foods)pages.foods=box=>{foods(box);const t=current(),who=member();if(!t.cloudId||!who)return;[...box.querySelectorAll(".v3-food-row")].forEach((row,i)=>{const x=t.foodWishlist[i],main=row.querySelector(".v1-item-main");if(!x||!main)return;const by=x.visitedBy||{},names=Object.keys(by).filter(k=>by[k]);const b=[...row.querySelectorAll("button")].find(n=>/已吃過|標記未吃/.test(n.textContent));if(!b)return;const title=main.querySelector("strong");if(title)title.textContent=(by[who]?"✓ ":"")+x.name;b.textContent=by[who]?"取消我的已吃過":"✓ 我已吃過";main.append(compactNames("已吃過：",names,(t.people||[]).length));if(x.visited&&!names.length)main.append(E("div",{class:"v1-sub",text:"舊完成紀錄（未記姓名）"}));b.onclick=()=>{x.visitedBy=x.visitedBy||{};x.visitedBy[who]=!x.visitedBy[who];save();U.renderMore();sync()}})};
 const wishlist=pages.wishlist;if(wishlist)pages.wishlist=box=>{wishlist(box);const t=current();if(!t.cloudId||!state[t.cloudId]||!member())return;const rows=[...box.children].filter(r=>r.classList.contains("v1-item"));rows.forEach((r,i)=>{const x=t.wishlist[i],check=r.querySelector(".v1-check"),main=r.querySelector(".v1-item-main");if(!x||!check||!main)return;main.append(E("div",{class:"v1-sub",text:x.bought?"已購買："+(x.boughtBy||"未記錄"):"尚未購買"}));check.onchange=()=>{x.bought=check.checked;if(x.bought)x.boughtBy=personName(t);else delete x.boughtBy;save();U.renderMore();sync()}})};
 const packing=pages.packing;if(packing)pages.packing=box=>{packing(box);const t=current();if(!t.cloudId||!state[t.cloudId]||!member())return;const who=personName(t);const selector=box.querySelector("#vPackPerson");if(selector){selector.value=who;selector.disabled=true}const rows=[...box.children].filter(r=>r.classList.contains("v1-item"));rows.forEach((r,i)=>{const x=t.packing[i],check=r.querySelector(".v1-check"),main=r.querySelector(".v1-item-main");if(!x||!check||!main)return;x.checkedBy=x.checkedBy||{};check.checked=!!x.checkedBy[who];main.append(compactNames("已打包：",Object.keys(x.checkedBy).filter(k=>x.checkedBy[k]),(t.people||[]).length));check.onchange=()=>{x.checkedBy[who]=check.checked;save();U.renderMore();sync()}})};
+
+let releaseChecking=false,releaseApplying=false;
+const runningRelease=document.querySelector('meta[name="voyage-release"]')?.content||"";
+async function checkRelease(){
+ if(releaseChecking||document.hidden)return;releaseChecking=true;
+ try{
+ const url=new URL(location.origin+"/voyage-travel-app/");url.searchParams.set("_release",String(Date.now()));
+ const res=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(12000)});if(!res.ok)return;
+ const html=new DOMParser().parseFromString(await res.text(),"text/html");
+ const latest=html.querySelector('meta[name="voyage-release"]')?.content;
+ const summary=html.querySelector('meta[name="voyage-release-notes"]')?.content||"VOYAGE 功能及穩定性改善。";
+ if(latest&&latest!==runningRelease&&releaseInfo?.id!==latest){releaseInfo={id:latest,summary};activityUI();renderActivity();activityToast.textContent="VOYAGE 有新版："+summary;activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>activityToast.hidden=true,8000)}
+ }catch{}finally{releaseChecking=false}
+}
+async function applyRelease(){
+ if(releaseApplying)return;releaseApplying=true;
+ try{
+ if(uiBusy||running||document.querySelector("dialog[open]")||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")){toast("請先完成目前編輯，再更新網站");return}
+ save();
+ if(auth)await sync(true);
+ const pending=trips.some(t=>t.cloudId&&state[t.cloudId]&&!eq(payload(t),state[t.cloudId].base));
+ if(pending||conflict||running){toast("尚有未同步的修改，請完成同步後更新");return}
+ if(!confirm("更新 VOYAGE 網站功能？原旅行、登入及本機資料會保留。"))return;
+ const u=new URL(location.href);u.searchParams.set("release",releaseInfo?.id||Date.now());location.replace(u.toString());
+ }catch(e){toast("暫時無法更新："+e.message)}finally{releaseApplying=false}
+}
+setTimeout(checkRelease,2000);setInterval(checkRelease,45000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkRelease()});
 setInterval(()=>{if(!uiBusy)sync()},5000);if(auth&&!invite)setTimeout(()=>sync(true),800);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!uiBusy)sync()});if(invite)setTimeout(()=>U.showPage("collab"),700);else if(!auth||restoreLinkId)setTimeout(firstRun,300);window.addEventListener("hashchange",()=>{const id=tripCode(location.href);if(UUID_RE.test(id)){restoreLinkId=id;firstRun()}});U.renderMore();
 })();
