@@ -1,7 +1,7 @@
 name: VOYAGE isolated chat rules QA
 on:
   push:
-    branches: [main]
+    branches: [main, qa/chat-integration]
     paths:
       - 'ops/chat/**'
       - '.github/workflows/qa-chat-rules-isolated.yml'
@@ -30,9 +30,9 @@ jobs:
           java -version
           unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN GCLOUD_PROJECT GOOGLE_CLOUD_PROJECT FIREBASE_CONFIG
           tmp="$(mktemp -d)"
-          cp ops/chat/firestore.rules.draft ops/chat/firestore-rules.test.mjs "$tmp/"
+          cp ops/chat/firestore.rules.draft ops/chat/*.mjs "$tmp/"
           cd "$tmp"
           printf '%s\n' '{"private":true,"type":"module"}' > package.json
           printf '%s\n' '{"firestore":{"rules":"firestore.rules.draft"},"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false},"singleProjectMode":true}}' > firebase.json
           npm install --save-exact --ignore-scripts --no-audit --no-fund firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@15.34.0
-          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-voyage-chat-rules --config firebase.json 'node --test --test-concurrency=1 firestore-rules.test.mjs'
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-voyage-chat-rules --config firebase.json 'node --test --test-concurrency=1 firestore-rules.test.mjs sdk-integration.test.mjs'
