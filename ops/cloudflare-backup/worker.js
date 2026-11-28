@@ -39,4 +39,21 @@ async function handle(req,env){
   return json(200,{trip_id:id,version:v,digest});
  }catch{return json(503,{error:"backup_unavailable"})}
 }
-export default {fetch:handle};
+// Scheduler has a separate scoped invocation credential. It never receives recovery keys or plaintext.
+async function scheduled(_event,env){
+ const token=env.REPLICATION_INVOKE_TOKEN;
+ if(typeof token!=="string"||!(/^[a-f0-9]{64}$/).test(token)){
+  console.warn("VOYAGE_REPLICATION_SCHEDULER_NOT_CONFIGURED");
+  return;
+ }
+ try{
+  const r=await fetch("https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-revision-backup?mode=replicate",{
+   method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}",redirect:"error",signal:AbortSignal.timeout(45000)
+  });
+  const status=r.status;
+  if(r.body)await r.body.cancel();
+  if(status!==200){console.warn("VOYAGE_REPLICATION_SCHEDULER_HTTP_"+status);throw Error("replication_not_ok")}
+  console.log("VOYAGE_REPLICATION_SCHEDULER_OK");
+ }catch{throw Error("VOYAGE_REPLICATION_SCHEDULER_FAILED")}
+}
+export default {fetch:handle,scheduled};
