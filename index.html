@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><link rel="canonical" href="https://6zny8sjvy7-spec.github.io/voyage-travel-app/"><meta name="voyage-release" content="20261129-food-edit2"><meta name="voyage-release-notes" content="修正美食編輯儲存錯誤，原有收藏及旅行資料保留。"><base href="/voyage-travel-app/v2-review-20261112/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eaf3fc"><title>VOYAGE｜智慧旅行</title>
+<html lang="zh-Hant"><head><meta charset="utf-8"><link rel="canonical" href="https://6zny8sjvy7-spec.github.io/voyage-travel-app/"><meta name="voyage-release" content="20261129-food-links-area1"><meta name="voyage-release-notes" content="美食清單新增可點擊網址與區域篩選，保留所有收藏與共編紀錄。"><base href="/voyage-travel-app/v2-review-20261112/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eaf3fc"><title>VOYAGE｜智慧旅行</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#edf4fc;--ink:#183453;--muted:#7087a2;--card:#ffffffed;--line:#dce7f3;--blue:#2878d4;--soft:#e7f1ff;--shadow:0 16px 45px #1b527319}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;transition:background .3s,color .3s}body.dark{--bg:#dbe7f5;--ink:#243953;--muted:#607e9d;--card:#f7fafff4;--line:#bfd1e7;--blue:#2a6bbb;--soft:#e3edf9;--shadow:0 16px 45px #294f8a24}button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #68adff}button{border:0}input,select{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:11px 12px;border-radius:13px;min-width:0}input[type=checkbox]{accent-color:#2878d4;width:19px;height:19px}.shell{max-width:1120px;margin:auto;padding:0 18px 100px}.hero{position:relative;isolation:isolate;overflow:hidden;min-height:300px;border-radius:0 0 32px 32px;color:#fff;background:linear-gradient(110deg,#2c79b9a8,#0b386f55),url('https://images.unsplash.com/photo-1538485399081-7c8975b2b60b?auto=format&fit=crop&w=1800&q=80') center/cover}.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0a264bbd,transparent 70%);z-index:-1}.hero-inner{max-width:1120px;margin:auto;padding:24px 24px 30px}.brand{font-weight:800;letter-spacing:5px;font-size:23px}.hero-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.hero h1{font-size:clamp(28px,6vw,46px);line-height:1.2;margin:42px 0 6px}.hero p{margin:0;opacity:.9}.hero .overline{letter-spacing:2px;font-size:12px;opacity:.85}.theme{background:#ffffff26;border:1px solid #ffffff60;color:white;border-radius:100px;padding:9px 13px}.glass{background:#ffffff26;backdrop-filter:blur(15px);border:1px solid #ffffff55;border-radius:20px;padding:13px 16px;margin-top:22px;display:flex;align-items:center;gap:15px;max-width:430px}.temp{font-size:28px;font-weight:750}.sub{font-size:12px;opacity:.8}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,.8fr);gap:20px;margin-top:22px}.card{background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:22px;margin-bottom:18px}.card h2{font-size:20px;margin:0 0 14px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:2px;color:var(--muted);text-transform:uppercase}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar>*{flex-shrink:0}.primary{background:#2878d4;color:#fff;border-radius:13px;padding:11px 15px;font-weight:700}.secondary{background:var(--soft);color:var(--ink);border-radius:12px;padding:9px 12px}.ghost{background:transparent;color:var(--muted);padding:7px 9px}.tripbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.tripbar select{max-width:100%;flex:1}.dates{display:flex;gap:8px;overflow:auto;padding:3px 0 13px}.date{min-width:68px;padding:9px 12px;border-radius:13px;background:var(--soft);color:var(--ink);text-align:center}.date.active{background:#2878d4;color:#fff}.date b{display:block;font-size:19px}.date span{font-size:11px}.timeline{border-left:2px solid var(--line);margin-left:14px;padding-left:22px}.event{position:relative;padding:3px 0 20px}.event:before{content:"";position:absolute;left:-31px;top:15px;background:#2878d4;width:14px;height:14px;border:4px solid var(--card);border-radius:50%;box-shadow:0 0 0 1px var(--line)}.event.done{opacity:.55}.event.done .event-title{text-decoration:line-through}.event-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.event-time{font-size:12px;font-weight:800;color:var(--blue)}.event-title{font-size:17px;font-weight:750;flex:1}.event-detail{font-size:12px;color:var(--muted);margin:4px 0 10px}.event-actions{display:flex;flex-wrap:wrap;gap:5px}.event-actions button{font-size:12px;padding:7px 9px;border-radius:9px;background:var(--soft);color:var(--ink)}#map{height:370px;border-radius:17px;z-index:0}.mapnote{font-size:12px;color:var(--muted);margin-top:9px}.formrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.formrow input{flex:1;min-width:130px}.formrow input[type=time]{flex:0 0 115px}.footnav{position:fixed;z-index:1000;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:5px;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom));backdrop-filter:blur(20px)}.footnav a{color:var(--muted);font-size:12px;text-decoration:none;text-align:center;min-width:70px}.footnav strong{display:block;font-size:20px;color:var(--blue)}.pin{background:#2878d4;color:white;border:3px solid white;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;box-shadow:0 3px 10px #123a6980;font-weight:800}.hint{font-size:12px;color:var(--muted)}.status{border-radius:12px;background:var(--soft);padding:10px 12px;color:var(--ink);font-size:12px;margin-top:12px}.statrow{display:flex;justify-content:space-between;gap:10px}.statrow b{font-size:20px}.hidden{display:none!important}body[data-tab] #trips,body[data-tab] #itinerary,body[data-tab] #mapSection,body[data-tab] #recommend{display:none}body[data-tab='trips'] #trips,body[data-tab='itinerary'] #itinerary,body[data-tab='discover'] #recommend{display:block}body[data-tab] .layout{display:block}body[data-tab] .layout>div{display:contents}body[data-tab] #dataSection{display:none}body[data-tab='trips'] #dataSection[style*='block']{display:block}body[data-tab] .hero{display:none}body[data-tab='trips'] .hero{display:block}body[data-tab='trips'] #itinerary{display:block}body[data-tab='trips'] #recommend{display:block}body[data-tab] .shell{padding-top:20px}.hidden{display:none!important}.weatherfx{position:absolute;inset:0;pointer-events:none;overflow:hidden}.weatherfx i{position:absolute;top:-30px;animation:fall 3s linear infinite;color:white;font-style:normal;opacity:.75}@keyframes fall{to{transform:translateY(390px)}}@media(max-width:760px){.layout{grid-template-columns:1fr}.hero{min-height:290px}.hero h1{margin-top:36px}.card{padding:18px}.shell{padding:0 12px 95px}#map{height:320px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;scroll-behavior:auto!important}}
@@ -263,6 +263,14 @@ body.dark .v3-time-track{background:repeating-linear-gradient(to bottom,transpar
 .v3-food-emoji{font-size:34px}
 .v3-food-row{display:flex;gap:10px;flex-wrap:wrap;padding:13px;margin:9px 0;border:1px solid var(--line);border-radius:13px;background:var(--card)}
 .v3-food-row .v1-actions{align-self:center}
+.v3-food-row[hidden]{display:none!important}
+.v3-food-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:9px 0}
+.v3-food-filter label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;font-weight:700}
+.v3-food-region-select{max-width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:7px}
+.v3-food-area{display:inline-block;margin:4px 0 2px;padding:2px 7px;border-radius:8px;background:#eaf3fc;color:#345b91;font-size:11px;font-weight:700}
+.v3-food-description{overflow-wrap:anywhere}.v3-food-description a,.v3-food-open-link{color:#315bc3;text-decoration:underline;overflow-wrap:anywhere}
+.v3-food-open-link{display:inline-block;margin:5px 0;font-size:12px;font-weight:700}
+
 @media(max-width:670px){
  .hero-art{right:10px;bottom:10px;width:108px}
  #v3WeatherArt{width:110px;height:95px;transform:scale(.7);transform-origin:right center;margin-left:-24px}
@@ -1226,6 +1234,60 @@ rows.forEach((row,i)=>{const pack=t.packing[i];if(!pack)return;const input=E("in
  row.dataset.packId=String(pack.id)});
 countUp();
 };
+// Display-only: no geocoding requests, data migration, reordering or writes.
+function foodSafeUrl(raw){
+ if(typeof raw!=="string"||!raw.trim())return null;
+ try{const u=new URL(raw.trim());return /^(https?:)$/.test(u.protocol)&&u.hostname&&!u.username&&!u.password?u:null}catch{return null}
+}
+function foodTextLinks(node,value){
+ const text=String(value??"");let end=0;
+ for(const m of text.matchAll(/https?:\/\/[^\s<>"'\u3000-\u303f\uff00-\uffef\p{Script=Han}]+/giu)){
+  const raw=m[0].replace(/[.,!?;:)\]}]+$/g,""),url=foodSafeUrl(raw);if(!url)continue;
+  node.append(document.createTextNode(text.slice(end,m.index)),E("a",{href:url.href,target:"_blank",rel:"noopener noreferrer",text:raw}));end=m.index+raw.length;
+ }
+ node.append(document.createTextNode(text.slice(end)));
+}
+function foodMapHost(u){return u&&(/^(maps\.app\.goo\.gl|maps\.google\.[a-z.]+|map\.naver\.com|naver\.me|maps\.apple\.com|maps\.kakao\.com|kko\.to)$/i.test(u.hostname)||(/^www\.google\.[a-z.]+$/i.test(u.hostname)&&u.pathname.startsWith("/maps"))||(u.hostname==="goo.gl"&&u.pathname.startsWith("/maps/")))}
+const foodThaiAreas=[
+ ["大城｜Ayutthaya",/\b(?:phra nakhon si ayutthaya|ayutthaya)\b|พระนครศรีอยุธยา|大城府|大城區/i],
+ ["曼谷｜Pathum Wan（暹羅／中央區）",/\bpathum\s*wan\b|ปทุมวัน|巴吞旺/i],
+ ["曼谷｜Watthana（素坤逸北側）",/\b(?:watthana|wattana|vadhana)\b|วัฒนา|瓦他那/i],
+ ["曼谷｜Khlong Toei（素坤逸南側）",/\bkhlong\s*toei\b|คลองเตย|空堤/i],
+ ["曼谷｜Sathon（沙吞）",/\b(?:sathon|sathorn)\b|สาทร|沙吞/i],
+ ["曼谷｜Bang Rak（是隆一帶）",/\bbang\s*rak\b|บางรัก|挽叻/i],
+ ["曼谷｜Bang Kho Laem",/\bbang\s*kho\s*laem\b|บางคอแหลม/i],
+ ["曼谷｜Phaya Thai",/\bphaya\s*thai\b|พญาไท|披耶泰/i],
+ ["曼谷｜Ratchathewi（拉差貼威）",/\bratchathewi\b|ราชเทวี|拉差貼威/i],
+ ["曼谷｜Samphanthawong（唐人街一帶）",/\bsamphanthawong\b|สัมพันธวงศ์|三攀他旺/i],
+ ["曼谷｜Phra Nakhon（舊城）",/\bphra\s*nakhon\b|พระนคร|帕那空/i],
+ ["曼谷｜Chatuchak（洽圖洽）",/\bchatuchak\b|จตุจักร|洽圖洽/i],
+ ["曼谷｜Huai Khwang",/\bhuai\s*khwang\b|ห้วยขวาง/i],
+ ["曼谷｜Din Daeng",/\bdin\s*daeng\b|ดินแดง/i],
+ ["曼谷｜Yan Nawa",/\byan\s*nawa\b|ยานนาวา/i],
+ ["曼谷｜Khlong San",/\bkhlong\s*san\b|คลองสาน/i]
+];
+function foodRegion(x,t){
+ const address=String(x.address??"").replace(/https?:\/\/\S+/gi," ").trim();
+ const urls=[x.url,...String(x.address??"").matchAll(/https?:\/\/[^\s<>"']+/gi)].map(v=>foodSafeUrl(typeof v==="string"?v:v[0])).filter(Boolean);
+ // Only explicit address parameters in supported map URLs, not business names or opaque short URLs.
+ const hints=[];for(const u of urls){if(!foodMapHost(u))continue;for(const k of ["query","q","address","daddr","destination"]){const v=u.searchParams.get(k);if(v)hints.push(v)}}
+ const thai=/泰國|thailand|กรุงเทพ|bangkok|曼谷/i.test(String(t.country??"")+" "+String(t.city??"")+" "+address);
+ const classify=value=>{
+  if(!thai||!value)return null;
+  // Prefer explicit district near the end of an address over earlier subdistrict/road names.
+  const district=[...value.matchAll(/(?:\bkhet\s+|เขต\s*)([^,，]+?)(?=,|，|\bBangkok\b|กรุงเทพ|\d{5}|$)/giu)].at(-1)?.[1];
+  if(district){const matched=foodThaiAreas.filter(([,re])=>re.test(district));if(matched.length===1)return matched[0][0]}
+  if(foodThaiAreas[0][1].test(value))return foodThaiAreas[0][0];
+  const matches=foodThaiAreas.slice(1).filter(([,re])=>re.test(value));if(matches.length===1)return matches[0][0];
+  if(matches.length>1)return "曼谷｜行政區待確認";
+  return /\bbangkok\b|กรุงเทพ|曼谷/i.test(value)?"曼谷｜行政區待確認":null;
+ };
+ const fromAddress=classify(address);if(fromAddress&&!fromAddress.includes("待確認"))return {label:fromAddress,source:"地址"};
+ const found=[...new Set(hints.map(classify).filter(v=>v&&!v.includes("待確認")))];
+ if(found.length===1)return {label:found[0],source:"地圖網址中的明確地址"};
+ return {label:fromAddress||"區域待確認",source:""};
+}
+let foodAreaFilter=new Map();
 function editFoodWishlist(t,id){
 const find=()=>{if(trip()!==t||!Array.isArray(t.foodWishlist)||typeof id!=="string"||!id)throw Error("旅行已切換，請重新開啟編輯");const matches=t.foodWishlist.filter(v=>v.id===id);if(matches.length!==1)throw Error("收藏已變更或不存在，請重新開啟名單");return matches[0]};
 const original=find(),keys=["name","kind","address","cost","notes","url"],ids=["vFoodEditName","vFoodEditKind","vFoodEditAddress","vFoodEditCost","vFoodEditNotes","vFoodEditURL"],base=Object.fromEntries(keys.map(k=>[k,original[k]]));
@@ -1263,13 +1325,26 @@ field("vFoodCost","預估金額（目的地幣別）","number","0",{min:0,step:"
 field("vFoodNotes","想吃的品項、排隊及營業提醒","textarea","",{full:true}),
 field("vFoodURL","地圖／官方網址（HTTPS，選填）","url","",{full:true})
 ],()=>{const name=get("vFoodName"),url=get("vFoodURL"),cost=D.amount(get("vFoodCost"));if(!name||cost===null)throw Error("請輸入名稱與有效預算");if(url&&!/^https:\/\//i.test(url))throw Error("網址必須是 HTTPS");t.foodWishlist.push({id:D.uid(),name,kind:get("vFoodKind"),address:get("vFoodAddress"),cost,notes:get("vFoodNotes"),url,visited:false});return true})},"primary")]));
-for(const x of t.foodWishlist){const card=E("div",{class:"v3-food-row"}),main=E("div",{class:"v1-item-main"});main.append(E("strong",{text:(x.visited?"✓ ":"")+x.name}),E("div",{class:"v1-sub",text:[({restaurant:"餐廳",street:"小吃",dessert:"甜點",coffee:"咖啡",market:"市場",dish:"料理"}[x.kind]||"美食"),x.address,x.cost?D.money(x.cost,t.currency):"",x.notes].filter(Boolean).join(" · ")}));card.append(main);
+const regions=t.foodWishlist.map(x=>foodRegion(x,t)),counts=new Map();for(const a of regions)counts.set(a.label,(counts.get(a.label)||0)+1);
+const filter=E("select",{"aria-label":"美食區域篩選",class:"v3-food-region-select"}),summary=E("span",{class:"v1-sub","aria-live":"polite"}),toolbar=E("div",{class:"v3-food-filter"});
+filter.append(E("option",{value:"",text:"全部區域（"+t.foodWishlist.length+"）"}));
+for(const [label,count] of [...counts].sort((a,b)=>a[0].localeCompare(b[0],"zh-Hant")))filter.append(E("option",{value:label,text:label+"（"+count+"）"}));
+const previous=foodAreaFilter.get(t.id)||"";filter.value=counts.has(previous)?previous:"";toolbar.append(E("label",{text:"依區域查看"},[filter]),summary);if(t.foodWishlist.length)box.append(toolbar);
+const regionRows=[];
+function applyFoodRegion(){const selected=filter.value;foodAreaFilter.set(t.id,selected);let shown=0;for(const [row,label] of regionRows){const show=!selected||selected===label;row.hidden=!show;if(show)shown++}summary.textContent="顯示 "+shown+" / "+t.foodWishlist.length+" 筆";}
+filter.addEventListener("change",applyFoodRegion);
+for(let foodIndex=0;foodIndex<t.foodWishlist.length;foodIndex++){const x=t.foodWishlist[foodIndex],region=regions[foodIndex],card=E("div",{class:"v3-food-row"}),main=E("div",{class:"v1-item-main"});regionRows.push([card,region.label]);
+main.append(E("strong",{text:(x.visited?"✓ ":"")+x.name}),E("div",{class:"v3-food-area",text:region.label,title:region.source?"依"+region.source+"判定":"尚無足夠地址資訊"}));
+const description=E("div",{class:"v1-sub v3-food-description"});foodTextLinks(description,[({restaurant:"餐廳",street:"小吃",dessert:"甜點",coffee:"咖啡",market:"市場",dish:"料理"}[x.kind]||"美食"),x.address,x.cost?D.money(x.cost,t.currency):"",x.notes].filter(Boolean).join(" · "));main.append(description);
+const url=foodSafeUrl(x.url);if(url)main.append(E("a",{class:"v3-food-open-link",href:url.href,target:"_blank",rel:"noopener noreferrer",text:foodMapHost(url)?"📍 開啟地圖":"🔗 開啟網址"}));else if(x.url)main.append(E("div",{class:"v1-sub",text:"原網址格式待確認："+String(x.url)}));
+card.append(main);
 card.append(E("div",{class:"v1-actions"},[button("編輯",()=>editFoodWishlist(t,x.id)),button("📅 安排到行程",()=>{const choices=t.days.map((_,i)=>[String(i),"第 "+(i+1)+" 天"+(t.startDate?" · "+D.dayISO(t.startDate,i):"")]);openDialog("把「"+x.name+"」排入行程",[
 field("vFoodDay","哪一天","select",String(day),{options:choices}),
 field("vFoodTime","用餐開始時間","time","12:00"),
 field("vFoodMinutes","用餐分鐘","number","60",{min:1}),
 field("vFoodRemark","安排備註","textarea",x.notes||"",{full:true})
 ],()=>{const d=+get("vFoodDay"),time=get("vFoodTime"),duration=+get("vFoodMinutes");if(!Number.isInteger(d)||!t.days[d]||!D.validTime(time)||!Number.isInteger(duration)||duration<1||duration>1440)throw Error("請填入合法日期、時間與分鐘");const entry={id:D.uid(),type:"food",name:x.name,time,duration,notes:[x.address,get("vFoodRemark")].filter(Boolean).join(" · "),cost:x.cost||0,url:x.url};const conflicts=D.conflicts([...t.days[d],entry]);if(conflicts.length&&!confirm("與現有活動時間重疊，仍要加入嗎？"))return false;t.days[d].push(entry);day=d;return true})}),button(x.visited?"標記未吃":"✓ 已吃過",()=>{x.visited=!x.visited;save();render()}),button("移除收藏",()=>{if(!confirm("移除「"+x.name+"」收藏？已排入行程的紀錄會保留。"))return;if(t.cloudId&&!window.VoyageDeleteIntent?.record(t,[{collection:"foodWishlist",item:x}]))return;t.foodWishlist=t.foodWishlist.filter(v=>v.id!==x.id);save();render()})]));box.append(card)}
+applyFoodRegion();
 if(!t.foodWishlist.length)box.append(E("div",{class:"v1-notice",text:"還沒有想吃的食物。先收藏一間烤肉店、咖啡店或街頭小吃，再安排用餐時間。"}));
 };
 const originalWishlist=pages.wishlist;
