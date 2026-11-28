@@ -1,0 +1,68 @@
+name: VOYAGE formal Bangkok bus browser QA
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-formal-bangkok-bus.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install mobile browsers
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps webkit chromium
+      - name: Test original deployed site and real public data
+        run: |
+          set -eu
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          for i in $(seq 1 30); do
+            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus2' /tmp/root.html; then break; fi
+            sleep 5
+          done
+          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus2' /tmp/root.html
+          node --input-type=module <<'JS'
+          import {chromium,webkit} from 'playwright';
+          import assert from 'node:assert/strict';
+          const root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/';
+          const a={lat:13.74639,lon:100.535},b={lat:13.8005,lon:100.5508};
+          const th={id:'qa-bus',name:'QA Bangkok',country:'泰國',city:'曼谷',countryCode:'TH',lat:13.7563,lon:100.5018,tz:'Asia/Bangkok',days:[[{id:'saved-b',name:'Chatuchak Weekend Market',type:'place',time:'12:00',lat:b.lat,lon:b.lon}]],people:['QA'],ideaPlaces:[{id:'qa-a',name:'Siam Paragon',lat:a.lat,lon:a.lon}]};
+          for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
+            const browser=await engine.launch();
+            try{
+              const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,geolocation:{latitude:a.lat,longitude:a.lon,accuracy:20},permissions:['geolocation']});
+              await ctx.addInitScript(t=>{if(!sessionStorage.getItem('qa-bus-seeded')){localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id);sessionStorage.setItem('qa-bus-seeded','1')}},th);
+              const p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
+              await p.goto(root+'?busqa=20261128',{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>window.VoyageBangkokBus&&window.VoyageBTSNetwork?.unique.length===194);
+              await p.evaluate(()=>setTab('transport'));
+              const buttons=p.locator('.v5-mode-switch button');
+              await buttons.filter({hasText:'公車'}).click();
+              await p.getByRole('button',{name:'使用我的位置',exact:false}).click();
+              await p.locator('.voyage-bus-candidates').first().getByText(/已選擇/).waitFor({timeout:20000});
+              await p.getByRole('combobox',{name:'從收藏／行程選目的地'}).selectOption({label:'第 1 天 · Chatuchak Weekend Market'});
+              await p.locator('.voyage-bus-candidates').nth(1).getByText(/已選擇/).waitFor();
+              const data=await p.evaluate(async()=>{try{const d=await window.VoyageBangkokBus.network();return {stops:d.stops.length,routes:d.routeCount}}catch(e){return {error:e.message}}});
+              console.log(name,'formal data',JSON.stringify(data));
+              await p.locator('[data-th-integrated]').click();
+              const result=p.locator('#v2RouteResults');
+              await result.getByText(/共搭乘 \d+ 站/).waitFor({timeout:45000});
+              assert(await result.getByText(/搭乘方向|路線終點/).count()>0);
+              assert(await result.getByRole('link',{name:'📍 上車站地圖'}).count()>0);
+              await result.locator('details summary').first().click();assert(await result.locator('details[open] ol li').count()>1);
+              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+              await buttons.filter({hasText:'BTS/MRT'}).click();
+              await p.locator('.voyage-bus-tools').first().waitFor({state:'hidden'});
+              await p.locator('#transitFrom').fill('BL27');await p.locator('.th-bts-suggestions button').filter({hasText:'BL27'}).first().click();
+              await p.locator('#transitTo').fill('Y2');await p.locator('.th-bts-suggestions button').filter({hasText:'YL02'}).first().waitFor();
+              await p.locator('[data-th-integrated]').click();await result.getByText(/搭乘 13 站/).first().waitFor();
+              assert.equal(errors.length,0,errors.join('\n'));
+              console.log('PASS',name,'GPS, saved itinerary, real bus route, boarding map, stop sequence, rail isolation, Y2');
+            }finally{await browser.close()}
+          }
+          JS
