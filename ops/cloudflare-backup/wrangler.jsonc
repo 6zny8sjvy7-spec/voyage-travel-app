@@ -1,0 +1,18 @@
+{
+  "name": "muddy-haze-dafc",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "BACKUP_DB",
+      "database_name": "voyage-backup",
+      "database_id": "0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
