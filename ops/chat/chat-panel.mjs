@@ -20,7 +20,7 @@ export function createBubbleVisibility(){
  },clear(){partial.clear()}};
 }
 
-export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoadOlder,onClose=()=>{},onSend=()=>{},onVisibleIds=()=>{},getMembers=()=>[],getReceipts=()=>new Map(),initialRead=null,hasGap=()=>true}){
+export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoadOlder,onClose=()=>{},onSend=()=>{},onVisibleIds=()=>{},getMembers=()=>[],getReceipts=()=>new Map(),initialRead=null,getReadCursor=()=>initialRead,receiptsReady=()=>true,hasGap=()=>true}){
  if(!host||!core||typeof uid!=="string")throw Error("CHAT_PANEL_CONTEXT");
  const doc=host.ownerDocument;
  const e=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
@@ -62,7 +62,7 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
   if(closed)return;
   const wasNear=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64,oldHeight=scroller.scrollHeight,oldTop=scroller.scrollTop;
   const snap=core.snapshot(),known=new Map(snap.messages.map(m=>[m.id,m]));
-  const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const unread=unreadState(confirmed,initialRead,uid,hasGap());const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];feed.replaceChildren();let marker=null;
+  const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const unread=unreadState(confirmed,getReadCursor(),uid,hasGap());const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];feed.replaceChildren();let marker=null;
   if(!rows.length)feed.append(e("div","vc-empty","和旅伴打聲招呼吧 👋"));
   for(const m of rows){
    const mine=m.senderId===uid,isPending=!known.has(m.id),wrap=e("article","vc-msg"+(mine?" mine":"")),bubble=e("div","vc-bubble");
@@ -72,7 +72,7 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
    for(const p of splitChatText(m.text)){let u;try{if(p.href)u=new URL(p.href)}catch{}if(u&&["http:","https:"].includes(u.protocol)&&!u.username&&!u.password){const a=e("a","",p.text);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";bubble.append(a)}else bubble.append(doc.createTextNode(p.text))}
    if(!isPending&&Number.isSafeInteger(m.at))bubble.dataset.vcMessageId=m.id;
    wrap.append(bubble,e("div","vc-meta",time(m)+(isPending?" · 待傳送":"")));
-   if(mine&&!isPending&&Number.isSafeInteger(m.at)){const detail=readDetails(m,getMembers(),getReceipts());const button=e("button","vc-read-count","已讀 "+detail.read.length);button.type="button";button.setAttribute("aria-expanded",String(openDetails===m.id));button.addEventListener("click",()=>{openDetails=openDetails===m.id?null:m.id;render()});wrap.append(button);if(openDetails===m.id)wrap.append(e("div","vc-read-detail","已讀："+(detail.read.map(x=>x.name).join("、")||"尚無")+"\n尚未確認已讀："+(detail.unread.map(x=>x.name).join("、")||"無")))}
+   if(mine&&!isPending&&Number.isSafeInteger(m.at)){const detail=readDetails(m,getMembers(),getReceipts());const button=e("button","vc-read-count",receiptsReady()?"已讀 "+detail.read.length:"已讀確認中");button.type="button";button.setAttribute("aria-expanded",String(openDetails===m.id));button.addEventListener("click",()=>{openDetails=openDetails===m.id?null:m.id;render()});wrap.append(button);if(openDetails===m.id&&receiptsReady())wrap.append(e("div","vc-read-detail","已讀："+(detail.read.map(x=>x.name).join("、")||"尚無")+"\n尚未確認已讀："+(detail.unread.map(x=>x.name).join("、")||"無")))}
    if(!isPending){const b=e("button","vc-reply","回覆");b.type="button";b.addEventListener("click",()=>{setReply(m);input.focus()});wrap.append(b)}
    feed.append(wrap);
   }
