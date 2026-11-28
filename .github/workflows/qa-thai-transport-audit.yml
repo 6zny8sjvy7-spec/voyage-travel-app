@@ -1,0 +1,117 @@
+name: VOYAGE Thailand transport exhaustive audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-thai-transport-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exhaustively validate rail routes and official bus patterns
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          import assert from 'node:assert/strict';
+          const dir='v2-review-20261112/';
+          const ctx={window:{},document:{currentScript:{src:'https://example.invalid/bus.js'}}};
+          vm.runInNewContext(fs.readFileSync(dir+'voyage-bts-network-v1.js','utf8'),ctx);
+          vm.runInNewContext(fs.readFileSync(dir+'voyage-bangkok-bus-v1.js','utf8'),ctx);
+          const rail=ctx.window.VoyageBTSNetwork,bus=ctx.window.VoyageBangkokBus,d=JSON.parse(fs.readFileSync(dir+'assets/bangkok-bus-network.json'));
+          const lines=Object.entries(rail.lines);
+          const all=lines.flatMap(([line,l])=>l.stations.map((s,index)=>({...s,line,index})));
+          const ids=rail.unique.map(s=>s.id);
+          assert.equal(ids.length,194);
+          const transfers=new Set(['G1,S7','BL13,N8','BL14,N9','BL22,E4','BL26,S2','BL34,S12','BL10,PP16','PP11,PK01','PP15,RW02','BL15,YL01','E15,YL23','A4,YL11','N17,PK16','PK14,RN06','A6,BL21','A8,N2','BL11,RN01','BL11,RW01','RN01,RW01'].map(x=>x.split(',').sort().join(',')));
+          const linked=(a,b)=>a.id===b.id||transfers.has([a.id,b.id].sort().join(','));
+          const N=all.length,dist=Array.from({length:N},(_,i)=>Float64Array.from({length:N},(_,j)=>i===j?0:all[i].line===all[j].line&&Math.abs(all[i].index-all[j].index)===1?1:linked(all[i],all[j])?5:Infinity));
+          for(let k=0;k<N;k++)for(let i=0;i<N;i++)for(let j=0;j<N;j++)if(dist[i][k]+dist[k][j]<dist[i][j])dist[i][j]=dist[i][k]+dist[k][j];
+          const byId=new Map(ids.map(id=>[id,all.flatMap((s,i)=>s.id===id?[i]:[])]));
+          let aliases=0,ambiguous=0,adjacent=0,pairs=0,transferPairs=0,zeroSegments=0;
+          const defects=[];
+          for(const s of rail.unique)for(const term of [s.id,s.en,s.th,s.zh,s.id.replace(/^([A-Z]+)0+(\d+)$/,'$1$2'),...s.aliases,...(s.id.startsWith('YL')?[s.id.replace(/^YL0?/,'Y')]:[])]){
+            aliases++; const c=rail.candidates(term); if(!c.some(x=>x.id===s.id))defects.push(['alias',s.id,term]);
+            if(c.length>1)ambiguous++;
+          }
+          for(const [,l] of lines)for(let i=1;i<l.stations.length;i++)for(const [a,b] of [[l.stations[i-1],l.stations[i]],[l.stations[i],l.stations[i-1]]]){
+            adjacent++;const r=rail.route(a.id,b.id);if(!r||r.stops!==1||r.transfers!==0)defects.push(['adjacent',a.id,b.id]);
+          }
+          for(const a of ids)for(const b of ids){
+            if(a===b)continue;pairs++;
+            const r=rail.route(a,b);
+            if(!r||r.legs[0].stations[0].id!==a||r.legs.at(-1).stations.at(-1).id!==b){defects.push(['endpoints',a,b]);continue}
+            let cost=0;
+            for(let k=0;k<r.legs.length;k++){
+              const l=r.legs[k],s=l.stations,n=l.count;cost+=n;
+              if(n!==s.length-1||s.some(x=>!x.en||!x.th||!x.zh))defects.push(['count-language',a,b,l.line]);
+              if(!n)zeroSegments++;
+              for(let i=1;i<s.length;i++)if(s[i].line!==s[i-1].line||Math.abs(s[i].index-s[i-1].index)!==1)defects.push(['nonadjacent',a,b,l.line]);
+              if(n){const dir=Math.sign(s.at(-1).index-s[0].index);const expect=rail.lines[l.line].stations[dir>0?rail.lines[l.line].stations.length-1:0].id;if(l.direction.id!==expect||s.slice(1).some((x,i)=>x.index-s[i].index!==dir))defects.push(['direction',a,b,l.line])}
+              if(k){const p=r.legs[k-1].stations.at(-1);if(!linked(p,s[0]))defects.push(['transfer',a,b,p.id,s[0].id]);cost+=5}
+            }
+            const best=Math.min(...byId.get(a).flatMap(i=>byId.get(b).map(j=>dist[i][j])));
+            if(cost!==best||r.stops!==r.legs.reduce((sum,l)=>sum+l.count,0)||r.transfers!==r.legs.length-1)defects.push(['cost',a,b,cost,best]);
+            if(r.transfers)transferPairs++;
+          }
+          console.log('RAIL_AUDIT',JSON.stringify({stations:ids.length,btsMrtStations:172,aliases,ambiguous,adjacent,pairs,transferPairs,zeroSegments,defects: defects.length,examples:defects.slice(0,15)}));
+          assert.equal(defects.length,0,'rail structural/route failures');
+          const urban=p=>/Bangkok Mass Transit Authority|Thai Smile Bus|Bangkok Metropolitan Administration|Krungthep Thanakom|Property Management of Chulalongkorn University|องค์การขนส่งมวลชนกรุงเทพ|ไทย สมายล์ บัส|กรุงเทพมหานคร/i.test(p[2]||'');
+          const ps=d.patterns.filter(urban),stopIds=new Set(ps.flatMap(p=>p[3].map(x=>x[0]))),bad=[];
+          let orderedEdges=0,allowedPairs=0,th=0,en=0,zh=0,missingHeads=0;
+          for(const p of ps){if(!p[0]||p[3].length<2)bad.push(['route',p[0]]);if(!p[1])missingHeads++;for(let i=0;i<p[3].length;i++){const [id,pick,drop]=p[3][i],s=d.stops[id];if(!s||!s[0]||!Number.isFinite(s[1])||!Number.isFinite(s[2])||![0,1].includes(pick)||![0,1].includes(drop))bad.push(['stop',p[0],id]);if(i){orderedEdges++;if(p[3][i-1][1]&&drop)allowedPairs++}}}
+          for(const id of stopIds){const s=d.stops[id];if(s[5]||/[\u0E00-\u0E7F]/.test(s[0]))th++;if(s[4]||/[A-Za-z]/.test(s[0]))en++;if(s[3]||/[\u3400-\u9FFF]/.test(s[0]))zh++}
+          const pos=id=>({lat:d.stops[id][1],lon:d.stops[id][2]});
+          function verifyRoute(r,a,b){if(!r.legs.length||r.walkA>800||r.walkB>800)return false;for(const l of r.legs){if(l.mode!=='BUS'||!l.headsign||!l.directionVerified||l.stationCount!==l.stations.length-1||l.stationCount<1)return false;
+            const exact=ps.some(p=>p[0]===l.line&&p[2]===l.operator&&p[3].some(([id,pick],i)=>pick&&p[3][i+l.stationCount]?.[2]&&l.stations.every((s,j)=>{const ref=d.stops[p[3][i+j]?.[0]];return ref&&s.name===ref[0]&&s.lat===ref[1]&&s.lon===ref[2]})));
+            if(!exact)return false;}return true}
+          let sample=0,pass=0,failed=[];const seen=new Set();
+          for(const p of ps){if(seen.has(p[0]+'|'+p[2]))continue;seen.add(p[0]+'|'+p[2]);const seq=p[3];let a=seq.findIndex(x=>x[1]),b=seq.findLastIndex(x=>x[2]);if(a<0||b-a<2)continue;let i=Math.min(a+Math.floor((b-a)/4),b-2);while(i<b&&!seq[i][1])i++;let j=Math.min(i+8,b);while(j>i&&!seq[j][2])j--;if(j<=i||seq[i][0]===seq[j][0])continue;
+            const x=pos(seq[i][0]),y=pos(seq[j][0]);sample++;const m=bus.routeStatic(d,x,y);if(m.routes[0]&&verifyRoute(m.routes[0],x,y))pass++;else failed.push({line:p[0],from:d.stops[seq[i][0]][0],to:d.stops[seq[j][0]][0],nearStart:m.nearStart,nearEnd:m.nearEnd});
+          }
+          console.log('BUS_AUDIT',JSON.stringify({routesImported:d.routeCount,patternsImported:d.patterns.length,stopsImported:d.stops.length,urbanLines:seen.size,urbanPatterns:ps.length,urbanStops:stopIds.size,orderedEdges,allowedPairs,th,en,zh,missingHeads,sample,pass,failed,bad:bad.length,validThrough:d.validThrough}));
+          const lion=bus.knownPlace('大城府獅子園'),a={lat:13.74752,lon:100.54062};
+          const m=bus.routeStatic(d,a,lion,800,{regional:true});
+          const nearest=bus.nearby(d,lion,30000).slice(0,5).map(x=>({name:d.stops[x.i][0],distanceM:Math.round(x.m)}));
+          console.log('LION_PARK_EXISTING_DATA',JSON.stringify({nearStart:m.nearStart,nearEnd:m.nearEnd,routes:m.routes.length,nearest}));
+          assert.equal(bad.length,0);assert.equal(pass,sample,'sampled city bus routes failed');
+          JS
+      - name: Check raw official GTFS coverage outside Bangkok independently
+        if: always()
+        run: |
+          curl --fail --location --retry 2 --max-time 120 --output /tmp/namtang.zip https://namtang-api.otp.go.th/download/namtang-gtfs.zip
+          python3 - <<'PY'
+          import csv,io,zipfile,math,json,collections
+          z=zipfile.ZipFile('/tmp/namtang.zip')
+          def rows(name):
+              if name in z.namelist():
+                  with z.open(name) as f:yield from csv.DictReader(io.TextIOWrapper(f,encoding='utf-8-sig',newline=''))
+          a,b=14.49435,100.71609
+          def dist(x,y):
+              p,q=math.radians(x-a),math.radians(y-b)
+              return 12742000*math.asin(math.sqrt(math.sin(p/2)**2+math.cos(math.radians(a))*math.cos(math.radians(x))*math.sin(q/2)**2))
+          near={}
+          for s in rows('stops.txt'):
+              try:x,y=float(s['stop_lat']),float(s['stop_lon']);m=dist(x,y)
+              except (ValueError,KeyError):continue
+              if m<20000:near[s['stop_id']]=(round(m),s.get('stop_name'),x,y)
+          routes={r['route_id']:r for r in rows('routes.txt')}
+          trips={r['trip_id']:r['route_id'] for r in rows('trips.txt')}
+          served=collections.defaultdict(set)
+          for s in rows('stop_times.txt'):
+              if s.get('stop_id') in near and s.get('trip_id') in trips:served[s['stop_id']].add(trips[s['trip_id']])
+          out=[]
+          for id,(m,name,x,y) in sorted(near.items(),key=lambda x:x[1][0]):
+              rt=[routes[r] for r in served[id] if r in routes]
+              bus=[r for r in rt if r.get('route_type')=='3' or r.get('route_type','').isdigit() and 700<=int(r['route_type'])<=716]
+              rail=[r for r in rt if r.get('route_type') in ('0','1','2') or r.get('route_type','').isdigit() and 100<=int(r['route_type'])<=117]
+              if bus or rail:out.append({'name':name,'distanceM':m,'lat':x,'lon':y,'bus':sorted(set(r.get('route_short_name') or r.get('route_long_name') or '' for r in bus)),'rail':sorted(set(r.get('route_short_name') or r.get('route_long_name') or '' for r in rail))})
+          print('LION_PARK_RAW_OTP',json.dumps({'stopsWithin800m':sum(x['distanceM']<=800 for x in out),'busStopsWithin800m':sum(x['distanceM']<=800 and bool(x['bus']) for x in out),'nearestBus':[x for x in out if x['bus']][:5],'nearestRail':[x for x in out if x['rail']][:5]},ensure_ascii=False))
+          PY
