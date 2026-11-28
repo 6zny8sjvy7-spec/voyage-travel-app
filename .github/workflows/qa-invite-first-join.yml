@@ -19,10 +19,10 @@ jobs:
           set -eu
           root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
           for i in $(seq 1 48); do
-            if curl -fsSL "$root" -o /tmp/root.html && grep -Fq 'voyage-friends-v1.js?v=20261128-invite2' /tmp/root.html; then break; fi
+            if curl -fsSL "$root" -o /tmp/root.html && grep -Fq 'voyage-friends-v1.js?v=20261128-sync3' /tmp/root.html; then break; fi
             sleep 5
           done
-          grep -Fq 'voyage-friends-v1.js?v=20261128-invite2' /tmp/root.html
+          grep -Fq 'voyage-friends-v1.js?v=20261128-sync3' /tmp/root.html
           npm install --no-save --package-lock=false playwright@1.51.1
           npx playwright install --with-deps chromium webkit
       - name: Test isolated synthetic trip and simplified mobile UI
@@ -99,7 +99,7 @@ jobs:
             await pf.locator('#voyageFriendsName').fill(friend);
             await pf.locator('#voyageSharePassword').fill('incorrect QA password');
             await pf.getByRole('button',{name:'加入旅行',exact:true}).click();
-            await pf.getByText(/未完成：旅行連結或密碼錯誤/).waitFor({timeout:30000});
+            await pf.locator('#voyageFriendsStatus').getByText(/未完成：旅行連結或密碼錯誤/).or(pf.locator('#voyageFriendsStatus').filter({hasText:/未完成：旅行連結或密碼錯誤/})).first().waitFor({timeout:30000});
             assert.equal(await pf.locator('#voyageFriendsName').isDisabled(),false);
             await pf.locator('#voyageFriendsName').fill(friend);
             await pf.locator('#voyageSharePassword').fill(secret);
@@ -107,6 +107,18 @@ jobs:
             await pf.waitForFunction(n=>window.VoyageFriendsIdentity.name()===n&&trip().people.includes(n)&&!!trip().cloudId,friend,{timeout:60000});
             await pa.waitForFunction(n=>trip().people.includes(n),friend,{timeout:60000});
             assert.equal(await pa.evaluate(n=>trip().people.filter(x=>x===n).length,friend),1);
+            await pf.evaluate(()=>{trip().days[0].push({id:'qa-notify-edit',name:'QA park notification',time:'14:00'});save();render()});
+            await pa.waitForFunction(()=>trip().days[0].some(x=>x.id==='qa-notify-edit'),null,{timeout:60000});
+            await pa.locator('#voyageActivityBell').waitFor({state:'visible',timeout:30000});
+            if(!await pa.locator('#voyageActivityPanel').isVisible())await pa.locator('#voyageActivityBell').click();
+            await pa.locator('#voyageActivityPanel .va-row').filter({hasText:friend}).filter({hasText:'QA park notification'}).first().waitFor({timeout:60000});
+            await pa.locator('#voyageActivityPanel').getByRole('button',{name:'關閉'}).click();
+            await pa.evaluate(()=>{trip().days[0].find(x=>x.id==='qa-notify-edit').time='15:30';save();render()});
+            await pf.waitForFunction(()=>trip().days[0].some(x=>x.id==='qa-notify-edit'&&x.time==='15:30'),null,{timeout:60000});
+            await pf.locator('#voyageActivityBell').waitFor({state:'visible',timeout:30000});
+            if(!await pf.locator('#voyageActivityPanel').isVisible())await pf.locator('#voyageActivityBell').click();
+            await pf.locator('#voyageActivityPanel .va-row').filter({hasText:nick}).filter({hasText:'15:30'}).first().waitFor({timeout:60000});
+            console.log('PASS: both-way edits without reload and item-level notifications for new friend and owner');
             console.log('PASS: invite generated during active sync, explicit link, first-time nickname editable after wrong password, verified join and member sync');
             console.log('PASS: no extra URL, nickname and password, wrong password rejected without exposing names, recovery, no duplicate people, cloud edit, owner-only controls');
           }finally{await a?.close();await b?.close()}
