@@ -11,15 +11,17 @@ const keep=()=>localStorage.setItem(STATE,JSON.stringify(state));
 const copy=o=>JSON.parse(JSON.stringify(o));
 const ordered=o=>Array.isArray(o)?o.map(ordered):o&&typeof o==="object"?Object.fromEntries(Object.keys(o).sort().map(k=>[k,ordered(o[k])])):o;
 const eq=(a,b)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
-const member=()=>auth?.user?.user_metadata?.nickname||auth?.nickname||"";
+const member=()=>auth?.voyageIdentity?.nickname||auth?.user?.user_metadata?.nickname||auth?.nickname||"";
+const identityId=()=>auth?.voyageIdentity?.id||auth?.user?.id||"";
 const validName=s=>typeof s==="string"&&s.trim().length>0&&s.trim().length<=30;
 function normalizeOwner(t,name){if(!name||name==="我"||!Array.isArray(t.people))return t;const rename=v=>v==="我"?name:v;t.people=[...new Set(t.people.map(rename))];for(const x of t.expenses||[]){if(x.paidBy==="我")x.paidBy=name;if(Array.isArray(x.sharedWith))x.sharedWith=[...new Set(x.sharedWith.map(rename))]}for(const x of t.packing||[]){if(x.owner==="我")x.owner=name;if(x.checkedBy&&Object.prototype.hasOwnProperty.call(x.checkedBy,"我")){x.checkedBy[name]=!!(x.checkedBy[name]||x.checkedBy["我"]);delete x.checkedBy["我"]}}for(const x of t.wishlist||[])if(x.boughtBy==="我")x.boughtBy=name;return t}
 function payload(t){const x=normalizeOwner(copy(t),t.friendsOwnerNickname);if(t.friendsOriginalId)x.id=t.friendsOriginalId;delete x.friendsOriginalId;delete x.cloudId;delete x.cloudVersion;delete x.cloudSnapshot;delete x.packingCollapsed;return x}
-function persistAuth(data){if(!data?.access_token||!data?.refresh_token||!data?.user?.id)throw Error("無法建立暱稱登入");auth={...data,nickname:data.user.user_metadata?.nickname||auth?.nickname,expires_at:data.expires_at||Math.floor(Date.now()/1000)+(data.expires_in||3600)};localStorage.setItem(AUTH,JSON.stringify(auth));return auth}
+function persistAuth(data){if(!data?.access_token||!data?.refresh_token||!data?.user?.id)throw Error("無法建立暱稱登入");auth={...data,voyageIdentity:auth?.user?.id===data.user.id?auth.voyageIdentity:undefined,nickname:data.user.user_metadata?.nickname||auth?.nickname,expires_at:data.expires_at||Math.floor(Date.now()/1000)+(data.expires_in||3600)};localStorage.setItem(AUTH,JSON.stringify(auth));return auth}
 async function request(path,body,token,method="POST"){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);try{const r=await fetch(URL_BASE+path,{method,headers:{apikey:KEY,"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{}),...(path.includes("/rest/v1/")&&method==="POST"&&!path.includes("/rpc/")?{Prefer:"return=representation"}:{})},...(method==="GET"?{}:{body:JSON.stringify(body)}),signal:controller.signal,cache:"no-store"});const txt=await r.text();let data;try{data=txt?JSON.parse(txt):null}catch{data=txt}if(!r.ok)throw Error(data?.message||data?.msg||data?.error_description||data?.error||"HTTP "+r.status);return data}finally{clearTimeout(timeout)}}
 async function token(){if(!auth)throw Error("請先輸入暱稱");if(auth.expires_at>Date.now()/1000+90)return auth.access_token;return persistAuth(await request("/auth/v1/token?grant_type=refresh_token",{refresh_token:auth.refresh_token})).access_token}
 async function login(nickname){if(auth)return token();if(!validName(nickname))throw Error("請輸入 1～30 字的暱稱");return persistAuth(await request("/auth/v1/signup",{data:{nickname:nickname.trim()}})).access_token}
 async function rpc(name,args){return request("/rest/v1/rpc/"+name,args,await token())}
+async function resolveIdentity(){const v=await rpc("voyage_identity",{});if(!v?.id||!validName(v.nickname))throw Error("無法確認原旅行身分");if(auth.voyageIdentity?.id&&auth.voyageIdentity.id!==v.id)throw Error("此裝置的配對已取消，雲端同步停止；本機紀錄仍保留");auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));return v}
 async function getRow(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,owner,version,payload",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return rows[0]}
 function bind(t,row){t.cloudId=row.id;t.cloudVersion=Number(row.version);t.friendsOriginalId=row.payload.id;state[row.id]={base:copy(row.payload),version:Number(row.version)};keep();save()}
 function redraw(){try{render();U.renderMore();document.dispatchEvent(new Event("voyage-trip-changed"))}catch(e){console.warn("VOYAGE refresh",e)}}
@@ -39,7 +41,7 @@ function personName(t){return state[t.cloudId]?.name||member()}
 function withName(t){const name=personName(t);if(name&&!t.people.includes(name))t.people.push(name)}
 function uiStatus(s){status=s;const el=document.getElementById("voyageFriendsStatus");if(el)el.textContent=s}
 async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cloudId)return;try{
- const st=state[t.cloudId],row=await getRow(t.cloudId);const canonical=row.payload.friendsOwnerNickname||(row.owner===auth.user.id?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
+ const st=state[t.cloudId],row=await getRow(t.cloudId);const canonical=row.payload.friendsOwnerNickname||(row.owner===identityId()?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
  if(!changed){if(Number(row.version)!==st.version)replace(t,row);uiStatus("已同步");return}
  let result=local;
  if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){conflict={id:t.cloudId,local,remote:row};localStorage.setItem("voyage-friends-conflict-"+t.cloudId,JSON.stringify(conflict));uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
@@ -48,26 +50,26 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
  if(eq(payload(t),local)){if(!eq(local,result))replace(t,updated,result);else bind(t,updated)}else{state[t.cloudId]={...st,base:copy(result),version:Number(version)};keep();t.cloudVersion=Number(version);save()}
  uiStatus("已同步");
  }catch(e){uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
-async function discover(){const rows=await request("/rest/v1/voyage_trips?select=id,owner,version,payload",null,await token(),"GET");let added=0;for(const row of rows){if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(added){save();redraw()}lastDiscovery=Date.now();return added}
-async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(!force&&(document.querySelector("dialog[open]:not(.voyage-country-tasks)")||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type)))return;running=true;try{if(force||Date.now()-lastDiscovery>30000)await discover();for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
+async function discover(){const rows=await request("/rest/v1/voyage_trips?select=id,owner,version,payload&order=updated_at.desc",null,await token(),"GET");let added=0;for(const row of rows){if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(added){save();redraw()}lastDiscovery=Date.now();return added}
+async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(!force&&(document.querySelector("dialog[open]:not(.voyage-country-tasks)")||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type)))return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
 
 async function createShare(name){const t=current();if(!t.cloudId&&!confirm("分享「"+t.name+"」整趟旅行內容（包含行程、清單、費用、訂房與備註）給收到邀請連結的朋友？"))return;
- await login(name);
+ await login(name);await resolveIdentity();
  if(t.cloudId&&!state[t.cloudId])throw Error("此旅行使用舊共編設定，請先備份，不會覆蓋舊資料");
- if(!t.cloudId){t.friendsOwnerNickname=member();normalizeOwner(t,member());withName(t);const rows=await request("/rest/v1/voyage_trips",{owner:auth.user.id,payload:payload(t)},await token());const row=rows[0];bind(t,row);state[row.id].name=member();keep()}
+ if(!t.cloudId){t.friendsOwnerNickname=member();normalizeOwner(t,member());withName(t);const rows=await request("/rest/v1/voyage_trips",{owner:identityId(),payload:payload(t)},await token());const row=rows[0];bind(t,row);state[row.id].name=member();keep()}
  const invitation=await rpc("voyage_create_invite",{p_trip_id:t.cloudId,p_role:"editor"});
  const link=new URL(location.origin+location.pathname);link.hash="invite="+encodeURIComponent(invitation);lastLink=link.toString();lastLinkTrip=t.cloudId;
  uiStatus("邀請連結已建立，7 天內可供多位朋友加入");
 }
 let invite=new URLSearchParams(location.hash.slice(1)).get("invite")||sessionStorage.getItem("voyage-friends-invite")||"";
 if(invite&&/^[a-f0-9]{64}$/.test(invite))sessionStorage.setItem("voyage-friends-invite",invite);else invite="";
-async function join(name){await login(name);const id=await rpc("voyage_accept_invite",{p_token:invite});const row=await getRow(id);
+async function join(name){await login(name);await resolveIdentity();const id=await rpc("voyage_accept_invite",{p_token:invite});const row=await getRow(id);
  let t=trips.find(x=>x.cloudId===id);
  if(!t){t=copy(row.payload);if(trips.some(x=>x.id===t.id))t.id=D.uid();t.friendsOriginalId=row.payload.id;trips.push(t)}
  bind(t,row);const actual=member();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");}
 
 let activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
-function activityReadKey(){return "voyage-activity-read-"+auth.user.id}
+function activityReadKey(){return "voyage-activity-read-"+identityId()}
 function activityRead(){return Number(localStorage.getItem(activityReadKey())||0)}
 function activityNode(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n}
 function activityUI(){
@@ -100,7 +102,7 @@ function renderActivity(){
 async function pollActivity(){
  if(!auth||document.hidden)return;
  try{
- const uid=auth.user.id;if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[]}
+ const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[]}
  const rows=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+"&order=id.desc&limit=60",null,await token(),"GET");
  activityUI();const fresh=rows.filter(x=>Number(x.id)>activitySeen);activityRows=rows;
  if(fresh.length){activitySeen=Math.max(activitySeen,...fresh.map(x=>Number(x.id)));if(activityPanel.hidden){activityToast.textContent=fresh[0].actor_name+" "+fresh[0].detail+(fresh.length>1?" · 另有 "+(fresh.length-1)+" 則更新":"");activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>{activityToast.hidden=true},6500)}}
@@ -108,6 +110,48 @@ async function pollActivity(){
  }catch(e){console.warn("VOYAGE activity",e.message)}
 }
 
+let pairCode="",pairUntil=0,pairPending=null;
+async function issuePair(){
+ if(!auth)throw Error("請先在已加入旅行的瀏覽器操作");
+ await resolveIdentity();
+ pairCode=await rpc("voyage_pair_issue",{});pairUntil=Date.now()+600000;
+ if(!/^[0-9a-f]{64}$/.test(pairCode))throw Error("配對碼未建立");
+ uiStatus("配對碼已產生，10 分鐘內使用一次；只提供給自己的其他瀏覽器。");
+}
+async function restorePair(raw){
+ if(auth)throw Error("此瀏覽器已有登入身分；為保護既有資料，不能直接覆蓋");
+ const code=String(raw||"").trim().toLowerCase().replace(/\s/g,"");
+ if(!/^[0-9a-f]{64}$/.test(code))throw Error("請貼上完整的 64 字元配對碼");
+ if(!pairPending||pairPending.expires_at<Date.now()/1000+90)pairPending=await request("/auth/v1/signup",{data:{nickname:"裝置配對"}});
+ if(!pairPending?.access_token||!pairPending?.refresh_token)throw Error("無法建立安全裝置連線");
+ let v;try{v=await request("/rest/v1/rpc/voyage_pair_redeem",{p_code:code},pairPending.access_token)}catch(e){if(/INVALID|EXPIRED|USED/.test(e.message))throw Error("配對碼已失效或已使用，請從原瀏覽器重新產生");throw e}
+ if(!v?.id||!validName(v.nickname))throw Error("配對身分確認失敗");
+ persistAuth(pairPending);auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));pairPending=null;
+ await discover();
+ const restored=trips.find(t=>t.cloudId&&state[t.cloudId]);
+ if(!restored)throw Error("身分已連結，但尚未取得雲端旅行；請按同步所有共編旅行");
+ active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));save();redraw();
+ localStorage.setItem("voyage-first-run-choice","restored");document.getElementById("voyageFirstRun")?.close();
+ uiStatus("已恢復原旅行身分："+member()+"，共編資料已載入");toast("已恢復 "+member()+" 的旅行");try{setTab("trips")}catch{}
+}
+function pairFields(box){
+ if(auth){
+  box.append(E("h3",{text:"跨瀏覽器同步"}),E("p",{class:"v1-sub",text:"在目前已加入旅行的瀏覽器產生一次性配對碼，貼到另一個瀏覽器。保留原暱稱及編輯權限，不新增旅伴。"}),button("產生我的裝置配對碼",()=>action(issuePair),"secondary"));
+  if(pairCode&&Date.now()<pairUntil){const value=E("input",{id:"voyagePairCode",type:"text",readonly:"readonly",value:pairCode});box.append(E("p",{class:"v1-warning",text:"此碼可登入你的全部共編旅行，請勿傳給朋友或貼到聊天訊息。10 分鐘有效，只能使用一次。"}),value,button("複製裝置配對碼",async()=>{try{await navigator.clipboard.writeText(pairCode);toast("配對碼已複製")}catch{value.select();toast("請長按複製配對碼")}},"primary"))}
+  if(identityId()===auth.user.id)box.append(button("取消其他已配對裝置",()=>action(async()=>{if(!confirm("取消其他裝置的雲端權限？目前裝置及原旅行不受影響。"))return;await rpc("voyage_pair_revoke_all",{});pairCode="";uiStatus("其他裝置配對已取消")}),"secondary"));
+ }else if(!invite){
+  const input=E("input",{id:"voyagePairInput",type:"text",autocomplete:"off",autocapitalize:"none",spellcheck:"false",placeholder:"貼上一次性配對碼"});
+  box.append(E("h3",{text:"恢復既有旅行"}),E("p",{class:"v1-sub",text:"從原本已登入的瀏覽器取得裝置配對碼，不用重設暱稱或重新加入朋友旅行。"}),input,button("恢復我的旅行",()=>action(()=>restorePair(input.value)),"primary"));
+ }
+}
+function firstRun(){
+ if(auth||invite||localStorage.getItem("voyage-first-run-choice")||trips.length!==1||trips[0].id!=="seoul-2026"||trips[0].cloudId)return;
+ const d=document.createElement("dialog");d.id="voyageFirstRun";d.style.cssText="width:min(420px,calc(100% - 36px));max-height:85vh;border:1px solid #dedbe8;border-radius:20px;padding:22px;color:#27334f;background:#fff;box-sizing:border-box";const css=document.createElement("style");css.textContent="#voyageFirstRun::backdrop{background:#f8f5ef}#voyageFirstRun button{width:100%;margin-top:9px;white-space:normal}#voyageFirstRun input{width:100%;box-sizing:border-box;font-size:16px}";document.head.append(css);
+ const code=E("input",{id:"voyageFirstRunCode",type:"text",autocomplete:"off",autocapitalize:"none",spellcheck:"false",placeholder:"貼上一次性配對碼"}),message=E("p",{id:"voyageFirstRunStatus",class:"v1-sub",text:"先在原本已加入旅行的瀏覽器 → 更多 → 朋友共編 → 產生裝置配對碼。"});
+ const restore=button("恢復既有旅行",async()=>{restore.disabled=true;try{await restorePair(code.value)}catch(e){message.textContent=e.message}finally{restore.disabled=false}},"primary");
+ d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:"這個瀏覽器尚未連結旅行身分。已有旅行？使用裝置配對碼恢復，不會新增旅伴。"}),code,restore,message,button("規劃新旅行",()=>{d.close();localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");d.close()},"secondary"));
+ d.addEventListener("cancel",e=>e.preventDefault());document.body.append(d);d.showModal();
+}
 let uiBusy=false;
 async function action(fn){if(uiBusy||running)return;uiBusy=true;try{await fn()}catch(e){uiStatus("未完成："+e.message);toast(status)}finally{uiBusy=false;U.renderMore();sync()}}
 pages.collab=box=>{
@@ -118,13 +162,14 @@ pages.collab=box=>{
  if(!invite&&auth)box.append(E("p",{class:"v1-sub",text:"我的暱稱："+member()+"；朋友加入後會顯示各自的暱稱。"}),button("同步所有共編旅行",async()=>{await sync(true);U.renderMore()},"secondary"));
  box.append(button(invite?"加入旅行":"產生朋友邀請連結",()=>action(()=>invite?join(input.value):createShare(input.value)),"primary"));
  if(lastLink&&!invite&&t.cloudId&&lastLinkTrip===t.cloudId){const link=E("input",{id:"voyageFriendsLink",readonly:"readonly",value:lastLink});box.append(link,button("複製邀請連結",async()=>{try{await navigator.clipboard.writeText(lastLink);toast("邀請連結已複製")}catch{link.select();toast("請長按複製連結")}},"primary"))}
- if(t.cloudId&&state[t.cloudId])box.append(E("p",{class:"v1-sub",text:"目前旅伴："+(t.people||[]).map(n=>n===member()?n+"（自己）":n).join("、")+"；旅行修改會自動同步。請勿清除瀏覽器資料，否則需重新接受邀請。"}));
+ pairFields(box);
+ if(t.cloudId&&state[t.cloudId])box.append(E("p",{class:"v1-sub",text:"目前旅伴："+(t.people||[]).map(n=>n===member()?n+"（自己）":n).join("、")+"；旅行修改會自動同步。更換瀏覽器請先產生裝置配對碼。"}));
  if(conflict&&t.cloudId&&conflict.id===t.cloudId)box.append(E("p",{class:"v1-warning",text:"同一欄位同時被修改；本機修改已保留。請先備份，再選擇載入雲端版本。"}),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機修改會備份保存，確定載入雲端版本？"))return;replace(t,await getRow(t.cloudId));conflict=null;uiStatus("已讀取雲端版本")})));
 };
-window.VoyageFriendsIdentity={name:()=>member(),userId:()=>auth?.user?.id||"",isShared:t=>!!(t?.cloudId&&auth)};
+window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
 function compactNames(prefix,names,total){const wrap=E("div",{class:"v1-sub"});const shown=names.length>2?names.slice(0,2).join("、")+" 等 "+names.length+" 人":names.join("、");wrap.append(E("span",{text:prefix+(shown||"尚無")+(total?" · "+names.length+"/"+total+" 人":"")}));if(names.length>2){const d=E("details");d.append(E("summary",{text:"查看全部姓名"}),E("div",{text:names.join("、")}));wrap.append(d)}return wrap}
 const foods=pages.foods;if(foods)pages.foods=box=>{foods(box);const t=current(),who=member();if(!t.cloudId||!who)return;[...box.querySelectorAll(".v3-food-row")].forEach((row,i)=>{const x=t.foodWishlist[i],main=row.querySelector(".v1-item-main");if(!x||!main)return;const by=x.visitedBy||{},names=Object.keys(by).filter(k=>by[k]);const b=[...row.querySelectorAll("button")].find(n=>/已吃過|標記未吃/.test(n.textContent));if(!b)return;const title=main.querySelector("strong");if(title)title.textContent=(by[who]?"✓ ":"")+x.name;b.textContent=by[who]?"取消我的已吃過":"✓ 我已吃過";main.append(compactNames("已吃過：",names,(t.people||[]).length));if(x.visited&&!names.length)main.append(E("div",{class:"v1-sub",text:"舊完成紀錄（未記姓名）"}));b.onclick=()=>{x.visitedBy=x.visitedBy||{};x.visitedBy[who]=!x.visitedBy[who];save();U.renderMore();sync()}})};
 const wishlist=pages.wishlist;if(wishlist)pages.wishlist=box=>{wishlist(box);const t=current();if(!t.cloudId||!state[t.cloudId]||!member())return;const rows=[...box.children].filter(r=>r.classList.contains("v1-item"));rows.forEach((r,i)=>{const x=t.wishlist[i],check=r.querySelector(".v1-check"),main=r.querySelector(".v1-item-main");if(!x||!check||!main)return;main.append(E("div",{class:"v1-sub",text:x.bought?"已購買："+(x.boughtBy||"未記錄"):"尚未購買"}));check.onchange=()=>{x.bought=check.checked;if(x.bought)x.boughtBy=personName(t);else delete x.boughtBy;save();U.renderMore();sync()}})};
 const packing=pages.packing;if(packing)pages.packing=box=>{packing(box);const t=current();if(!t.cloudId||!state[t.cloudId]||!member())return;const who=personName(t);const selector=box.querySelector("#vPackPerson");if(selector){selector.value=who;selector.disabled=true}const rows=[...box.children].filter(r=>r.classList.contains("v1-item"));rows.forEach((r,i)=>{const x=t.packing[i],check=r.querySelector(".v1-check"),main=r.querySelector(".v1-item-main");if(!x||!check||!main)return;x.checkedBy=x.checkedBy||{};check.checked=!!x.checkedBy[who];main.append(compactNames("已打包：",Object.keys(x.checkedBy).filter(k=>x.checkedBy[k]),(t.people||[]).length));check.onchange=()=>{x.checkedBy[who]=check.checked;save();U.renderMore();sync()}})};
-setInterval(()=>{if(!uiBusy)sync()},5000);if(auth&&!invite)setTimeout(()=>sync(true),800);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!uiBusy)sync()});if(invite)setTimeout(()=>U.showPage("collab"),700);U.renderMore();
+setInterval(()=>{if(!uiBusy)sync()},5000);if(auth&&!invite)setTimeout(()=>sync(true),800);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!uiBusy)sync()});if(invite)setTimeout(()=>U.showPage("collab"),700);else if(!auth)setTimeout(firstRun,300);U.renderMore();
 })();
