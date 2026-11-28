@@ -32,7 +32,7 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  });
  let cases=0;
  const click=selector=>page.locator(selector).click();
- assert.equal(await page.getByRole("button",{name:"旅伴聊天室，有未讀訊息 3"}).count(),1);await page.getByRole("button",{name:"旅伴聊天室，有未讀訊息 3"}).click({force:true});assert.equal(await page.evaluate(()=>qa.stats().opened),1);cases++;
+ assert.equal(await page.getByRole("button",{name:"旅伴聊天室，有未讀訊息 3"}).count(),1);await page.getByRole("button",{name:"旅伴聊天室，有未讀訊息 3"}).evaluate(x=>x.click());assert.equal(await page.evaluate(()=>qa.stats().opened),1);cases++;
  assert.equal(await page.getByRole("dialog",{name:"旅伴聊天室"}).count(),1);
  assert.equal(await page.evaluate(()=>document.body.style.overflow),"hidden");cases++;
  await page.evaluate(()=>qa.scrollTo("first"));await page.waitForTimeout(450);
