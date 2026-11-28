@@ -23,10 +23,10 @@ jobs:
           set -eu
           root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
           for i in $(seq 1 30); do
-            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus3' /tmp/root.html; then break; fi
+            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus4' /tmp/root.html; then break; fi
             sleep 5
           done
-          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus3' /tmp/root.html
+          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus4' /tmp/root.html
           node --input-type=module <<'JS'
           import {chromium,webkit} from 'playwright';
           import assert from 'node:assert/strict';
@@ -61,6 +61,17 @@ jobs:
               await p.locator('#transitFrom').fill('Siam Paragon');await p.locator('.voyage-bus-tools').first().getByRole('button',{name:'搜尋地點'}).click();
               await p.locator('.voyage-bus-candidates').first().locator('button.voyage-bus-candidate').first().waitFor({timeout:45000});
               assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+              await p.locator('#transitFrom').fill('中央世界購物商場');
+              await p.locator('.voyage-bus-tools').first().getByRole('button',{name:'搜尋地點'}).click();
+              const candidate=p.locator('.voyage-bus-candidates').first().locator('button.voyage-bus-candidate').first();
+              await candidate.waitFor({timeout:45000});
+              assert(!(await candidate.innerText()).includes('adminLevel'));
+              assert(!(await candidate.innerText()).includes('中文未收錄'));
+              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile candidate overflow');
+              await p.locator('#transitTo').fill('大府城獅子園');
+              await p.locator('[data-th-integrated]').click();
+              await result.getByText(/超出曼谷市區公車查詢範圍/).waitFor();
+              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile out-of-area overflow');
               await buttons.filter({hasText:'BTS/MRT'}).click();
               await p.locator('.voyage-bus-tools').first().waitFor({state:'hidden'});
               await p.locator('#transitFrom').fill('BL27');await p.locator('.th-bts-suggestions button').filter({hasText:'BL27'}).first().click();
