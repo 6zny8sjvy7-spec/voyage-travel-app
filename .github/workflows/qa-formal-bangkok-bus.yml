@@ -23,10 +23,10 @@ jobs:
           set -eu
           root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
           for i in $(seq 1 30); do
-            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus8' /tmp/root.html; then break; fi
+            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus9' /tmp/root.html; then break; fi
             sleep 5
           done
-          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus8' /tmp/root.html
+          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus9' /tmp/root.html
           node --input-type=module <<'JS'
           import {chromium,webkit} from 'playwright';
           import assert from 'node:assert/strict';
@@ -72,15 +72,21 @@ jobs:
               assert((await toBox.innerText()).includes('Sriayuthaya Lion Park'));
               const regional=await p.evaluate(async()=>{const M=window.VoyageThaiMobility,B=window.VoyageBangkokBus,d=await M.network(),dest=B.knownPlace('大府城獅子園'),a={lat:13.74752,lon:100.54062},bus=M.staged(d,a,dest,'regional'),mixed=M.staged(d,a,dest,'mixed'),last=mixed.routes.length?null:M.lastMile(d,a,dest);return {stops:d.stops.length,patterns:d.patterns.length,bus:bus.routes.length,busNearEnd:bus.nearEnd,mixed:mixed.routes.length,partial:last?.routes[0]?.parts.map(l=>({mode:l.p[4],line:l.p[0],count:l.j-l.i})),lastMile:last?.lastMile?.m}});
               console.log(name,'NATIONAL_REAL_ROUTE',JSON.stringify(regional));
-              const zh=await p.evaluate(async()=>{const r=await fetch(new URL('v2-review-20261112/assets/thai-stop-zh.json',location.href));return r.ok?Object.keys((await r.json()).names||{}).length:0});assert(zh>8000,'Chinese reference dataset not deployed');console.log(name,'CHINESE_REFERENCE_NAMES',zh);
+              const zh=await p.evaluate(async()=>{const r=await fetch(new URL('v2-review-20261112/assets/thai-stop-zh.json',location.href));return r.ok?Object.keys((await r.json()).names||{}).length:0});assert(zh>=9649,'Latest Chinese reference dataset not deployed');console.log(name,'CHINESE_REFERENCE_NAMES',zh);
               assert(regional.stops>16000&&regional.patterns>2500);
               assert(regional.mixed||regional.partial?.some(l=>l.mode==='RAIL'),'Cross-city transport not found');
               await p.locator('[data-th-integrated]').click();
               await result.getByText(/已確認出發地及目的地|共搭乘 \d+ 站/).first().waitFor({timeout:60000});
               if(!regional.bus){
-                await result.getByRole('button',{name:'改用綜合轉乘查詢'}).click();
-                await result.getByText(/綜合交通搭乘資訊/).waitFor({timeout:60000});
-                if(!regional.mixed){assert(await result.getByText(/最後一段/).count()>0);assert(await result.getByText(/不是完整抵達景點/).count()>0);}
+                await result.locator('[data-voyage-auto-alternative]').waitFor({timeout:90000});
+                await result.getByText(/綜合交通搭乘資訊/).waitFor();
+                assert.equal(await p.evaluate(()=>window.VoyageTransitUIV5.mode),'bus','must not switch user-selected mode');
+                assert(await result.getByText(/純公車查無完整路線/).count()>0);
+                assert(await result.getByText(/自動查到/).count()>0);
+                if(!regional.mixed && await result.getByText(/最後一段/).count()>0){assert(await result.getByText(/不是完整抵達景點/).count()>0);assert.equal(await result.getByRole('button',{name:'將這條路線加入行程'}).count(),0);}
+                console.log(name,'AUTO_ALTERNATIVE',await result.innerText());
+                await buttons.filter({hasText:'綜合轉乘'}).click();await p.locator('[data-th-integrated]').click();
+                await result.getByText(/綜合交通搭乘資訊/).waitFor({timeout:90000});
               }else{
                 await buttons.filter({hasText:'綜合轉乘'}).click();await p.locator('[data-th-integrated]').click();
                 await result.getByText(/共搭乘 \d+ 站/).first().waitFor({timeout:60000});
