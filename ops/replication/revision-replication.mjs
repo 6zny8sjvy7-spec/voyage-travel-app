@@ -14,7 +14,7 @@ function validate(r) {
   if(x.trip_id!==r.trip_id||x.version!==r.version||(r.kind==='full'?!Object.hasOwn(x,'payload'):x.previous_version!==r.version-1||!Object.hasOwn(x,'delta')||typeof x.payload_hash!=='string')) throw Error('invalid_source');
 }
 export async function importRecoveryKey(secret) {
-  if(typeof secret!=='string'||!/^[A-Za-z0-9]{64}$/.test(secret)) throw Error('invalid_recovery_key');
+  if(typeof secret!=='string'||!/^[!-~]{64,128}$/.test(secret)) throw Error('invalid_recovery_key');
   const raw=await crypto.subtle.digest('SHA-256',bytes('VOYAGE independent recovery key v1\0'+secret));
   return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
 }
