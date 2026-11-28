@@ -6,6 +6,60 @@ service cloud.firestore {
  match /databases/{database}/documents {
   function roomLease(room) {
    return request.auth != null
+    && request.auth.uid.matches('^vc_[0-9a-f]{64}
+    && request.auth.token.chat_until is int
+    && request.auth.token.chat_until * 1000 > request.time.toMillis()
+    && request.auth.token.chat_until * 1000 <= request.time.toMillis() + 900000
+    && request.auth.token.chat_name is string
+    && request.auth.token.chat_name.size() > 0
+    && request.auth.token.chat_name.size() <= 30;
+  }
+  function validMessage(room, id) {
+   let d = request.resource.data;
+   return d.keys().hasAll(['id','roomId','senderId','displayName','text','replyTo','serverTime'])
+    && d.keys().hasOnly(['id','roomId','senderId','displayName','text','replyTo','serverTime'])
+    && id.matches('^[A-Za-z0-9_-]{1,128}$')
+    && d.id == id && d.roomId == room
+    && d.senderId == request.auth.uid
+    && d.displayName == request.auth.token.chat_name
+    && d.text is string && d.text.size() > 0 && d.text.size() <= 4000
+    && d.text.matches('(?s).*[^\\s].*')
+    && (d.replyTo == null || (d.replyTo is string && d.replyTo.matches('^[A-Za-z0-9_-]{1,128}$')))
+    && d.serverTime == request.time;
+  }
+  match /rooms/{room}/messages/{id} {
+   allow get: if roomLease(room);
+   allow list: if roomLease(room) && request.query.limit != null && request.query.limit <= 30;
+   allow create: if roomLease(room) && validMessage(room,id);
+   allow update, delete: if false;
+  }
+  // One compact cursor per room-scoped Firebase uid. No per-message receipts.
+  function validReader(room, uid) {
+   let d = request.resource.data;
+   return uid == request.auth.uid
+    && d.keys().hasAll(['lastId','lastAt'])
+    && d.keys().hasOnly(['lastId','lastAt'])
+    && d.lastId is string && d.lastId.matches('^[A-Za-z0-9_-]{1,128}
+ }
+}
+)
+    && d.lastAt is timestamp && d.lastAt <= request.time
+    && get(/databases/$(database)/documents/rooms/$(room)/messages/$(d.lastId)).data.serverTime == d.lastAt;
+  }
+  match /rooms/{room}/readers/{uid} {
+   allow get: if roomLease(room);
+   allow list: if roomLease(room) && request.query.limit != null && request.query.limit <= 30;
+   allow create: if roomLease(room) && validReader(room, uid);
+   allow update: if roomLease(room) && validReader(room, uid)
+    && (request.resource.data.lastAt > resource.data.lastAt
+     || (request.resource.data.lastAt == resource.data.lastAt
+      && request.resource.data.lastId >= resource.data.lastId));
+   allow delete: if false;
+  }
+  match /{other=**} { allow read, write: if false; }
+ }
+}
+)
     && request.auth.token.chat_room == room
     && request.auth.token.chat_until is int
     && request.auth.token.chat_until * 1000 > request.time.toMillis()
@@ -32,6 +86,29 @@ service cloud.firestore {
    allow list: if roomLease(room) && request.query.limit != null && request.query.limit <= 30;
    allow create: if roomLease(room) && validMessage(room,id);
    allow update, delete: if false;
+  }
+  // One compact cursor per room-scoped Firebase uid. No per-message receipts.
+  function validReader(room, uid) {
+   let d = request.resource.data;
+   return uid == request.auth.uid
+    && d.keys().hasAll(['lastId','lastAt'])
+    && d.keys().hasOnly(['lastId','lastAt'])
+    && d.lastId is string && d.lastId.matches('^[A-Za-z0-9_-]{1,128}
+ }
+}
+)
+    && d.lastAt is timestamp && d.lastAt <= request.time
+    && get(/databases/$(database)/documents/rooms/$(room)/messages/$(d.lastId)).data.serverTime == d.lastAt;
+  }
+  match /rooms/{room}/readers/{uid} {
+   allow get: if roomLease(room);
+   allow list: if roomLease(room) && request.query.limit != null && request.query.limit <= 30;
+   allow create: if roomLease(room) && validReader(room, uid);
+   allow update: if roomLease(room) && validReader(room, uid)
+    && (request.resource.data.lastAt > resource.data.lastAt
+     || (request.resource.data.lastAt == resource.data.lastAt
+      && request.resource.data.lastId >= resource.data.lastId));
+   allow delete: if false;
   }
   match /{other=**} { allow read, write: if false; }
  }
