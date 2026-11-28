@@ -1268,7 +1268,7 @@ const foodThaiAreas=[
 ];
 function foodRegion(x,t){
  const address=String(x.address??"").replace(/https?:\/\/\S+/gi," ").trim();
- const urls=[x.url,...String(x.address??"").matchAll(/https?:\/\/[^\s<>"']+/gi)].map(v=>foodSafeUrl(typeof v==="string"?v:v[0])).filter(Boolean);
+ const urls=[x.url,...Array.from(String(x.address??"").matchAll(/https?:\/\/[^\s<>"']+/gi),m=>m[0])].map(foodSafeUrl).filter(Boolean);
  // Only explicit address parameters in supported map URLs, not business names or opaque short URLs.
  const hints=[];for(const u of urls){if(!foodMapHost(u))continue;for(const k of ["query","q","address","daddr","destination"]){const v=u.searchParams.get(k);if(v)hints.push(v)}}
  const thai=/泰國|thailand|กรุงเทพ|bangkok|曼谷/i.test(String(t.country??"")+" "+String(t.city??"")+" "+address);
