@@ -135,7 +135,7 @@ async function join(name,password=""){
  const row=await getRow(id);
  let t=trips.find(x=>x.cloudId===id);
  if(!t){t=copy(row.payload);if(trips.some(x=>x.id===t.id))t.id=D.uid();t.friendsOriginalId=row.payload.id;trips.push(t);bind(t,row)}else if(!state[id]){localStorage.setItem("voyage-friends-rejoin-backup-"+id,JSON.stringify(t));replace(t,row)}
- const actual=baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
+ tripProfiles=await rpc("voyage_trip_password_profiles",{});const actual=tripProfiles[id]||baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
 
 let activityHistory=[],activityHistoryMore=true,activityHistoryBusy=false,activityHistoryError="";
 let activityLastFull=0;
