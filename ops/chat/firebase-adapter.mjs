@@ -1,0 +1,52 @@
+// Draft Firebase adapter; dependency-injected modular SDK. Not initialized or imported by production.
+// assertAuthorized must verify current server-issued room lease; Firestore rules enforce the same independently.
+// Do not use the Firebase SDK offline write queue; chat-core owns durable outbox. Reconnect gaps and lease refresh still require integration tests.
+export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAuthorized,isOnline=()=>navigator.onLine!==false}){
+ const idOk=s=>typeof s==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
+ if(!sdk||!db||!idOk(roomId)||!idOk(uid)||typeof nickname!=="string"||nickname.length<1||nickname.length>30||typeof assertAuthorized!=="function")throw Error("CHAT_FIREBASE_CONTEXT");
+ const col=sdk.collection(db,"rooms",roomId,"messages"),pageSize=30;
+ let cursor=null,started=false,closed=false,stop=null,loading=false,exhausted=false;
+ const ready=async()=>{if(closed||!isOnline())throw Error("CHAT_OFFLINE");await assertAuthorized({roomId,uid});if(closed)throw Error("CHAT_CLOSED")};
+ const decode=d=>{
+  const x=d.data(),serverTime=x?.serverTime?.toMillis?.();
+  if(!x||x.roomId!==roomId||!idOk(d.id)||x.id!==d.id||!idOk(x.senderId)||typeof x.displayName!=="string"||x.displayName.length<1||x.displayName.length>30||typeof x.text!=="string"||!x.text.trim()||Array.from(x.text).length>2000||!(x.replyTo===null||idOk(x.replyTo))||!Number.isSafeInteger(serverTime)||serverTime<0)throw Error("CHAT_FIREBASE_RESPONSE");
+  return {id:d.id,roomId,senderId:x.senderId,displayName:x.displayName,text:x.text,replyTo:x.replyTo,serverTime};
+ };
+ const same=(x,m)=>x.id===m.id&&x.roomId===roomId&&x.senderId===uid&&x.displayName===nickname&&x.text===m.text&&x.replyTo===m.replyTo;
+ const base=()=>[sdk.orderBy("serverTime","desc"),sdk.orderBy(sdk.documentId(),"desc")];
+ return {
+  async send(m){
+   if(!m||!idOk(m.id)||m.roomId!==roomId||m.senderId!==uid||typeof m.text!=="string"||!m.text.trim()||Array.from(m.text).length>2000||!(m.replyTo===null||idOk(m.replyTo)))throw Error("CHAT_SEND_INVALID");
+   await ready();const ref=sdk.doc(col,m.id);
+   await sdk.runTransaction(db,async tx=>{
+    const old=await tx.get(ref);
+    if(old.exists()){if(!same(decode(old),m))throw Error("CHAT_DOCUMENT_CONFLICT");return}
+    tx.set(ref,{id:m.id,roomId,senderId:uid,displayName:nickname,text:m.text,replyTo:m.replyTo,serverTime:sdk.serverTimestamp()});
+   });
+   await ready();const verified=await sdk.getDocFromServer(ref);
+   if(!verified.exists()||verified.metadata?.hasPendingWrites||verified.metadata?.fromCache)throw Error("CHAT_SERVER_ACK_REQUIRED");
+   const ack=decode(verified);if(!same(ack,m))throw Error("CHAT_DOCUMENT_CONFLICT");return ack;
+  },
+  async listen(onRows,onError){
+   if(started||closed||typeof onRows!=="function"||typeof onError!=="function")throw Error("CHAT_LISTENER_INVALID");
+   started=true;try{await ready();stop=sdk.onSnapshot(sdk.query(col,...base(),sdk.limit(pageSize)),{includeMetadataChanges:true},snap=>{
+    if(closed||snap.metadata?.fromCache)return;
+    try{
+     const docs=snap.docs.filter(d=>!d.metadata?.hasPendingWrites);
+     if(!cursor&&docs.length){cursor=docs.at(-1);exhausted=docs.length<pageSize}
+     else if(!cursor&&!docs.length)exhausted=true;
+     const rows=docs.map(decode);onRows(rows,{hasOlder:!exhausted});
+    }catch{onError("CHAT_FIREBASE_RESPONSE")}
+   },()=>{if(!closed)onError("CHAT_LISTENER_FAILED")});}catch(e){started=false;throw e}
+  },
+  async loadOlder(){
+   if(closed||loading||exhausted||!cursor)return {rows:[],hasOlder:false};
+   loading=true;try{await ready();const snap=await sdk.getDocsFromServer(sdk.query(col,...base(),sdk.startAfter(cursor),sdk.limit(pageSize)));
+    if(closed||snap.metadata?.fromCache||snap.docs.some(d=>d.metadata?.hasPendingWrites))throw Error("CHAT_SERVER_ACK_REQUIRED");
+    const rows=snap.docs.map(decode);if(snap.docs.length)cursor=snap.docs.at(-1);exhausted=rows.length<pageSize;
+    return {rows,hasOlder:!exhausted};
+   }finally{loading=false}
+  },
+  close(){closed=true;if(stop)stop();stop=null}
+ };
+}
