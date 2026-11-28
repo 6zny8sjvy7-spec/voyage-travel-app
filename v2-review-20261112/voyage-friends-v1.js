@@ -24,6 +24,7 @@ async function token(){if(!auth)throw Error("請先輸入暱稱");if(auth.expire
 async function login(nickname){if(auth)return token();if(!validName(nickname))throw Error("請輸入 1～30 字的暱稱");return persistAuth(await request("/auth/v1/signup",{data:{nickname:nickname.trim()}})).access_token}
 async function rpc(name,args){return request("/rest/v1/rpc/"+name,args,await token())}
 async function resolveIdentity(){const v=await rpc("voyage_identity",{});if(!v?.id||!validName(v.nickname))throw Error("無法確認原旅行身分");if(auth.voyageIdentity?.id&&auth.voyageIdentity.id!==v.id)throw Error("此裝置的配對已取消，雲端同步停止；本機紀錄仍保留");auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));return v}
+async function getVersion(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,version",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return Number(rows[0].version)}
 async function getRow(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,owner,version,payload",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return rows[0]}
 function bind(t,row){t.cloudId=row.id;t.cloudVersion=Number(row.version);t.friendsOriginalId=row.payload.id;state[row.id]={...state[row.id],base:copy(row.payload),version:Number(row.version)};keep();save()}
 function redraw(){try{render();U.renderMore();document.dispatchEvent(new Event("voyage-trip-changed"))}catch(e){console.warn("VOYAGE refresh",e)}}
@@ -44,7 +45,14 @@ function withName(t){const name=personName(t);if(name&&!t.people.includes(name))
 function uiStatus(s){status=s;const el=document.getElementById("voyageFriendsStatus");if(el)el.textContent=s}
 function editingNow(){return !!document.querySelector("dialog[open]:not(.voyage-country-tasks)")||(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type))}
 async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cloudId)return;try{
- const st=state[t.cloudId],row=await getRow(t.cloudId);if(editingNow())return;const canonical=row.payload.friendsOwnerNickname||(row.owner===identityId()?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
+ const st=state[t.cloudId];
+ // Idle clients read only a version number; dirty clients still use the original full merge + CAS path.
+ if(t.friendsOwnerNickname&&!t.people?.includes("我")&&Number.isSafeInteger(st.version)&&eq(st.base,payload(t))){
+  const remoteVersion=await getVersion(t.cloudId);
+  if(editingNow()||document.hidden)return;
+  if(state[t.cloudId]===st&&remoteVersion===st.version&&eq(st.base,payload(t))){uiStatus("已同步");return}
+ }
+ const row=await getRow(t.cloudId);if(editingNow())return;const canonical=row.payload.friendsOwnerNickname||(row.owner===identityId()?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
  if(!changed){if(Number(row.version)!==st.version)replace(t,row);uiStatus("已同步");return}
  let result=local;
  if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){conflict={id:t.cloudId,local,remote:row};localStorage.setItem("voyage-friends-conflict-"+t.cloudId,JSON.stringify(conflict));uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
@@ -57,7 +65,7 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
  }
  uiStatus("已同步");
  }catch(e){if(String(e.message).includes("DELETE_GUARD_ACTIVE")){uiStatus("資料保護已阻擋移除；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
-async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,owner,version,payload&order=updated_at.desc",null,await token(),"GET");let added=0;for(const row of rows){if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
+async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,version&order=updated_at.desc",null,await token(),"GET");let added=0;for(const summary of rows){if(trips.some(t=>t.cloudId===summary.id))continue;const row=await getRow(summary.id);if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
 async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(!force&&editingNow())return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
 
 async function createShare(name,password=""){const t=current();if(!t.cloudId&&!confirm("分享「"+t.name+"」整趟旅行內容（包含行程、清單、費用、訂房與備註）給收到邀請連結的朋友？"))return;
@@ -88,6 +96,7 @@ async function join(name,password=""){
  const actual=baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
 
 let activityHistory=[],activityHistoryMore=true,activityHistoryBusy=false,activityHistoryError="";
+let activityLastFull=0;
 let releaseInfo=null,activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
 function activityReadKey(){return "voyage-activity-read-"+identityId()}
 function activityRead(){return Number(localStorage.getItem(activityReadKey())||0)}
@@ -128,8 +137,15 @@ function renderActivity(){
 async function pollActivity(){
  if(!auth||document.hidden)return;
  try{
- const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[];activityHistory=[];activityHistoryMore=true;activityHistoryBusy=false;activityHistoryError=""}
- const rows=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+"&order=id.desc&limit=60",null,await token(),"GET");
+ const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[];activityHistory=[];activityHistoryMore=true;activityHistoryBusy=false;activityHistoryError="";activityLastFull=0}
+ const full=!activityReady||Date.now()-activityLastFull>=60000;
+ const cursor=activityRows.length?Math.max(...activityRows.map(x=>Number(x.id))):0;
+ const filter=full?"&order=id.desc&limit=60":"&id=gt."+encodeURIComponent(cursor)+"&order=id.asc&limit=60";
+ const incoming=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+filter,null,await token(),"GET");
+ if(uid!==identityId()||uid!==activityUser)return;
+ if(full)activityLastFull=Date.now();
+ if(!full&&!incoming.length)return;
+ const rows=full?incoming:activityCombined(incoming,activityRows).slice(0,60);
  activityUI();const fresh=rows.filter(x=>Number(x.id)>activitySeen);if(activityHistory.length||!activityHistoryMore)activityHistory=activityCombined(activityRows,activityHistory);activityRows=rows;
  if(fresh.length){activitySeen=Math.max(activitySeen,...fresh.map(x=>Number(x.id)));if(activityPanel.hidden){activityToast.textContent=fresh[0].actor_name+" "+fresh[0].detail+(fresh.length>1?" · 另有 "+(fresh.length-1)+" 則更新":"");activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>{activityToast.hidden=true},6500)}}
  activityReady=true;if(!activityPanel.hidden)markActivityRead();renderActivity();
