@@ -6,7 +6,14 @@ const {E,button,pages,current,toast,D}=U;
 const URL_BASE="https://jebxjyxpuxgnmowndhqb.supabase.co",KEY="sb_publishable_u9TGFHu8-OG1UUL9TYAwFA_j9LgB8vZ";
 const AUTH="voyage-friends-auth-1",STATE="voyage-friends-state-1";
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}};
-let auth=read(AUTH,null),state=read(STATE,{}),running=false,status="尚未連線",lastLink="",lastLinkTrip="",conflict=null,lastDiscovery=0;
+let auth=read(AUTH,null),state=read(STATE,{}),running=false,status="尚未連線",lastLink="",lastLinkTrip="",lastDiscovery=0;
+ const CONFLICTS="voyage-friends-active-conflicts-1";
+ let activeConflicts=read(CONFLICTS,{});if(!activeConflicts||typeof activeConflicts!=="object"||Array.isArray(activeConflicts))activeConflicts={};
+ function conflictFor(t){return !!(t?.cloudId&&activeConflicts[t.cloudId]===true)}
+ function anyConflict(){return trips.some(conflictFor)}
+ function markConflict(t,on){const next={...activeConflicts};if(on){next[t.cloudId]=true;activeConflicts=next}else delete next[t.cloudId];localStorage.setItem(CONFLICTS,JSON.stringify(next));activeConflicts=next}
+ function archiveBeforeCloud(t,row){const record={schema:1,savedAt:new Date().toISOString(),tripId:t.cloudId,local:payload(t),baseline:state[t.cloudId],remoteVersion:Number(row.version),deletions:getDeleteIntents(t)};const key="voyage-friends-conflict-archive-"+t.cloudId+"-"+Date.now()+"-"+Math.random().toString(36).slice(2);const serialized=JSON.stringify(record);localStorage.setItem(key,serialized);if(localStorage.getItem(key)!==serialized)throw Error("本機衝突備份驗證失敗，未載入雲端");return key}
+
 const keep=()=>localStorage.setItem(STATE,JSON.stringify(state));
 const copy=o=>JSON.parse(JSON.stringify(o));
 const ordered=o=>Array.isArray(o)?o.map(ordered):o&&typeof o==="object"?Object.fromEntries(Object.keys(o).sort().map(k=>[k,ordered(o[k])])):o;
@@ -72,7 +79,7 @@ function personName(t){return tripProfiles[t.cloudId]||state[t.cloudId]?.name||b
 function withName(t){const name=personName(t);if(name&&!t.people.includes(name))t.people.push(name)}
 function uiStatus(s){status=s;const el=document.getElementById("voyageFriendsStatus");if(el)el.textContent=s}
 function editingNow(){return !!document.querySelector("dialog[open]:not(.voyage-country-tasks)")||(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type))}
-async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cloudId)return;try{
+async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflictFor(t))return;try{
  pruneDeleteIntents(t);const st=state[t.cloudId];
  // Idle clients read only a version number; dirty clients still use the original full merge + CAS path.
  if(t.friendsOwnerNickname&&!t.people?.includes("我")&&Number.isSafeInteger(st.version)&&eq(st.base,payload(t))){
@@ -83,7 +90,7 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
  const row=await getRow(t.cloudId);if(editingNow())return;const canonical=row.payload.friendsOwnerNickname||(row.owner===identityId()?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
  if(!changed){if(Number(row.version)!==st.version)replace(t,row);clearCompletedDeletes(t,row.payload);uiStatus("已同步");return}
  let result=local;
- if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){conflict={id:t.cloudId,local,remote:row};localStorage.setItem("voyage-friends-conflict-"+t.cloudId,JSON.stringify(conflict));uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
+ if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){markConflict(t,true);uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
  const confirmed=pendingConfirmedDeletes(t,row.payload,local,result);
  const args={p_trip_id:row.id,p_expected_version:Number(row.version),p_payload:result};
  const version=confirmed.length?await rpc("voyage_save_confirmed_deletions",{...args,p_deletions:confirmed}):await rpc("voyage_save",args);
@@ -97,7 +104,7 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
  uiStatus("已同步");
  }catch(e){if(/DELETE_GUARD_ACTIVE|DELETE_INTENT|UNCONFIRMED_DELETE/.test(String(e.message))){uiStatus("刪除未獲安全確認；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
 async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,version&order=updated_at.desc",null,await token(),"GET");let added=0;for(const summary of rows){if(trips.some(t=>t.cloudId===summary.id))continue;const row=await getRow(summary.id);if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
-function syncHealth(){let pending=0,missing=0;for(const t of trips){if(!t.cloudId)continue;if(!state[t.cloudId]){missing++;continue}if(!eq(state[t.cloudId].base,payload(t)))pending++}return {pending,missing,conflict:!!conflict,running,connected:navigator.onLine!==false,status}}
+function syncHealth(){let pending=0,missing=0;for(const t of trips){if(!t.cloudId)continue;if(!state[t.cloudId]){missing++;continue}if(!eq(state[t.cloudId].base,payload(t)))pending++}return {pending,missing,conflict:anyConflict(),running,connected:navigator.onLine!==false,status}}
 window.VoyageSyncHealth={snapshot:syncHealth,retry:()=>sync(true)};
 async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(navigator.onLine===false){uiStatus("目前離線；已儲存的本機修改待恢復連線後同步。");return}if(!force&&editingNow())return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
 
@@ -317,7 +324,7 @@ pages.collab=box=>{
   if(!tripProfiles[t.cloudId]){const backup=E("details",{class:"voyage-collab-stack"});backup.append(E("summary",{text:"原身分備用配對"}));pairFields(backup);more.append(backup)}
   panel.append(more);
  }
- if(conflict&&t.cloudId&&conflict.id===t.cloudId)panel.append(E("p",{class:"v1-warning",text:"同一欄位同時被修改；本機修改已保留。請先備份，再選擇載入雲端版本。"}),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機修改會備份保存，確定載入雲端版本？"))return;replace(t,await getRow(t.cloudId));conflict=null;uiStatus("已讀取雲端版本")})));
+ if(conflictFor(t))panel.append(E("p",{class:"v1-warning",text:"這趟旅行有同步衝突；本機修改已保留，其他旅行可繼續同步。請勿清除網站資料。"}),button("重新嘗試安全合併",()=>action(async()=>{markConflict(t,false);uiStatus("重新核對雲端版本；仍有衝突會再次暫停。")}),"secondary"),button("匯出本機旅行備份",()=>U.backup(),"secondary"),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機尚未同步的修改不會送出。將先保存當下的完整本機備份，再載入雲端版本。確定繼續？"))return;const row=await getRow(t.cloudId);archiveBeforeCloud(t,row);replace(t,row);markConflict(t,false);uiStatus("已保存本機衝突備份並讀取雲端版本")})));
 };
 window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
 function compactNames(prefix,names,total){const wrap=E("div",{class:"v1-sub"});const shown=names.length>2?names.slice(0,2).join("、")+" 等 "+names.length+" 人":names.join("、");wrap.append(E("span",{text:prefix+(shown||"尚無")+(total?" · "+names.length+"/"+total+" 人":"")}));if(names.length>2){const d=E("details");d.append(E("summary",{text:"查看全部姓名"}),E("div",{text:names.join("、")}));wrap.append(d)}return wrap}
@@ -345,7 +352,7 @@ async function applyRelease(){
  save();
  if(auth)await sync(true);
  const pending=trips.some(t=>t.cloudId&&(!state[t.cloudId]||!eq(payload(t),state[t.cloudId].base)));
- if(pending||conflict||running){toast("尚有未同步的修改，請完成同步後更新");return}
+ if(pending||anyConflict()||running){toast("尚有未同步的修改，請完成同步後更新");return}
  if(!confirm("更新 VOYAGE 網站功能？原旅行、登入及本機資料會保留。"))return;
  const u=new URL(location.href);u.searchParams.set("release",releaseInfo?.id||Date.now());location.replace(u.toString());
  }catch(e){toast("暫時無法更新："+e.message)}finally{releaseApplying=false}
