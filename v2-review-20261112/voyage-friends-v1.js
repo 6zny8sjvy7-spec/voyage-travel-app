@@ -115,34 +115,45 @@ async function pollActivity(){
 let pairCode="",pairUntil=0,pairPending=null;
 const passwordStatus={};let recoveryPending=null;
 const validPassword=p=>typeof p==="string"&&p.length>=8&&new TextEncoder().encode(p).length<=72;
-const passwordError=e=>({INVALID_TRIP_OR_PASSWORD:"旅行連結或密碼錯誤",RATE_LIMIT:"錯誤次數過多，請 15 分鐘後再試",INVALID_INVITE:"邀請連結已失效",NICKNAME_EXISTS_USE_RESTORE:"此暱稱已存在，請使用恢復既有旅行",NICKNAME_REQUIRED:"請使用自己的暱稱",TRIP_PASSWORD_REQUIRED:"請輸入旅行密碼",VERIFY_PASSWORD_FIRST:"請重新驗證旅行密碼",OWNER_REQUIRED:"只有原建立者可以設定旅行密碼"}[e]||e);
+const passwordError=e=>({INVALID_TRIP_OR_PASSWORD:"旅行連結或密碼錯誤",RATE_LIMIT:"錯誤次數過多，請 15 分鐘後再試",INVALID_INVITE:"邀請連結已失效",NICKNAME_EXISTS_USE_RESTORE:"此暱稱已存在，請使用恢復既有旅行",NICKNAME_REQUIRED:"請使用自己的暱稱",INVALID_NICKNAME_OR_PASSWORD:"暱稱或旅行密碼錯誤",USE_TRIP_LINK:"同名旅行較多，請使用原旅行登入連結",TRIP_PASSWORD_REQUIRED:"請輸入旅行密碼",VERIFY_PASSWORD_FIRST:"請重新驗證旅行密碼",OWNER_REQUIRED:"只有原建立者可以設定旅行密碼"}[e]||e);
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tripCode=v=>{const raw=String(v||"").trim();try{const url=new URL(raw);if(url.origin!==location.origin||!url.pathname.startsWith("/voyage-travel-app/"))return "";return String(new URLSearchParams(url.hash.slice(1)).get("restore")||"").toLowerCase()}catch{return raw.replace(/^VOYAGE-/i,"").toLowerCase()}};
 const recoveryLink=id=>{const u=new URL(location.origin+"/voyage-travel-app/");u.hash="restore="+encodeURIComponent(id);return u.toString()};
 let restoreLinkId=tripCode(location.href);if(!UUID_RE.test(restoreLinkId))restoreLinkId="";
 function copyLink(value,label,box){return button(label,async()=>{try{await navigator.clipboard.writeText(value);toast("連結已複製")}catch{let field=box.querySelector("[data-copy-fallback]");if(!field){field=E("input",{readonly:"readonly","data-copy-fallback":"1",type:"text"});box.append(field)}field.value=value;field.select();toast("請長按複製連結")}},"secondary")}
 function recoveryForm(box,{first=false,linkedId=""}={}){
- const id=E("input",{id:first?"voyageRestoreTripId":"voyageRestoreTripIdSettings",type:"text",placeholder:"貼上旅行登入連結",autocomplete:"off",autocapitalize:"none",spellcheck:"false",value:linkedId?recoveryLink(linkedId):""}),password=E("input",{id:first?"voyageRestorePassword":"voyageRestorePasswordSettings",type:"password",placeholder:"旅行密碼",autocomplete:"off"}),names=E("select",{"aria-label":"選擇原有暱稱",id:first?"voyageRestoreName":"voyageRestoreNameSettings"}),msg=E("p",{class:"v1-sub",text:linkedId?"輸入旅行密碼後選擇原有暱稱。":"貼上保存的旅行登入連結，再輸入密碼。"});let verified="",pendingToken="";
- names.hidden=true;if(linkedId)id.hidden=true;
- const verify=button("驗證旅行密碼",async()=>{if(uiBusy)return;uiBusy=true;verify.disabled=true;names.hidden=true;enter.hidden=true;verified="";try{
-  const t=tripCode(id.value);if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t))throw Error("請貼上有效的旅行登入連結");
+ const nick=E("input",{id:first?"voyageRestoreNickname":"voyageRestoreNicknameSettings",type:"text",maxlength:"30",placeholder:"輸入原有暱稱",autocomplete:"username",value:auth&&baseMember()!=="裝置恢復"?member():""});
+ const password=E("input",{id:first?"voyageRestorePassword":"voyageRestorePasswordSettings",type:"password",placeholder:"旅行密碼",autocomplete:"current-password"});
+ const names=E("select",{"aria-label":"選擇原有暱稱",id:first?"voyageRestoreName":"voyageRestoreNameSettings"});
+ const travel=E("select",{"aria-label":"選擇旅行",id:first?"voyageRestoreTravel":"voyageRestoreTravelSettings"});
+ const msg=E("p",{class:"v1-sub",text:linkedId?"輸入旅行密碼後選擇原有暱稱。":"輸入你原本的暱稱與旅行密碼，不需要另外貼網址。"});
+ let choices=[],pendingToken="";
+ names.hidden=travel.hidden=true;if(linkedId)nick.hidden=true;
+ function clear(){choices=[];names.hidden=travel.hidden=enter.hidden=true;verify.hidden=false}
+ const verify=button("驗證旅行密碼",async()=>{if(uiBusy)return;uiBusy=true;verify.disabled=true;clear();try{
+  const n=nick.value.trim();if(!linkedId&&!validName(n))throw Error("請輸入原本的暱稱");
   if(!validPassword(password.value))throw Error("旅行密碼至少 8 字元");
   if(auth)pendingToken=await token();else{if(!recoveryPending||!recoveryPending.access_token||recoveryPending.expires_at&&recoveryPending.expires_at<Date.now()/1000+90)recoveryPending=await request("/auth/v1/signup",{data:{nickname:"裝置恢復"}});pendingToken=recoveryPending.access_token}
-  const v=await request("/rest/v1/rpc/voyage_trip_password_check",{p_trip_id:t,p_password:password.value},pendingToken);
-  if(v.error)throw Error(passwordError(v.error));if(!v.names?.length)throw Error("沒有可恢復的暱稱，請聯絡旅行建立者");
-  names.replaceChildren(...v.names.map(n=>E("option",{value:n,text:n})));verified=t;password.value="";names.hidden=false;enter.hidden=false;msg.textContent="密碼正確，請選擇你原本的暱稱。";
+  const v=linkedId?await request("/rest/v1/rpc/voyage_trip_password_check",{p_trip_id:linkedId,p_password:password.value},pendingToken):await request("/rest/v1/rpc/voyage_trip_nickname_check",{p_nickname:n,p_password:password.value},pendingToken);
+  if(v.error)throw Error(passwordError(v.error));
+  if(linkedId){if(!v.names?.length)throw Error("沒有可恢復的暱稱，請聯絡旅行建立者");choices=[{tripId:linkedId,name:"旅行",names:v.names}];}
+  else{if(!v.matches?.length)throw Error("暱稱或旅行密碼錯誤");choices=v.matches.map(x=>({tripId:x.tripId,name:x.name,names:[x.nickname]}))}
+  travel.replaceChildren(...choices.map(x=>E("option",{value:x.tripId,text:x.name})));travel.hidden=choices.length===1;
+  setNames();password.value="";password.hidden=true;nick.hidden=true;verify.hidden=true;enter.hidden=false;
+  msg.textContent=choices.length>1?"密碼正確，請選擇要恢復的旅行。":"密碼正確，請確認暱稱並進入旅行。";
  }catch(e){msg.textContent=passwordError(e.message)}finally{uiBusy=false;verify.disabled=false}},"primary");
- const enter=button("恢復旅行並同步",async()=>{if(uiBusy||!verified)return;uiBusy=true;enter.disabled=true;try{
-  if(verified!==tripCode(id.value))throw Error("旅行連結已更改，請重新驗證");
-  const v=await request("/rest/v1/rpc/voyage_trip_password_restore",{p_trip_id:verified,p_nickname:names.value},pendingToken);
+ function setNames(){const x=choices.find(x=>x.tripId===travel.value)||choices[0];names.replaceChildren(...(x?.names||[]).map(n=>E("option",{value:n,text:n})));names.hidden=false}
+ travel.addEventListener("change",setNames);
+ const enter=button("進入旅行",async()=>{if(uiBusy||!choices.length)return;uiBusy=true;enter.disabled=true;try{
+  const x=choices.find(x=>x.tripId===travel.value)||choices[0];if(!x.names.includes(names.value))throw Error("請選擇原有暱稱");
+  const v=await request("/rest/v1/rpc/voyage_trip_password_restore",{p_trip_id:x.tripId,p_nickname:names.value},pendingToken);
   if(!auth){persistAuth(recoveryPending);recoveryPending=null;await resolveIdentity()}
   tripProfiles[v.tripId]=v.nickname;localStorage.setItem("voyage-restore-pending","1");localStorage.setItem("voyage-restore-trip",v.tripId);
   await discover();const t=trips.find(x=>x.cloudId===v.tripId);if(!t)throw Error("旅行尚未載入，請重新同步");
   state[t.cloudId].name=v.nickname;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));save();redraw();
   localStorage.setItem("voyage-first-run-choice","restored");if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}document.getElementById("voyageFirstRun")?.close();uiStatus("已恢復旅行："+v.nickname);try{setTab("trips")}catch{}
- }catch(e){msg.textContent=passwordError(e.message)}finally{uiBusy=false;enter.disabled=false;sync(true)}},"primary");enter.hidden=true;
- id.addEventListener("input",()=>{verified="";names.hidden=true;enter.hidden=true});
- box.append(id,password,verify,names,enter,msg);
+ }catch(e){msg.textContent=passwordError(e.message);clear();nick.hidden=!!linkedId;password.hidden=false}finally{uiBusy=false;enter.disabled=false;sync(true)}},"primary");enter.hidden=true;
+ box.append(nick,password,verify,travel,names,enter,msg);
 }
 function passwordFields(box,t){
  if(!auth||!t.cloudId)return;
@@ -155,7 +166,7 @@ function passwordFields(box,t){
   };
   if(c.owner&&!c.configured)addSet(host);
   if(c.configured){
-   host.append(E("p",{class:"v1-sub",text:"保存登入連結。換手機或筆電時直接開啟，再輸入旅行密碼及選擇暱稱。"}),copyLink(recoveryLink(t.cloudId),"複製旅行登入連結",host));
+   host.append(E("p",{class:"v1-sub",text:"換裝置時直接開啟 VOYAGE，輸入原有暱稱及旅行密碼即可。"}));const linkBackup=E("details",{class:"voyage-collab-stack"});linkBackup.append(E("summary",{text:"備用旅行登入連結"}),copyLink(recoveryLink(t.cloudId),"複製旅行登入連結",linkBackup));host.append(linkBackup);
    if(!tripProfiles[t.cloudId])host.append(button("產生朋友邀請連結",()=>action(()=>createShare(baseMember())),"primary"));
    if(lastLink&&lastLinkTrip===t.cloudId)host.append(copyLink(lastLink,"複製朋友邀請連結",host));
    if(c.owner){const change=E("details",{class:"voyage-collab-stack"});change.append(E("summary",{text:"修改旅行密碼"}));addSet(change);host.append(change)}
@@ -202,7 +213,7 @@ function firstRun(){
  document.getElementById("voyageFirstRun")?.remove();const d=document.createElement("dialog");d.id="voyageFirstRun";d.className="voyage-collab-stack";d.style.cssText="width:min(420px,calc(100% - 36px));max-height:85vh;border:1px solid #dedbe8;border-radius:20px;padding:22px;color:#27334f;background:#fff;box-sizing:border-box";const css=document.createElement("style");css.textContent="#voyageFirstRun::backdrop{background:#f8f5ef}#voyageFirstRun button{width:100%;margin-top:9px;white-space:normal}#voyageFirstRun input{width:100%;box-sizing:border-box;font-size:16px}";document.head.append(css);
  const code=E("input",{id:"voyageFirstRunCode",type:"text",autocomplete:"off",autocapitalize:"none",spellcheck:"false",placeholder:"貼上一次性配對碼"}),message=E("p",{id:"voyageFirstRunStatus",class:"v1-sub",text:"先在原本已加入旅行的瀏覽器 → 更多 → 朋友共編 → 產生裝置配對碼。"});
  const restore=button("恢復既有旅行",async()=>{if(uiBusy)return;uiBusy=true;restore.disabled=true;try{await restorePair(code.value)}catch(e){message.textContent=e.message;if(auth){d.close();uiStatus("已連結原身分，雲端旅行讀取暫停，會自動重試");}}finally{uiBusy=false;restore.disabled=false;sync(true)}},"primary");
- d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？使用保存的登入連結及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});const backup=E("details");backup.append(E("summary",{text:"備用方式：一次性裝置配對碼"}),code,restore,message);d.append(backup,button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
+ d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？輸入原本的暱稱及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});const backup=E("details");backup.append(E("summary",{text:"備用方式：一次性裝置配對碼"}),code,restore,message);d.append(backup,button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
  d.addEventListener("cancel",e=>e.preventDefault());document.body.append(d);d.showModal();
 }
 let uiBusy=false;
