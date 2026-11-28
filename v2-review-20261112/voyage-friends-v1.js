@@ -12,6 +12,8 @@ let auth=read(AUTH,null),state=read(STATE,{}),running=false,status="尚未連線
  function conflictFor(t){return !!(t?.cloudId&&activeConflicts[t.cloudId]===true)}
  function anyConflict(){return trips.some(conflictFor)}
  function markConflict(t,on){const next={...activeConflicts};if(on){next[t.cloudId]=true;activeConflicts=next}else delete next[t.cloudId];localStorage.setItem(CONFLICTS,JSON.stringify(next));activeConflicts=next}
+ function conflictArchiveKeys(t){const prefix="voyage-friends-conflict-archive-"+t.cloudId+"-";return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(k=>k&&k.startsWith(prefix)).sort()}
+ function exportConflictArchives(t){try{const keys=conflictArchiveKeys(t);if(!keys.length){toast("此旅行尚無衝突備份");return}const records=keys.map(k=>JSON.parse(localStorage.getItem(k)));const blob=new Blob([JSON.stringify({schema:1,kind:"voyage-conflict-archives",records},null,2)],{type:"application/json"}),href=URL.createObjectURL(blob),a=E("a",{href,download:"voyage-conflict-backup-"+new Date().toISOString().slice(0,10)+".json"});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),3000)}catch(e){toast("未能匯出備份："+e.message)}}
  function archiveBeforeCloud(t,row){const record={schema:1,savedAt:new Date().toISOString(),tripId:t.cloudId,local:payload(t),baseline:state[t.cloudId],remoteVersion:Number(row.version),deletions:getDeleteIntents(t)};const key="voyage-friends-conflict-archive-"+t.cloudId+"-"+Date.now()+"-"+Math.random().toString(36).slice(2);const serialized=JSON.stringify(record);localStorage.setItem(key,serialized);if(localStorage.getItem(key)!==serialized)throw Error("本機衝突備份驗證失敗，未載入雲端");return key}
 
 const keep=()=>localStorage.setItem(STATE,JSON.stringify(state));
@@ -324,6 +326,7 @@ pages.collab=box=>{
   if(!tripProfiles[t.cloudId]){const backup=E("details",{class:"voyage-collab-stack"});backup.append(E("summary",{text:"原身分備用配對"}));pairFields(backup);more.append(backup)}
   panel.append(more);
  }
+ if(t.cloudId&&conflictArchiveKeys(t).length)panel.append(button("下載此旅行的歷史衝突備份",()=>exportConflictArchives(t),"secondary"));
  if(conflictFor(t))panel.append(E("p",{class:"v1-warning",text:"這趟旅行有同步衝突；本機修改已保留，其他旅行可繼續同步。請勿清除網站資料。"}),button("重新嘗試安全合併",()=>action(async()=>{markConflict(t,false);uiStatus("重新核對雲端版本；仍有衝突會再次暫停。")}),"secondary"),button("匯出本機旅行備份",()=>U.backup(),"secondary"),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機尚未同步的修改不會送出。將先保存當下的完整本機備份，再載入雲端版本。確定繼續？"))return;const row=await getRow(t.cloudId);archiveBeforeCloud(t,row);replace(t,row);markConflict(t,false);uiStatus("已保存本機衝突備份並讀取雲端版本")})));
 };
 window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
