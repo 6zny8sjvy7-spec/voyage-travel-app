@@ -1,0 +1,59 @@
+name: VOYAGE single official entry verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-official-entry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check live root and legacy endpoint against exact main files
+        run: |
+          set -eu
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          for i in $(seq 1 40); do
+            if curl -fsSL "${root}?verify=20261128-unified-entry" -o /tmp/root.html && grep -Fq '20261128-unified-entry' /tmp/root.html && curl -fsSL "${root}v2-review-20261112/?verify=20261128-unified-entry" -o /tmp/old.html && grep -Fq 'location.replace(target.href)' /tmp/old.html; then break; fi
+            sleep 5
+          done
+          cmp index.html /tmp/root.html
+          cmp v2-review-20261112/index.html /tmp/old.html
+          curl -fsSL "$root" -o /tmp/plain-root.html
+          cmp index.html /tmp/plain-root.html
+          curl -fsSL "${root}v2-review-20261112/assets/thai-stop-zh.json" -o /tmp/zh.json
+          cmp v2-review-20261112/assets/thai-stop-zh.json /tmp/zh.json
+          echo "PASS exact official root, plain URL, legacy redirect source, current translation data"
+      - name: Browser check legacy redirects without changing local storage
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium webkit
+          node --input-type=module <<'JS'
+          import {chromium,webkit} from 'playwright';
+          import assert from 'node:assert/strict';
+          const root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/';
+          for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
+            const browser=await engine.launch();
+            try{
+              const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+              const p=await ctx.newPage();
+              await p.goto(root+'?entryqa=1');
+              await p.evaluate(()=>localStorage.setItem('voyage-entry-qa-sentinel','keep'));
+              for(const old of ['v2-review-20261112/','v2-review-20261112/index.html']){
+                await p.goto(root+old+'?entryqa=1#qa');
+                await p.waitForURL(root+'?entryqa=1#qa');
+                await p.waitForFunction(()=>window.VoyageThaiMobility&&window.VoyageBangkokBus&&window.VoyageBTSNetwork?.unique.length===194);
+                assert.equal(await p.evaluate(()=>localStorage.getItem('voyage-entry-qa-sentinel')),'keep');
+                assert.equal(await p.locator('meta[name=voyage-release]').getAttribute('content'),'20261128-unified-entry');
+                assert.equal(await p.evaluate(()=>document.baseURI),root+'v2-review-20261112/');
+              }
+              console.log('PASS',name,'legacy directory and index redirect to same current entry, query/hash/storage preserved');
+            }finally{await browser.close()}
+          }
+          JS
