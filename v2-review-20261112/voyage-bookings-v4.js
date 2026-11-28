@@ -119,7 +119,7 @@ pages.documents=box=>{
   const main=E("div",{class:"v1-item-main"},[E("b",{text:(doc.type==="flight"?"✈️ ":doc.type==="hotel"?"🏨 ":"📎 ")+doc.name}),E("div",{class:"v1-sub",text:description}),E("div",{class:"v1-sub",text:(doc.type==="flight"?"搭乘旅伴：":"入住旅伴：")+(doc.passengers?.join("、")||"尚未指定（既有紀錄）")}),E("div",{class:"v1-sub",text:shouldLink(t,doc)?("共同行程已連動 "+linkedEvents(t,doc.id).length+" 筆"):"僅記錄 · 未加入共同行程"})]);card.append(main);
   if(/^https:\/\//i.test(doc.url||""))card.append(E("a",{href:doc.url,target:"_blank",rel:"noopener noreferrer",text:"確認網址"}));
   card.append(button("編輯",()=>doc.type==="flight"?editFlight(doc):editHotel(doc)));
-  card.append(button("移除",()=>{if(!confirm("確定刪除預訂「"+doc.name+"」及其連動行事曆事件？其他活動不會受影響。"))return;removeDoc(t,doc);save();render()},"ghost"));
+  card.append(button("移除",()=>{if(!confirm("確定刪除預訂「"+doc.name+"」及其連動行事曆事件？其他活動不會受影響。"))return;if(t.cloudId&&!global.VoyageDeleteIntent?.record(t,[{collection:"documents",item:doc},...linkedEvents(t,doc.id).map(item=>({collection:"days",item}))]))return;removeDoc(t,doc);save();render()},"ghost"));
   box.append(card)
  }
  if(!t.documents.length)box.append(E("p",{class:"v1-sub",text:"尚未新增航班或住宿。可以依旅伴分別記錄，不必重複填寫共同行程。"}));
