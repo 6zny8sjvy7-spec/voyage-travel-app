@@ -15,15 +15,14 @@ async function boundedBody(req){
 }
 function validEnvelope(e){return e&&Object.keys(e).sort().join(",")==="alg,ciphertext,iv,key_id"&&e.alg==="AES-256-GCM"&&typeof e.key_id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(e.key_id)&&typeof e.iv==="string"&&/^[A-Za-z0-9+/]{16}$/.test(e.iv)&&typeof e.ciphertext==="string"&&e.ciphertext.length>=24&&e.ciphertext.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.ciphertext)}
 async function handle(req,env){
- // Owner diagnostic: only categorical configuration state, never secret values or exact lengths.
+ // Temporary non-secret readiness probe. Expires automatically; never grants data access.
  const dbBound=!!env.BACKUP_DB;
  const tokenState=typeof env.BACKUP_TOKEN!=="string"?"missing_or_wrong_type":env.BACKUP_TOKEN.length<32?"too_short":"ready";
  const probe=new URL(req.url);
- if(req.method==="GET"&&probe.pathname==="/"&&probe.searchParams.get("verify")==="runtime-20261129"){
-  console.log(JSON.stringify({event:"VOYAGE_RUNTIME_DIAGNOSTIC",database:dbBound?"bound":"missing",token:tokenState}));
- }
- if(!dbBound||tokenState!=="ready")return json(503,{error:"not_configured"});
- if(!await authorized(req,env))return json(401,{error:"unauthorized"});
+ const diagnostic=req.method==="GET"&&probe.pathname==="/"&&probe.search==="?verify=runtime-20261129-v2"&&Date.now()<Date.parse("2026-11-30T00:00:00+08:00");
+ const details=diagnostic?{diagnostic:"runtime-v2",database:dbBound?"bound":"missing",token:tokenState}:{};
+ if(!dbBound||tokenState!=="ready")return json(503,{error:"not_configured",...details});
+ if(!await authorized(req,env))return json(401,{error:"unauthorized",...details});
  const u=new URL(req.url),m=u.pathname.match(/^\/v1\/snapshot\/([^/]+)\/([1-9][0-9]{0,14})$/);
  if(!m||!UUID.test(m[1])||u.search)return json(404,{error:"not_found"});
  const id=m[1],v=Number(m[2]);if(!Number.isSafeInteger(v))return json(400,{error:"invalid_version"});
