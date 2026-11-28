@@ -25,12 +25,13 @@ export function unreadState(rows,cursor,uid,hasGap=false){
 export function createReadProgress({initial=null,write,delayMs=2500,schedule=(fn,ms)=>setTimeout(fn,ms),cancel=t=>clearTimeout(t)}){
  if(typeof write!=="function")throw Error("CHAT_READ_WRITER_REQUIRED");
  let confirmed=initial?cursorOf(initial):null,target=confirmed,timer=null,flight=null,closed=false;
- function arm(){if(!closed&&!timer&&!flight&&compareCursor(target,confirmed)>0)timer=schedule(()=>{timer=null;flush().catch(()=>{})},delayMs)}
+ function arm(){if(!closed&&timer===null&&!flight&&compareCursor(target,confirmed)>0)timer=schedule(()=>{timer=null;flush().catch(()=>{})},delayMs)}
  function observe(cursor,{visible=false,contiguous=false}={}){
   if(closed||!visible||!contiguous)return false;
   cursor=cursorOf(cursor);if(compareCursor(cursor,target)<=0)return false;target=cursor;arm();return true;
  }
  function flush(){
+  if(closed)return Promise.resolve(false);
   if(flight)return flight;
   if(timer!==null){cancel(timer);timer=null}
   if(compareCursor(target,confirmed)<=0)return Promise.resolve(false);
@@ -40,7 +41,7 @@ export function createReadProgress({initial=null,write,delayMs=2500,schedule=(fn
    if(compareCursor(ack,confirmed)>0)confirmed=ack;
    if(compareCursor(ack,target)>0)target=ack;
    return true;
-  }).finally(()=>{flight=null});
+  }).finally(()=>{flight=null;if(!closed&&compareCursor(target,confirmed)>0&&compareCursor(confirmed,attempted)>=0)arm()});
   return flight;
  }
  return {observe,flush,retry:arm,state:()=>({confirmed:confirmed&&{...confirmed},target:target&&{...target}}),close(){closed=true;if(timer!==null)cancel(timer);timer=null}};
