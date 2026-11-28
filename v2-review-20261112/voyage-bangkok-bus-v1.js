@@ -29,10 +29,12 @@ function routeStatic(data,a,b,radius=800){
   for(const i of starts)for(const j of ends)if(j>i&&seq[i][0]!==seq[j][0])direct.push(make([leg(p,i,j)],start.get(seq[i][0]),end.get(seq[j][0])));
  }
  const candidates=direct;
+ if(!direct.length){
  // One transfer at the same official stop ID only; no guessed crossing or reverse-direction boarding.
  const incoming=new Map();
  for(const [p,indices] of to)for(const j of indices)for(let k=0;k<j;k++){const [s,pick]=p[3][k];if(!pick)continue;let arr=incoming.get(s);if(!arr)incoming.set(s,arr=[]);arr.push([p,k,j])}
  for(const [p,indices] of from)for(const i of indices)for(let j=i+1;j<p[3].length;j++){const [s,,drop]=p[3][j];if(!drop)continue;for(const [q,k,l] of incoming.get(s)||[]){if(p===q||p[0]===q[0]&&p[2]===q[2])continue;const score=start.get(p[3][i][0])+end.get(q[3][l][0])+70*(j-i+l-k)+550;if(candidates.length>40&&score>candidates.reduce((m,x)=>Math.min(m,x.score),Infinity)+1500)continue;candidates.push(make([leg(p,i,j),leg(q,k,l)],start.get(p[3][i][0]),end.get(q[3][l][0])));if(candidates.length>150){candidates.sort((a,b)=>a.score-b.score);candidates.length=50}}}
+ }
  const seen=new Set();const routes=candidates.sort((a,b)=>a.score-b.score).filter(r=>{const k=r.legs.map(l=>[l.operator,l.line,l.headsign, ...[l.stations[0],l.stations.at(-1)].map(x=>[norm(x.name),x.lat.toFixed(4),x.lon.toFixed(4)].join(":"))].join("|")).join(";");if(seen.has(k))return false;seen.add(k);return true}).slice(0,4);
  return {routes,nearStart:start.size,nearEnd:end.size};
 }
@@ -42,7 +44,13 @@ function network(){return networkPromise||(networkPromise=request(new URL("./ass
 function fromText(v){const m=String(v).trim().match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);return m?point(m[1],m[2]):null}
 async function geocode(q,fetcher=fetch){
  const group=names(q),term=group[1]||q;const p=new URLSearchParams({text:term,place:"13.7563,100.5018",numResults:"12",language:"th"});
- const raw=await request(base+"/api/v1/geocode?"+p,fetcher),items=Array.isArray(raw)?raw:raw?.results||[];
+ let items=[];try{const raw=await request(base+"/api/v1/geocode?"+p,fetcher);items=Array.isArray(raw)?raw:raw?.results||[]}catch{}
+ if(!items.some(s=>metro(D.safeCoords(s)))){
+  // Explicit user-triggered lookup only; no autocomplete, no background requests.
+  const p=new URLSearchParams({q:term+", Bangkok, Thailand",format:"jsonv2",countrycodes:"th",viewbox:"99.95,14.15,101.05,13.35",bounded:"1",limit:"8","accept-language":"th,en,zh-TW"});
+  const raw=await request("https://nominatim.openstreetmap.org/search?"+p,fetcher);
+  items=(Array.isArray(raw)?raw:[]).map(x=>({name:x.name||x.display_name,lat:x.lat,lon:x.lon,type:x.type,countryCode:"TH",address:x.display_name}));
+ }
  const out=[],seen=new Set();
  for(const s of items){const c=D.safeCoords(s),n=s.name||s.place?.name;if(!metro(c)||!n||!D.matchesCountry(s,"TH"))continue;const id=String(s.id||s.place?.id||"");const k=norm(n)+"|"+c.lat.toFixed(5)+"|"+c.lon.toFixed(5);if(seen.has(k))continue;seen.add(k);const a=aliases.find(x=>x.some(v=>norm(v)===norm(n)));out.push({...c,name:n,zh:a?.[0]||"",en:a?.[1]||"",local:a?.[2]||"",kind:s.type||"",id,context:JSON.stringify(s.areas||s.address||"").slice(0,120)})}
  return out;
@@ -66,8 +74,8 @@ function saved(){const t=trip();return [...(t.ideaPlaces||[]).map(x=>({...x,grou
 function savedPoint(x){if(x.needsLocation||x.locationVerified===false)return null;const p=point(x.lat??x.latitude,x.lon??x.lng??x.longitude);if(p)return p;try{const u=new URL(x.mapUrl||x.url),q=u.searchParams.get("query")||u.searchParams.get("q")||"";if(/(^|\.)google\.[a-z.]+$/.test(u.hostname)&&fromText(q))return fromText(q)}catch{}return null}
 async function choose(i){const q=fields[i].value.trim();if(!q){boxes[i].textContent="請輸入地點或站名";return null}const p=fromText(q);if(p){if(!metro(p)){boxes[i].textContent="座標超出曼谷範圍";return null}set(i,{...p,name:q});return state[i]}
  boxes[i].textContent="正在搜尋地點，請選擇實際位置…";const current=trip().id,requestText=q;
- try{const items=await geocode(q);if(!active()||trip().id!==current||fields[i].value.trim()!==requestText)return null;boxes[i].replaceChildren();if(!items.length){boxes[i].textContent="找不到此地點，請改用英文、泰文、完整地址、已定位的收藏或經緯度。";return null}
- for(const p of items){const b=btn(display(p)+" · "+p.lat.toFixed(5)+", "+p.lon.toFixed(5),()=>set(i,p));b.className="voyage-bus-candidate";boxes[i].append(b)}return null
+ try{let items=[];try{const d=await network(),query=names(q).map(norm);items=d.stops.map(labels).filter(p=>metro(p)&&[p.name,p.zh,p.en,p.local].some(n=>norm(n)&&query.includes(norm(n)))).slice(0,12)}catch{}if(!items.length)items=await geocode(q);if(!active()||trip().id!==current||fields[i].value.trim()!==requestText)return null;boxes[i].replaceChildren();if(!items.length){boxes[i].textContent="找不到此地點，請改用英文、泰文、完整地址、已定位的收藏或經緯度。";return null}
+ for(const p of items){const b=btn(display(p)+" · "+p.lat.toFixed(5)+", "+p.lon.toFixed(5)+(p.context?" · "+p.context.replace(/^"|"$/g,""):""),()=>set(i,p));b.className="voyage-bus-candidate";boxes[i].append(b)}boxes[i].append(E("a","地點資料：OpenStreetMap／Transitous、OTP",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"}));return null
  }catch(e){if(active()&&trip().id===current&&fields[i].value.trim()===requestText)boxes[i].textContent="地點資料暫不可用："+e.message+"；可改用已定位收藏或座標。";return null}}
 const style=E("style",null);style.textContent="#transportSection .voyage-bus-tools{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}#transportSection .voyage-bus-tools[hidden],#transportSection .voyage-bus-candidates[hidden]{display:none!important}#transportSection .voyage-bus-tools button,#transportSection .voyage-bus-tools select{font-size:12px;max-width:100%;min-width:0}#transportSection .voyage-bus-candidates{max-height:220px;overflow:auto;display:grid;gap:5px}#transportSection .voyage-bus-candidate{padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:left;overflow-wrap:anywhere}#transportSection .voyage-bus-route{padding:12px;border:1px solid var(--line);border-radius:14px;margin:10px 0;overflow-wrap:anywhere}#transportSection .voyage-bus-route p{margin:5px 0}#transportSection .voyage-bus-route a{color:var(--blue);font-weight:700}";document.head.append(style);
 for(let i=0;i<2;i++){const f=fields[i],tools=E("div",null,{class:"voyage-bus-tools"}),box=E("div",null,{class:"voyage-bus-candidates","aria-live":"polite"});boxes.push(box);const select=E("select",null,{"aria-label":i?"從收藏／行程選目的地":"從收藏／行程選出發地"});selects.push(select);tools.append(btn("搜尋地點",()=>choose(i)),select);
