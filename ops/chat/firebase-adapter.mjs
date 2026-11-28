@@ -8,9 +8,9 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
  let cursor=null,started=false,closed=false,stop=null,loading=false,exhausted=false;
  const ready=async()=>{if(closed||!isOnline())throw Error("CHAT_OFFLINE");await assertAuthorized({roomId,uid});if(closed)throw Error("CHAT_CLOSED")};
  const decode=d=>{
-  const x=d.data(),serverTime=x?.serverTime?.toMillis?.();
-  if(!x||x.roomId!==roomId||!idOk(d.id)||x.id!==d.id||!idOk(x.senderId)||typeof x.displayName!=="string"||x.displayName.length<1||x.displayName.length>30||typeof x.text!=="string"||!x.text.trim()||Array.from(x.text).length>2000||!(x.replyTo===null||idOk(x.replyTo))||!Number.isSafeInteger(serverTime)||serverTime<0)throw Error("CHAT_FIREBASE_RESPONSE");
-  return {id:d.id,roomId,senderId:x.senderId,displayName:x.displayName,text:x.text,replyTo:x.replyTo,serverTime};
+  const x=d.data(),ts=x?.serverTime,at=ts&&Number.isInteger(ts.seconds)&&Number.isInteger(ts.nanoseconds)?ts.seconds*1000000+Math.floor(ts.nanoseconds/1000):NaN,serverTime=Math.floor(at/1000);
+  if(!x||x.roomId!==roomId||!idOk(d.id)||x.id!==d.id||!idOk(x.senderId)||typeof x.displayName!=="string"||x.displayName.length<1||x.displayName.length>30||typeof x.text!=="string"||!x.text.trim()||Array.from(x.text).length>2000||!(x.replyTo===null||idOk(x.replyTo))||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(serverTime)||serverTime<0)throw Error("CHAT_FIREBASE_RESPONSE");
+  return {id:d.id,roomId,senderId:x.senderId,displayName:x.displayName,text:x.text,replyTo:x.replyTo,serverTime,at};
  };
  const same=(x,m)=>x.id===m.id&&x.roomId===roomId&&x.senderId===uid&&x.displayName===nickname&&x.text===m.text&&x.replyTo===m.replyTo;
  const base=()=>[sdk.orderBy("serverTime","desc"),sdk.orderBy(sdk.documentId(),"desc")];
