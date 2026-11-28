@@ -1,0 +1,109 @@
+/* VOYAGE Bangkok bus: location -> nearby stops -> ordered bus patterns. No fare or live ETA.
+   OTP GTFS static route reference; fallback Transitous coordinate routing. */
+(()=>{"use strict";
+const W=window,D=W.VoyageTransitV5,R=W.VoyageRegionV4,U=W.VoyageUI;
+const $=id=>document.getElementById(id),base="https://api.transitous.org",scriptURL=document.currentScript.src;
+const norm=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/[\s\-·.,，()（）]/g,"");
+const hav=(a,b)=>{const r=Math.PI/180,x=(b.lat-a.lat)*r,y=(b.lon-a.lon)*r,h=Math.sin(x/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(y/2)**2;return 12742000*Math.asin(Math.sqrt(Math.min(1,h)))};
+const point=(lat,lon)=>lat!==""&&lon!==""&&lat!=null&&lon!=null&&Number.isFinite(+lat)&&Number.isFinite(+lon)&&Math.abs(+lat)<=90&&Math.abs(+lon)<=180?{lat:+lat,lon:+lon}:null;
+const metro=p=>p&&p.lat>=13.35&&p.lat<=14.15&&p.lon>=99.95&&p.lon<=101.05;
+const aliases=[["暹羅百麗宮","Siam Paragon","สยามพารากอน"],["恰圖恰週末市集","Chatuchak Weekend Market","ตลาดนัดจตุจักร","乍都乍","洽圖洽","恰圖恰市集","札都甲"],["民主紀念碑","Democracy Monument","อนุสาวรีย์ประชาธิปไตย"],["勝利紀念碑","Victory Monument","อนุสาวรีย์ชัยสมรภูมิ"],["暹羅天地","ICONSIAM","ไอคอนสยาม"],["四面佛","Erawan Shrine","ศาลท้าวมหาพรหม"],["中央世界購物中心","centralwOrld","เซ็นทรัลเวิลด์","中央世界"],["考山路","Khao San Road","ถนนข้าวสาร"],["大皇宮","Grand Palace","พระบรมมหาราชวัง"],["水門市場","Pratunam Market","ตลาดประตูน้ำ"],["曼谷火車站","Hua Lamphong","หัวลำโพง"],["阿索克","Asok","อโศก"],["暹羅","Siam","สยาม"],["三燕","Sam Yan","สามย่าน"],["帕亞泰","Phaya Thai","พญาไท"],["廊曼機場","Don Mueang Airport","ท่าอากาศยานดอนเมือง"]];
+const names=q=>aliases.find(a=>a.some(x=>norm(x)===norm(q)))||[q];
+const railNames=W.VoyageBTSNetwork?.unique||[];
+function labels(s){
+ const [name,lat,lon,zh,en,th]=s;
+ const a=aliases.find(x=>x.some(v=>norm(v)===norm(name)||norm(v)===norm(th)||norm(v)===norm(en)));
+ const r=railNames.find(x=>[x.en,x.th,x.zh].some(v=>norm(v)===norm(name)));
+ return {name,lat,lon,zh:zh||a?.[0]||r?.zh||"",en:en||a?.[1]||r?.en||(!/[\u0E00-\u0E7F]/.test(name)?name:""),local:th||a?.[2]||r?.th||(/[\u0E00-\u0E7F]/.test(name)?name:"")};
+}
+function display(p){return [...new Set([p.zh,p.en,p.local,p.name].filter(Boolean))].join(" · ")+(p.zh?"":"（中文未收錄）")}
+function nearby(data,p,radius=800){return data.stops.map((s,i)=>({i,m:hav(p,{lat:s[1],lon:s[2]})})).filter(s=>s.m<=radius).sort((a,b)=>a.m-b.m)}
+function routeStatic(data,a,b,radius=800){
+ const start=new Map(nearby(data,a,radius).map(x=>[x.i,x.m])),end=new Map(nearby(data,b,radius).map(x=>[x.i,x.m]));
+ if(!start.size||!end.size)return {routes:[],nearStart:start.size,nearEnd:end.size};
+ const ps=data.patterns,from=[],to=[],direct=[],maxLegs=2;
+ const leg=(p,i,j)=>{const ss=p[3].slice(i,j+1).map(v=>labels(data.stops[v[0]]));return {mode:"BUS",line:p[0],operator:p[2],headsign:p[1]||data.stops[p[3].at(-1)[0]][0],directionVerified:true,headsignIsTerminal:!p[1],stations:ss,sequenceComplete:true,stationCount:j-i,duration:0}};
+ const make=(legs,walkA,walkB)=>({kind:"otp-th-static",country:"TH",origin:a,destination:b,legs,transfers:legs.length-1,minutes:null,walkA,walkB,source:data.source,label:"OTP 官方靜態站序（非當日班表）",requestedAt:data.generated,validThrough:data.validThrough,score:walkA+walkB+legs.reduce((n,l)=>n+l.stationCount*70,0)+(legs.length-1)*550});
+ for(const p of ps){const seq=p[3],starts=[],ends=[];for(let i=0;i<seq.length;i++){const [s,pick,drop]=seq[i];if(pick&&start.has(s))starts.push(i);if(drop&&end.has(s))ends.push(i)}
+  if(starts.length)from.push([p,starts]);if(ends.length)to.push([p,ends]);
+  for(const i of starts)for(const j of ends)if(j>i&&seq[i][0]!==seq[j][0])direct.push(make([leg(p,i,j)],start.get(seq[i][0]),end.get(seq[j][0])));
+ }
+ const candidates=direct;
+ // One transfer at the same official stop ID only; no guessed crossing or reverse-direction boarding.
+ const incoming=new Map();
+ for(const [p,indices] of to)for(const j of indices)for(let k=0;k<j;k++){const [s,pick]=p[3][k];if(!pick)continue;let arr=incoming.get(s);if(!arr)incoming.set(s,arr=[]);arr.push([p,k,j])}
+ for(const [p,indices] of from)for(const i of indices)for(let j=i+1;j<p[3].length;j++){const [s,,drop]=p[3][j];if(!drop)continue;for(const [q,k,l] of incoming.get(s)||[]){if(p===q||p[0]===q[0]&&p[2]===q[2])continue;const score=start.get(p[3][i][0])+end.get(q[3][l][0])+70*(j-i+l-k)+550;if(candidates.length>40&&score>candidates.reduce((m,x)=>Math.min(m,x.score),Infinity)+1500)continue;candidates.push(make([leg(p,i,j),leg(q,k,l)],start.get(p[3][i][0]),end.get(q[3][l][0])));if(candidates.length>150){candidates.sort((a,b)=>a.score-b.score);candidates.length=50}}}
+ const seen=new Set();const routes=candidates.sort((a,b)=>a.score-b.score).filter(r=>{const k=r.legs.map(l=>[l.operator,l.line,l.headsign, ...[l.stations[0],l.stations.at(-1)].map(x=>[norm(x.name),x.lat.toFixed(4),x.lon.toFixed(4)].join(":"))].join("|")).join(";");if(seen.has(k))return false;seen.add(k);return true}).slice(0,4);
+ return {routes,nearStart:start.size,nearEnd:end.size};
+}
+async function request(url,fetcher=fetch){const c=new AbortController(),timer=setTimeout(()=>c.abort(),18000);try{const res=await fetcher(url,{signal:c.signal,credentials:"omit",headers:{Accept:"application/json"}});if(!res.ok)throw Error("資料來源 HTTP "+res.status);return await res.json()}finally{clearTimeout(timer)}}
+let networkPromise;
+function network(){return networkPromise||(networkPromise=request(new URL("./assets/bangkok-bus-network.json",scriptURL).href).then(d=>{if(d.version!==1||!Array.isArray(d.stops)||!Array.isArray(d.patterns))throw Error("公車路網格式不符");return d}).catch(e=>{networkPromise=null;throw e}))}
+function fromText(v){const m=String(v).trim().match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);return m?point(m[1],m[2]):null}
+async function geocode(q,fetcher=fetch){
+ const group=names(q),term=group[1]||q;const p=new URLSearchParams({text:term,place:"13.7563,100.5018",numResults:"12",language:"th"});
+ const raw=await request(base+"/api/v1/geocode?"+p,fetcher),items=Array.isArray(raw)?raw:raw?.results||[];
+ const out=[],seen=new Set();
+ for(const s of items){const c=D.safeCoords(s),n=s.name||s.place?.name;if(!metro(c)||!n||!D.matchesCountry(s,"TH"))continue;const id=String(s.id||s.place?.id||"");const k=norm(n)+"|"+c.lat.toFixed(5)+"|"+c.lon.toFixed(5);if(seen.has(k))continue;seen.add(k);const a=aliases.find(x=>x.some(v=>norm(v)===norm(n)));out.push({...c,name:n,zh:a?.[0]||"",en:a?.[1]||"",local:a?.[2]||"",kind:s.type||"",id,context:JSON.stringify(s.areas||s.address||"").slice(0,120)})}
+ return out;
+}
+async function live(a,b,t,time,fetcher=fetch){const q=new URLSearchParams({fromPlace:a.lat+","+a.lon,toPlace:b.lat+","+b.lon,transitModes:"BUS",preTransitModes:"WALK",postTransitModes:"WALK",maxPreTransitTime:"900",maxPostTransitTime:"900",numItineraries:"6",detailedLegs:"true",language:"th"});if(time)q.set("time",time);
+ const raw=await request(base+"/api/v6/plan?"+q,fetcher);
+ const rs=D.normalizePlan(raw,{origin:a,destination:b,country:"TH"}).filter(r=>{const ls=r.legs.filter(l=>l.mode!=="WALK");return ls.length&&ls.every(l=>l.mode==="BUS"&&l.sequenceComplete&&l.directionVerified&&l.line!=="公車號未提供")});
+ for(const r of rs){const bs=r.legs.filter(l=>l.mode==="BUS"),f=bs[0].stations[0],l=bs.at(-1).stations.at(-1);r.walkA=hav(a,f);r.walkB=hav(b,l);r.label="Transitous 指定公車及步行路線";r.legs=r.legs.filter(l=>l.mode==="BUS");r.legs.forEach(l=>l.stations=l.stations.map(s=>({...s,...labels([s.name,s.lat,s.lon,s.zh,s.en,s.local])})))}
+ return rs.filter(r=>Number.isFinite(r.walkA)&&Number.isFinite(r.walkB)&&r.walkA<=800&&r.walkB<=800).slice(0,4);
+}
+W.VoyageBangkokBus={nearby,routeStatic,geocode,live,network,metro};
+if(!U||!D||!R)return;
+const section=$("transportSection"),result=$("v2RouteResults"),fields=[$("transitFrom"),$("transitTo")],state=[null,null],boxes=[],selects=[];if(!section||!result||fields.some(x=>!x))return;
+const E=(tag,text,attrs={})=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n};
+const btn=(text,fn)=>{const n=E("button",text,{type:"button",class:"secondary"});n.onclick=fn;return n};
+const active=()=>R.countryCode(trip())==="TH"&&/曼谷|bangkok|กรุงเทพ/i.test(trip().city||"")&&W.VoyageTransitUIV5?.mode==="bus";
+let generation=0,lastKey="",lastMode=false;
+function cancel(){generation++;const b=section.querySelector("[data-th-integrated]");if(b)b.disabled=false}
+function set(i,p){if(!metro(p)){boxes[i].textContent="此地點不在曼谷公車服務範圍，請確認旅行城市及定位。";return}state[i]={...p,tripId:trip().id};fields[i].value=p.zh||p.name||p.lat.toFixed(5)+","+p.lon.toFixed(5);state[i].text=fields[i].value;boxes[i].replaceChildren(E("p","已選擇："+display({...p,name:p.name||"座標"})+" · "+p.lat.toFixed(5)+", "+p.lon.toFixed(5),{class:"v1-sub"}));cancel()}
+function saved(){const t=trip();return [...(t.ideaPlaces||[]).map(x=>({...x,group:"收藏"})),...(t.days||[]).flatMap((d,i)=>d.filter(x=>x.type!=="transport").map(x=>({...x,group:"第 "+(i+1)+" 天"})))].filter(x=>x.name)}
+function savedPoint(x){const p=point(x.lat??x.latitude,x.lon??x.lng??x.longitude);if(p)return p;try{const u=new URL(x.mapUrl||x.url),q=u.searchParams.get("query")||u.searchParams.get("q")||"";if(/(^|\.)google\.[a-z.]+$/.test(u.hostname)&&fromText(q))return fromText(q)}catch{}return null}
+async function choose(i){const q=fields[i].value.trim();if(!q){boxes[i].textContent="請輸入地點或站名";return null}const p=fromText(q);if(p){if(!metro(p)){boxes[i].textContent="座標超出曼谷範圍";return null}set(i,{...p,name:q});return state[i]}
+ boxes[i].textContent="正在搜尋地點，請選擇實際位置…";const current=trip().id,requestText=q;
+ try{const items=await geocode(q);if(!active()||trip().id!==current||fields[i].value.trim()!==requestText)return null;boxes[i].replaceChildren();if(!items.length){boxes[i].textContent="找不到此地點，請改用英文、泰文、完整地址、已定位的收藏或經緯度。";return null}
+ for(const p of items){const b=btn(display(p)+" · "+p.lat.toFixed(5)+", "+p.lon.toFixed(5),()=>set(i,p));b.className="voyage-bus-candidate";boxes[i].append(b)}return null
+ }catch(e){if(active()&&trip().id===current&&fields[i].value.trim()===requestText)boxes[i].textContent="地點資料暫不可用："+e.message+"；可改用已定位收藏或座標。";return null}}
+const style=E("style",null);style.textContent="#transportSection .voyage-bus-tools{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}#transportSection .voyage-bus-tools[hidden],#transportSection .voyage-bus-candidates[hidden]{display:none!important}#transportSection .voyage-bus-tools button,#transportSection .voyage-bus-tools select{font-size:12px;max-width:100%;min-width:0}#transportSection .voyage-bus-candidates{max-height:220px;overflow:auto;display:grid;gap:5px}#transportSection .voyage-bus-candidate{padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:left;overflow-wrap:anywhere}#transportSection .voyage-bus-route{padding:12px;border:1px solid var(--line);border-radius:14px;margin:10px 0;overflow-wrap:anywhere}#transportSection .voyage-bus-route p{margin:5px 0}#transportSection .voyage-bus-route a{color:var(--blue);font-weight:700}";document.head.append(style);
+for(let i=0;i<2;i++){const f=fields[i],tools=E("div",null,{class:"voyage-bus-tools"}),box=E("div",null,{class:"voyage-bus-candidates","aria-live":"polite"});boxes.push(box);const select=E("select",null,{"aria-label":i?"從收藏／行程選目的地":"從收藏／行程選出發地"});selects.push(select);tools.append(btn("搜尋地點",()=>choose(i)),select);
+ select.onchange=()=>{const x=saved()[+select.value];if(select.value===""||!x)return;const p=savedPoint(x);if(p&&metro(p))set(i,{...p,name:x.name,zh:x.name});else{f.value=x.name;state[i]=null;choose(i)}select.value=""};
+ if(i===0)tools.append(btn("📍 使用我的位置",()=>{if(!navigator.geolocation){box.textContent="此裝置不支援定位";return}const id=trip().id;box.textContent="等待手機定位授權…";navigator.geolocation.getCurrentPosition(pos=>{if(!active()||trip().id!==id)return;const p=point(pos.coords.latitude,pos.coords.longitude);if(pos.coords.accuracy>300){box.textContent="定位精度不足，請到戶外重試或輸入地點";return}set(i,{...p,name:"我的位置",zh:"我的位置"})},()=>{box.textContent="無法取得定位，請允許 Safari 網站定位或手動輸入地點"},{enableHighAccuracy:true,timeout:12000,maximumAge:30000})}));
+ f.after(tools,box);f.addEventListener("input",()=>{state[i]=null;box.replaceChildren();if(active())cancel()});f.addEventListener("keydown",e=>{if(active()&&e.key==="Enter"){e.preventDefault();choose(i)}});tools.hidden=box.hidden=true;
+}
+function show(text){result.replaceChildren(E("p",text,{class:"v2-route-status"}))}
+function mapLink(s,caption){return E("a",caption,{href:"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(s.lat+","+s.lon),target:"_blank",rel:"noopener noreferrer"})}
+function present(r,meta){
+ result.replaceChildren(E("h3","🚌 公車搭乘資訊"));
+ const total=r.legs.reduce((n,l)=>n+l.stationCount,0);result.append(E("p","共搭乘 "+total+" 站 · "+(r.transfers?"轉乘 "+r.transfers+" 次":"不需轉乘")));
+ result.append(E("p",r.kind==="otp-th-static"?"OTP 官方靜態停靠順序；非班表或即時資料。資料有效期："+(r.validThrough||"來源未提供")+"。未來旅行日期須重新核對營運。":"Transitous 公開公車路線，依查詢日期取得，非即時到站倒數。",{class:"v1-sub"}));
+ if(meta)result.append(E("p","出發地附近 "+meta.nearStart+" 個站點、目的地附近 "+meta.nearEnd+" 個站點（800 公尺直線範圍）",{class:"v1-sub"}));
+ result.append(E("p","出發地至上車站約 "+Math.round(r.walkA)+" 公尺（直線距離，不是步行路程）；請依實際人行道、過街位置與站牌方向。",{class:"v1-sub"}));
+ for(const [i,l] of r.legs.entries()){const card=E("section",null,{class:"voyage-bus-route"}),a=l.stations[0],b=l.stations.at(-1);
+  if(i)result.append(E("p","↳ 在 "+display(a)+" 換乘公車 "+l.line));
+  card.append(E("strong","🚌 公車 "+l.line+(l.operator?" · "+l.operator:"")),E("p","上車："+display(a)),mapLink(a,"📍 上車站地圖"),E("p",(l.headsignIsTerminal?"路線終點（非車頭標示）：":"搭乘方向：往 ")+l.headsign),E("p","搭乘 "+l.stationCount+" 站"),E("p","下車："+display(b)),mapLink(b,"📍 下車站地圖"));
+  const details=E("details"),ol=E("ol");details.append(E("summary","展開全部 "+l.stations.length+" 個站點（含上下車）"));for(const s of l.stations)ol.append(E("li",display(s)));details.append(ol);card.append(details);result.append(card)}
+ result.append(E("p","下車站至目的地約 "+Math.round(r.walkB)+" 公尺（直線距離）",{class:"v1-sub"}),E("a","資料來源與授權",{href:r.source,target:"_blank",rel:"noopener noreferrer"}));
+ const save=btn("將這條路線加入行程",()=>W.VoyageRouteV2?.saveRoute?.(r));save.className="primary";result.append(save);
+ $("transitLine").value=r.legs.map(l=>"公車 "+l.line+" 往 "+l.headsign+" · "+l.stationCount+" 站").join("；");
+}
+async function search(){
+ const token=++generation;const b=section.querySelector("[data-th-integrated]");if(b)b.disabled=true;const t=trip();
+ try{for(let i=0;i<2;i++){if(!state[i]||state[i].tripId!==t.id||state[i].text!==fields[i].value){const p=fromText(fields[i].value);if(p&&metro(p)){set(i,{...p,name:fields[i].value});}else{await choose(i);show("請先從候選地點選擇正確位置，再按查詢。");return}}}
+ const a=state[0],z=state[1];if(hav(a,z)<100){show("兩地距離太近，請確認地點");return}
+ const now=generation;show("正在搜尋附近公車站及正確停靠方向…");let d;try{d=await network()}catch{}
+ if(!active()||now!==generation||trip().id!==t.id)return;
+ if(d){const m=routeStatic(d,a,z);if(m.routes.length){present(m.routes[0],m);return}show("官方靜態路網在 800 公尺範圍內找不到可核實的直達或一次同站轉乘路線（附近出發站 "+m.nearStart+"、目的站 "+m.nearEnd+"）。不代表沒有其他公車，請試其他上車地點。");return}
+ const date=$("transitPlanDate")?.value,clock=$("transitTime")?.value;const time=date&&clock?date+"T"+clock+":00+07:00":undefined;
+ const rs=await live(a,z,t,time);if(!active()||now!==generation||trip().id!==t.id)return;if(!rs.length){show("靜態路網暫不可用，公開交通來源也沒有可核實的公車站序。請更換地點或日期；不會猜測車號與站數。");return}present(rs[0],null)
+ }catch(e){if(active()&&trip().id===t.id)show("公車查詢未完成："+e.message+"。請稍後重試或改用已確認的站點。")}finally{if(b)b.disabled=false}
+}
+function refresh(){const is=active(),k=trip().id+"|"+trip().city;if(k!==lastKey||is!==lastMode){cancel();if(k!==lastKey){state.fill(null);boxes.forEach(x=>x.replaceChildren())}lastKey=k;lastMode=is}
+ fields.forEach((f,i)=>{const tools=f.nextElementSibling;tools.hidden=boxes[i].hidden=!is;if(is){f.placeholder=i?"例如 恰圖恰市集／地址":"例如 飯店／目前位置";const sel=selects[i];sel.replaceChildren(E("option","從收藏／行程選擇",{value:""}));saved().forEach((x,j)=>sel.append(E("option",x.group+" · "+x.name,{value:j})))}})}
+ section.addEventListener("click",e=>{if(e.target.closest(".v5-mode-switch button"))requestAnimationFrame(refresh);if(active()&&e.target.closest("[data-th-integrated]")){e.preventDefault();e.stopImmediatePropagation();search()}},true);
+ document.addEventListener("voyage-trip-changed",refresh);refresh();
+})();
