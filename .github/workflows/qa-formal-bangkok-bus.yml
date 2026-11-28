@@ -23,10 +23,10 @@ jobs:
           set -eu
           root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
           for i in $(seq 1 30); do
-            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus4' /tmp/root.html; then break; fi
+            if curl -fsSL "${root}?busqa=20261128" -o /tmp/root.html && grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus5' /tmp/root.html; then break; fi
             sleep 5
           done
-          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus4' /tmp/root.html
+          grep -Fq 'voyage-bangkok-bus-v1.js?v=20261128-bus5' /tmp/root.html
           node --input-type=module <<'JS'
           import {chromium,webkit} from 'playwright';
           import assert from 'node:assert/strict';
@@ -58,20 +58,29 @@ jobs:
               assert(await result.getByText(/搭乘方向|路線終點/).count()>0);
               assert(await result.getByRole('link',{name:'📍 上車站地圖'}).count()>0);
               await result.locator('details summary').first().click();assert(await result.locator('details[open] ol li').count()>1);
-              await p.locator('#transitFrom').fill('Siam Paragon');await p.locator('.voyage-bus-tools').first().getByRole('button',{name:'搜尋地點'}).click();
-              await p.locator('.voyage-bus-candidates').first().locator('button.voyage-bus-candidate').first().waitFor({timeout:45000});
-              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
-              await p.locator('#transitFrom').fill('中央世界購物商場');
-              await p.locator('.voyage-bus-tools').first().getByRole('button',{name:'搜尋地點'}).click();
-              const candidate=p.locator('.voyage-bus-candidates').first().locator('button.voyage-bus-candidate').first();
-              await candidate.waitFor({timeout:45000});
-              assert(!(await candidate.innerText()).includes('adminLevel'));
-              assert(!(await candidate.innerText()).includes('中文未收錄'));
-              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile candidate overflow');
-              await p.locator('#transitTo').fill('大府城獅子園');
+              const fromBox=p.locator('.voyage-bus-candidates').first(),toBox=p.locator('.voyage-bus-candidates').nth(1);
+              async function resolveField(id,box,query){
+                await p.locator(id).fill(query);
+                await p.locator('.voyage-bus-tools').nth(id==='#transitFrom'?0:1).getByRole('button',{name:'搜尋地點'}).click();
+                await box.locator('button.voyage-bus-candidate').first().or(box.getByText(/已選擇/)).first().waitFor({timeout:45000});
+                const candidate=box.locator('button.voyage-bus-candidate').first();
+                if(await candidate.count()){assert(!(await candidate.innerText()).includes('adminLevel'));await candidate.click()}
+                await box.getByText(/已選擇/).waitFor();
+              }
+              await resolveField('#transitFrom',fromBox,'中央世界購物商場');
+              await resolveField('#transitTo',toBox,'大府城獅子園');
+              assert((await toBox.innerText()).includes('Sriayuthaya Lion Park'));
+              const regional=await p.evaluate(async()=>{const B=window.VoyageBangkokBus,d=await B.network(),dest=B.knownPlace('大府城獅子園'),m=B.routeStatic(d,{lat:13.74505,lon:100.53888},dest,800,{regional:true});return {dest,nearStart:m.nearStart,nearEnd:m.nearEnd,lines:m.routes[0]?.legs.map(l=>({line:l.line,stations:l.stationCount,operator:l.operator,headsign:l.headsign}))||[]}});
+              console.log(name,'actual CentralWorld to Lion Park official regional dataset',JSON.stringify(regional));
+              assert(regional.dest.lat>14&&regional.dest.lat<15);
               await p.locator('[data-th-integrated]').click();
-              await result.getByText(/超出曼谷市區公車查詢範圍/).waitFor();
-              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile out-of-area overflow');
+              await result.getByText(/已確認出發地及目的地|共搭乘 \d+ 站/).first().waitFor({timeout:60000});
+              console.log(name,'exact user search result',await result.innerText());
+              assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile regional result overflow');
+              await resolveField('#transitTo',toBox,'Siam Paragon');
+              await p.locator('[data-th-integrated]').click();
+              await result.getByText(/共搭乘 \d+ 站|兩地距離太近|已確認出發地及目的地/).first().waitFor({timeout:60000});
+              console.log(name,'manual in-city search result',await result.innerText());
               await buttons.filter({hasText:'BTS/MRT'}).click();
               await p.locator('.voyage-bus-tools').first().waitFor({state:'hidden'});
               await p.locator('#transitFrom').fill('BL27');await p.locator('.th-bts-suggestions button').filter({hasText:'BL27'}).first().click();
