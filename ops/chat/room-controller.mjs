@@ -2,13 +2,13 @@
 // Factories receive only the authorized room identity. No auth tokens exposed to UI.
 export async function openRoomController({session,openStorage,makeCore,makeTimeline,makeAdapter,makeReaders,mount,roomId,foreground,isOnline,onStatus=()=>{},onClose=()=>{}}){
  if(!session||[openStorage,makeCore,makeTimeline,makeAdapter,makeReaders,mount,foreground,isOnline].some(f=>typeof f!=="function"))throw Error("CHAT_ROOM_CONTEXT");
- let closed=false,closing=null,lease,storage,core,panel,timeline,readers,receiptMap=new Map(),receiptReady=false,connected=false,epoch=0,connecting=null,flushing=null;
+ let closed=false,closing=null,lease,storage,core,panel,timeline,readers,receiptMap=new Map(),receiptReady=false,readerFailed=false,connected=false,epoch=0,connecting=null,flushing=null;
  const status=s=>{if(!closed){panel?.setStatus(s);onStatus(s)}};
  const render=()=>{if(!closed)panel?.render()};
  const check=()=>{if(closed)throw Error("CHAT_ROOM_CLOSED")};
  const guard=gen=>!closed&&gen===epoch;
  function disconnect(){
-  epoch++;connected=false;timeline?.close();timeline=null;readers?.close();readers=null;receiptReady=false;receiptMap=new Map();render();
+  epoch++;connected=false;timeline?.close();timeline=null;readers?.close();readers=null;receiptReady=false;readerFailed=false;receiptMap=new Map();render();
  }
  async function authorize(){
   check();const next=await session.ensure();check();
@@ -40,7 +40,7 @@ export async function openRoomController({session,openStorage,makeCore,makeTimel
    const ctx={roomId,uid:lease.uid,nickname:lease.nickname};
    readers=makeReaders({...ctx,members:lease.members,onChange:(map,ready)=>{
     if(!guard(gen))return;receiptMap=new Map(map);receiptReady=ready===true;render();
-   },onError:()=>{if(guard(gen)){receiptReady=false;render();status("已讀狀態待重新確認")}}});
+   },onError:()=>{if(guard(gen)){receiptReady=false;readerFailed=true;render();status("已讀狀態待重新確認")}}});
    timeline=makeTimeline({...ctx,core,foreground:()=>guard(gen)&&connected&&foreground(),onChange:render,onError:()=>{
     if(guard(gen)){disconnect();status("訊息連線中斷；待傳送內容已保留")}
    }});
@@ -55,7 +55,7 @@ export async function openRoomController({session,openStorage,makeCore,makeTimel
   if(closed||connecting)return false;
   if(!isOnline()){disconnect();return false}
   if(!foreground())return false;
-  if(!connected)return reconnect();
+  if(!connected||readerFailed)return reconnect();
   try{const next=await authorize();if(rosterKey(next)!==rosterKey(lease))return reconnect();lease=next;timeline?.retryRead();return flush()}
   catch{disconnect();status("授權需重新確認；待傳送訊息已保留");return false}
  }
