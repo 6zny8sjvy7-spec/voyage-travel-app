@@ -49,9 +49,16 @@ test("actual SDK adapter, history, durable outbox, reply and receipts", {timeout
  timeline=createChatTimeline({uid:uidA,core,createAdapter:async()=>make(dbA,uidA,"A"),
   readConfirmed:async()=>decodeReader(await sdk.getDocFromServer(receiptRef)),writeReceipt:writer,foreground:()=>true,onError:e=>errors.push(e)});
  await timeline.restart();await until(()=>timeline.state().ready);assert.equal(timeline.state().gap,true);
- const latest=core.snapshot().messages.at(-1);assert.equal(timeline.observeVisible([latest.id]),false);
+ let latest=core.snapshot().messages.at(-1);assert.equal(timeline.observeVisible([latest.id]),false);
  await timeline.loadOlder();assert.equal(timeline.state().gap,false);
- const all=core.snapshot().messages;assert.equal(all.length,37);
+ // A new message shifts the live 30-row window after older history was fully loaded.
+ const newer=await adapter.send({id:"live-after-history",roomId,senderId:uidB,text:"Synthetic newest",replyTo:null});
+ await until(()=>core.snapshot().messages.some(x=>x.id===newer.id));
+ latest=core.snapshot().messages.at(-1);assert.equal(latest.id,newer.id);
+ const all=core.snapshot().messages;assert.equal(all.length,38);
+ assert.equal(timeline.observeVisible(all.slice(-30).map(x=>x.id)),false,"live window must not replace verified oldest unread boundary");
+ assert.equal(await timeline.flushRead(),false);
+ assert.equal(decodeReader(await sdk.getDocFromServer(receiptRef)),null);
  assert.equal(timeline.observeVisible(all.map(x=>x.id)),true);
  assert.equal(await timeline.flushRead(),true);
  assert.equal(decodeReader(await sdk.getDocFromServer(receiptRef)).id,latest.id);
