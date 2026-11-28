@@ -11,7 +11,9 @@ const keep=()=>localStorage.setItem(STATE,JSON.stringify(state));
 const copy=o=>JSON.parse(JSON.stringify(o));
 const ordered=o=>Array.isArray(o)?o.map(ordered):o&&typeof o==="object"?Object.fromEntries(Object.keys(o).sort().map(k=>[k,ordered(o[k])])):o;
 const eq=(a,b)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
-const member=()=>auth?.voyageIdentity?.nickname||auth?.user?.user_metadata?.nickname||auth?.nickname||"";
+let tripProfiles={};
+const baseMember=()=>auth?.voyageIdentity?.nickname||auth?.user?.user_metadata?.nickname||auth?.nickname||"";
+const member=()=>tripProfiles[current()?.cloudId]||baseMember();
 const identityId=()=>auth?.voyageIdentity?.id||auth?.user?.id||"";
 const validName=s=>typeof s==="string"&&s.trim().length>0&&s.trim().length<=30;
 function normalizeOwner(t,name){if(!name||name==="我"||!Array.isArray(t.people))return t;const rename=v=>v==="我"?name:v;t.people=[...new Set(t.people.map(rename))];for(const x of t.expenses||[]){if(x.paidBy==="我")x.paidBy=name;if(Array.isArray(x.sharedWith))x.sharedWith=[...new Set(x.sharedWith.map(rename))]}for(const x of t.packing||[]){if(x.owner==="我")x.owner=name;if(x.checkedBy&&Object.prototype.hasOwnProperty.call(x.checkedBy,"我")){x.checkedBy[name]=!!(x.checkedBy[name]||x.checkedBy["我"]);delete x.checkedBy["我"]}}for(const x of t.wishlist||[])if(x.boughtBy==="我")x.boughtBy=name;return t}
@@ -23,7 +25,7 @@ async function login(nickname){if(auth)return token();if(!validName(nickname))th
 async function rpc(name,args){return request("/rest/v1/rpc/"+name,args,await token())}
 async function resolveIdentity(){const v=await rpc("voyage_identity",{});if(!v?.id||!validName(v.nickname))throw Error("無法確認原旅行身分");if(auth.voyageIdentity?.id&&auth.voyageIdentity.id!==v.id)throw Error("此裝置的配對已取消，雲端同步停止；本機紀錄仍保留");auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));return v}
 async function getRow(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,owner,version,payload",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return rows[0]}
-function bind(t,row){t.cloudId=row.id;t.cloudVersion=Number(row.version);t.friendsOriginalId=row.payload.id;state[row.id]={base:copy(row.payload),version:Number(row.version)};keep();save()}
+function bind(t,row){t.cloudId=row.id;t.cloudVersion=Number(row.version);t.friendsOriginalId=row.payload.id;state[row.id]={...state[row.id],base:copy(row.payload),version:Number(row.version)};keep();save()}
 function redraw(){try{render();U.renderMore();document.dispatchEvent(new Event("voyage-trip-changed"))}catch(e){console.warn("VOYAGE refresh",e)}}
 function replace(t,row,p= row.payload){const localId=t.id,collapsed=t.packingCollapsed;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,copy(p),{id:localId,packingCollapsed:collapsed,cloudId:row.id,cloudVersion:Number(row.version),friendsOriginalId:row.payload.id});if(t===current())day=Math.max(0,Math.min(day,t.days.length-1));bind(t,row);if(t===current())redraw()}
 function merge(base,local,remote,path=""){if(eq(local,remote))return local;if(eq(base,local))return remote;if(eq(base,remote))return local;
@@ -37,7 +39,7 @@ function merge(base,local,remote,path=""){if(eq(local,remote))return local;if(eq
  if((obj(base)||base===undefined)&&obj(local)&&obj(remote)){base=base||{};const result=Object.create(null);for(const k of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){const v=merge(base[k],local[k],remote[k],path+"/"+k);if(v!==undefined)result[k]=v}return result}
  throw Error("同一欄位被同時修改："+(path||"旅行"));
 }
-function personName(t){return state[t.cloudId]?.name||member()}
+function personName(t){return tripProfiles[t.cloudId]||state[t.cloudId]?.name||baseMember()}
 function withName(t){const name=personName(t);if(name&&!t.people.includes(name))t.people.push(name)}
 function uiStatus(s){status=s;const el=document.getElementById("voyageFriendsStatus");if(el)el.textContent=s}
 async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cloudId)return;try{
@@ -50,20 +52,20 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
  if(eq(payload(t),local)){if(!eq(local,result))replace(t,updated,result);else bind(t,updated)}else{state[t.cloudId]={...st,base:copy(result),version:Number(version)};keep();t.cloudVersion=Number(version);save()}
  uiStatus("已同步");
  }catch(e){uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
-async function discover(){const rows=await request("/rest/v1/voyage_trips?select=id,owner,version,payload&order=updated_at.desc",null,await token(),"GET");let added=0;for(const row of rows){if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const restored=trips.find(t=>t.cloudId&&state[t.cloudId]);if(restored){active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
+async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,owner,version,payload&order=updated_at.desc",null,await token(),"GET");let added=0;for(const row of rows){if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
 async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(!force&&(document.querySelector("dialog[open]:not(.voyage-country-tasks)")||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type)))return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
 
-async function createShare(name){const t=current();if(!t.cloudId&&!confirm("分享「"+t.name+"」整趟旅行內容（包含行程、清單、費用、訂房與備註）給收到邀請連結的朋友？"))return;
- await login(name);await resolveIdentity();
+async function createShare(name,password=""){const t=current();if(!t.cloudId&&!confirm("分享「"+t.name+"」整趟旅行內容（包含行程、清單、費用、訂房與備註）給收到邀請連結的朋友？"))return;
+ if(!t.cloudId&&(!validPassword(password)))throw Error("新共編旅行請先設定至少 8 字元的旅行密碼");await login(name);await resolveIdentity();
  if(t.cloudId&&!state[t.cloudId])throw Error("此旅行使用舊共編設定，請先備份，不會覆蓋舊資料");
  if(!t.cloudId){t.friendsOwnerNickname=member();normalizeOwner(t,member());withName(t);const rows=await request("/rest/v1/voyage_trips",{owner:identityId(),payload:payload(t)},await token());const row=rows[0];bind(t,row);state[row.id].name=member();keep()}
- const invitation=await rpc("voyage_create_invite",{p_trip_id:t.cloudId,p_role:"editor"});
+ let config=await rpc("voyage_trip_password_status",{p_trip_id:t.cloudId});if(!config.configured){if(!config.owner)throw Error("請旅行建立者先設定旅行密碼");if(!validPassword(password))throw Error("請先設定旅行密碼");await rpc("voyage_trip_password_set",{p_trip_id:t.cloudId,p_password:password});passwordStatus[t.cloudId]={owner:true,configured:true};}const invitation=await rpc("voyage_create_invite",{p_trip_id:t.cloudId,p_role:"editor"});
  const link=new URL(location.origin+location.pathname);link.hash="invite="+encodeURIComponent(invitation);lastLink=link.toString();lastLinkTrip=t.cloudId;
  uiStatus("邀請連結已建立，7 天內可供多位朋友加入");
 }
 let invite=new URLSearchParams(location.hash.slice(1)).get("invite")||sessionStorage.getItem("voyage-friends-invite")||"";
 if(invite&&/^[a-f0-9]{64}$/.test(invite))sessionStorage.setItem("voyage-friends-invite",invite);else invite="";
-async function join(name){await login(name);await resolveIdentity();const id=await rpc("voyage_accept_invite",{p_token:invite});const row=await getRow(id);
+async function join(name,password=""){await login(name);await resolveIdentity();let id;if(password){const v=await rpc("voyage_accept_password_invite",{p_token:invite,p_password:password});if(v.error)throw Error(passwordError(v.error));id=v.tripId;}else{id=await rpc("voyage_accept_invite",{p_token:invite});}const row=await getRow(id);
  let t=trips.find(x=>x.cloudId===id);
  if(!t){t=copy(row.payload);if(trips.some(x=>x.id===t.id))t.id=D.uid();t.friendsOriginalId=row.payload.id;trips.push(t)}
  bind(t,row);const actual=member();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");}
@@ -111,6 +113,46 @@ async function pollActivity(){
 }
 
 let pairCode="",pairUntil=0,pairPending=null;
+const passwordStatus={};let recoveryPending=null;
+const validPassword=p=>typeof p==="string"&&p.length>=8&&new TextEncoder().encode(p).length<=72;
+const passwordError=e=>({INVALID_TRIP_OR_PASSWORD:"旅行識別碼或密碼錯誤",RATE_LIMIT:"錯誤次數過多，請 15 分鐘後再試",INVALID_INVITE:"邀請連結已失效",NICKNAME_EXISTS_USE_RESTORE:"此暱稱已存在，請使用恢復既有旅行",NICKNAME_REQUIRED:"請使用自己的暱稱",TRIP_PASSWORD_REQUIRED:"請輸入旅行密碼",VERIFY_PASSWORD_FIRST:"請重新驗證旅行密碼",OWNER_REQUIRED:"只有原建立者可以設定旅行密碼"}[e]||e);
+const tripCode=v=>String(v||"").trim().replace(/^VOYAGE-/i,"").toLowerCase();
+function recoveryForm(box,{first=false}={}){
+ const id=E("input",{id:first?"voyageRestoreTripId":"voyageRestoreTripIdSettings",type:"text",placeholder:"貼上旅行識別碼",autocomplete:"off",autocapitalize:"none",spellcheck:"false"}),password=E("input",{id:first?"voyageRestorePassword":"voyageRestorePasswordSettings",type:"password",placeholder:"旅行密碼",autocomplete:"off"}),names=E("select",{"aria-label":"選擇原有暱稱",id:first?"voyageRestoreName":"voyageRestoreNameSettings"}),msg=E("p",{class:"v1-sub",text:"輸入旅行識別碼及密碼，驗證後選擇原有暱稱。"});let verified="",pendingToken="";
+ names.hidden=true;
+ const verify=button("驗證旅行密碼",async()=>{if(uiBusy)return;uiBusy=true;verify.disabled=true;names.hidden=true;enter.hidden=true;verified="";try{
+  const t=tripCode(id.value);if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t))throw Error("請輸入完整旅行識別碼");
+  if(!validPassword(password.value))throw Error("旅行密碼至少 8 字元");
+  if(auth)pendingToken=await token();else{if(!recoveryPending||!recoveryPending.access_token||recoveryPending.expires_at&&recoveryPending.expires_at<Date.now()/1000+90)recoveryPending=await request("/auth/v1/signup",{data:{nickname:"裝置恢復"}});pendingToken=recoveryPending.access_token}
+  const v=await request("/rest/v1/rpc/voyage_trip_password_check",{p_trip_id:t,p_password:password.value},pendingToken);
+  if(v.error)throw Error(passwordError(v.error));if(!v.names?.length)throw Error("沒有可恢復的暱稱，請聯絡旅行建立者");
+  names.replaceChildren(...v.names.map(n=>E("option",{value:n,text:n})));verified=t;password.value="";names.hidden=false;enter.hidden=false;msg.textContent="密碼正確，請選擇你原本的暱稱。";
+ }catch(e){msg.textContent=passwordError(e.message)}finally{uiBusy=false;verify.disabled=false}},"primary");
+ const enter=button("恢復旅行並同步",async()=>{if(uiBusy||!verified)return;uiBusy=true;enter.disabled=true;try{
+  if(verified!==tripCode(id.value))throw Error("旅行識別碼已更改，請重新驗證");
+  const v=await request("/rest/v1/rpc/voyage_trip_password_restore",{p_trip_id:verified,p_nickname:names.value},pendingToken);
+  if(!auth){persistAuth(recoveryPending);recoveryPending=null;await resolveIdentity()}
+  tripProfiles[v.tripId]=v.nickname;localStorage.setItem("voyage-restore-pending","1");localStorage.setItem("voyage-restore-trip",v.tripId);
+  await discover();const t=trips.find(x=>x.cloudId===v.tripId);if(!t)throw Error("旅行尚未載入，請重新同步");
+  state[t.cloudId].name=v.nickname;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));save();redraw();
+  localStorage.setItem("voyage-first-run-choice","restored");document.getElementById("voyageFirstRun")?.close();uiStatus("已恢復旅行："+v.nickname);try{setTab("trips")}catch{}
+ }catch(e){msg.textContent=passwordError(e.message)}finally{uiBusy=false;enter.disabled=false;sync(true)}},"primary");enter.hidden=true;
+ id.addEventListener("input",()=>{verified="";names.hidden=true;enter.hidden=true});
+ box.append(id,password,verify,names,enter,msg);
+}
+function passwordFields(box,t){
+ if(!auth||!t.cloudId)return;
+ const code=E("input",{id:"voyageTripCode",readonly:"readonly",value:"VOYAGE-"+t.cloudId});
+ box.append(E("h3",{text:"旅行密碼設定"}),E("p",{class:"v1-sub",text:"保留此旅行識別碼及旅行密碼，換裝置時即可恢復這趟旅行。"}),code,button("複製旅行識別碼",async()=>{try{await navigator.clipboard.writeText(code.value);toast("已複製旅行識別碼")}catch{code.select()}},"secondary"));
+ const host=E("div",{id:"voyageTripPasswordSettings"});box.append(host);
+ const draw=c=>{host.replaceChildren(E("p",{class:"v1-sub",text:c.configured?"旅行密碼已設定":"旅行密碼尚未設定"}));if(!c.owner){host.append(E("p",{class:"v1-sub",text:"只有原旅行建立者可以設定或變更旅行密碼。"}));return}
+ const pwd=E("input",{id:"voyageTripPassword",type:"password",autocomplete:"new-password",placeholder:"設定至少 8 字元"}),again=E("input",{id:"voyageTripPasswordConfirm",type:"password",autocomplete:"new-password",placeholder:"再輸入一次密碼"});
+ host.append(pwd,again,button(c.configured?"修改旅行密碼":"儲存旅行密碼",()=>action(async()=>{if(!validPassword(pwd.value)||pwd.value!==again.value)throw Error("密碼至少 8 字元、最多 72 位元組，且兩次須相同");if(c.configured&&!confirm("修改後，使用旅行密碼恢復的裝置需要重新驗證；原成員不受影響。"))return;await rpc("voyage_trip_password_set",{p_trip_id:t.cloudId,p_password:pwd.value});passwordStatus[t.cloudId]={owner:true,configured:true};pwd.value=again.value="";uiStatus("旅行密碼已儲存")}),"primary"));
+ };
+ if(passwordStatus[t.cloudId])draw(passwordStatus[t.cloudId]);
+ else{host.textContent="正在確認旅行密碼設定…";rpc("voyage_trip_password_status",{p_trip_id:t.cloudId}).then(c=>{passwordStatus[t.cloudId]=c;if(host.isConnected)draw(c)}).catch(e=>{host.textContent="無法確認旅行密碼設定："+e.message})}
+}
+
 async function issuePair(){
  if(!auth)throw Error("請先在已加入旅行的瀏覽器操作");
  await resolveIdentity();
@@ -149,21 +191,23 @@ function firstRun(){
  const d=document.createElement("dialog");d.id="voyageFirstRun";d.style.cssText="width:min(420px,calc(100% - 36px));max-height:85vh;border:1px solid #dedbe8;border-radius:20px;padding:22px;color:#27334f;background:#fff;box-sizing:border-box";const css=document.createElement("style");css.textContent="#voyageFirstRun::backdrop{background:#f8f5ef}#voyageFirstRun button{width:100%;margin-top:9px;white-space:normal}#voyageFirstRun input{width:100%;box-sizing:border-box;font-size:16px}";document.head.append(css);
  const code=E("input",{id:"voyageFirstRunCode",type:"text",autocomplete:"off",autocapitalize:"none",spellcheck:"false",placeholder:"貼上一次性配對碼"}),message=E("p",{id:"voyageFirstRunStatus",class:"v1-sub",text:"先在原本已加入旅行的瀏覽器 → 更多 → 朋友共編 → 產生裝置配對碼。"});
  const restore=button("恢復既有旅行",async()=>{if(uiBusy)return;uiBusy=true;restore.disabled=true;try{await restorePair(code.value)}catch(e){message.textContent=e.message;if(auth){d.close();uiStatus("已連結原身分，雲端旅行讀取暫停，會自動重試");}}finally{uiBusy=false;restore.disabled=false;sync(true)}},"primary");
- d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:"這個瀏覽器尚未連結旅行身分。已有旅行？使用裝置配對碼恢復，不會新增旅伴。"}),code,restore,message,button("規劃新旅行",()=>{d.close();localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");d.close()},"secondary"));
+ d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:"已有旅行？用旅行識別碼與密碼恢復，不需原裝置。"}));recoveryForm(d,{first:true});const backup=E("details");backup.append(E("summary",{text:"備用方式：一次性裝置配對碼"}),code,restore,message);d.append(backup,button("規劃新旅行",()=>{d.close();localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");d.close()},"secondary"));
  d.addEventListener("cancel",e=>e.preventDefault());document.body.append(d);d.showModal();
 }
 let uiBusy=false;
 async function action(fn){if(uiBusy||running)return;uiBusy=true;try{await fn()}catch(e){uiStatus("未完成："+e.message);toast(status)}finally{uiBusy=false;U.renderMore();sync()}}
 pages.collab=box=>{
- const t=current();box.append(E("h3",{text:invite?"✈️ 加入朋友的旅行":"👥 朋友共編"}),E("p",{class:"v1-sub",text:invite?"請輸入你自己的暱稱即可加入，所有旅伴都可以編輯。":"先設定你自己的暱稱，再分享目前旅行。朋友收到連結後會自行取名，不需要你替他們設定。"}));
+ const t=current();box.append(E("h3",{text:invite?"✈️ 加入朋友的旅行":"👥 朋友共編"}),E("p",{class:"v1-sub",text:invite?"請輸入自己的暱稱及旅行密碼，所有旅伴都可以編輯。":"先設定暱稱及旅行密碼，再分享目前旅行。朋友收到連結後自行取名。"}));
  const input=E("input",{id:"voyageFriendsName",type:"text",maxlength:"30",placeholder:"輸入你自己的暱稱",value:member()});if(auth)input.disabled=true;
  box.append(E("label",{},[E("span",{text:"我的暱稱"}),input]),E("div",{id:"voyageFriendsStatus",class:"v1-notice",text:status}));
  if(!invite&&!auth)box.append(button("儲存我的暱稱",()=>action(async()=>{await login(input.value);uiStatus("我的暱稱已設定："+member())}),"secondary"));
  if(!invite&&auth)box.append(E("p",{class:"v1-sub",text:"我的暱稱："+member()+"；朋友加入後會顯示各自的暱稱。"}),button("同步所有共編旅行",async()=>{await sync(true);U.renderMore()},"secondary"));
- box.append(button(invite?"加入旅行":"產生朋友邀請連結",()=>action(()=>invite?join(input.value):createShare(input.value)),"primary"));
+ const sharePassword=E("input",{id:"voyageSharePassword",type:"password",autocomplete:invite?"off":"new-password",placeholder:invite?"輸入旅行密碼":"設定旅行密碼（至少 8 字元）"});
+ if(invite||!t.cloudId||!passwordStatus[t.cloudId]?.configured)box.append(E("label",{},[E("span",{text:invite?"旅行密碼（舊未設密碼邀請可留空）":"旅行密碼（首次分享時設定）"}),sharePassword]));
+ box.append(button(invite?"加入旅行":"產生朋友邀請連結",()=>action(()=>invite?join(input.value,sharePassword.value):createShare(input.value,sharePassword.value)),"primary"));
  if(lastLink&&!invite&&t.cloudId&&lastLinkTrip===t.cloudId){const link=E("input",{id:"voyageFriendsLink",readonly:"readonly",value:lastLink});box.append(link,button("複製邀請連結",async()=>{try{await navigator.clipboard.writeText(lastLink);toast("邀請連結已複製")}catch{link.select();toast("請長按複製連結")}},"primary"))}
- pairFields(box);
- if(t.cloudId&&state[t.cloudId])box.append(E("p",{class:"v1-sub",text:"目前旅伴："+(t.people||[]).map(n=>n===member()?n+"（自己）":n).join("、")+"；旅行修改會自動同步。更換瀏覽器請先產生裝置配對碼。"}));
+ if(!invite){passwordFields(box,t);const recover=E("details");recover.append(E("summary",{text:"恢復其他既有旅行"}));recoveryForm(recover);box.append(recover)}const backup=E("details");backup.append(E("summary",{text:"備用裝置配對碼"}));pairFields(backup);box.append(backup);
+ if(t.cloudId&&state[t.cloudId])box.append(E("p",{class:"v1-sub",text:"目前旅伴："+(t.people||[]).map(n=>n===member()?n+"（自己）":n).join("、")+"；旅行修改會自動同步。更換瀏覽器可使用旅行識別碼及旅行密碼恢復。"}));
  if(conflict&&t.cloudId&&conflict.id===t.cloudId)box.append(E("p",{class:"v1-warning",text:"同一欄位同時被修改；本機修改已保留。請先備份，再選擇載入雲端版本。"}),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機修改會備份保存，確定載入雲端版本？"))return;replace(t,await getRow(t.cloudId));conflict=null;uiStatus("已讀取雲端版本")})));
 };
 window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
