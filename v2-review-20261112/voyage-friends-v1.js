@@ -18,6 +18,33 @@ const identityId=()=>auth?.voyageIdentity?.id||auth?.user?.id||"";
 const validName=s=>typeof s==="string"&&s.trim().length>0&&s.trim().length<=30;
 function normalizeOwner(t,name){if(!name||name==="我"||!Array.isArray(t.people))return t;const rename=v=>v==="我"?name:v;t.people=[...new Set(t.people.map(rename))];for(const x of t.expenses||[]){if(x.paidBy==="我")x.paidBy=name;if(Array.isArray(x.sharedWith))x.sharedWith=[...new Set(x.sharedWith.map(rename))]}for(const x of t.packing||[]){if(x.owner==="我")x.owner=name;if(x.checkedBy&&Object.prototype.hasOwnProperty.call(x.checkedBy,"我")){x.checkedBy[name]=!!(x.checkedBy[name]||x.checkedBy["我"]);delete x.checkedBy["我"]}}for(const x of t.wishlist||[])if(x.boughtBy==="我")x.boughtBy=name;return t}
 function payload(t){const x=normalizeOwner(copy(t),t.friendsOwnerNickname);if(t.friendsOriginalId)x.id=t.friendsOriginalId;delete x.friendsOriginalId;delete x.cloudId;delete x.cloudVersion;delete x.cloudSnapshot;delete x.packingCollapsed;return x}
+// Explicit deletion intents are kept independently of the sync baseline and survive a reload.
+const deleteKey=t=>"voyage-friends-deletions-1-"+t.cloudId;
+const deleteItems=(p,k)=>k==="days"?(Array.isArray(p?.days)?p.days.flat().filter(Boolean):[]):(Array.isArray(p?.[k])?p[k]:[]);
+const deleteFind=(p,k,id)=>deleteItems(p,k).find(x=>x?.id===id);
+const getDeleteIntents=t=>{const x=read(deleteKey(t),[]);return Array.isArray(x)?x:[]};
+function setDeleteIntents(t,entries){if(entries.length)localStorage.setItem(deleteKey(t),JSON.stringify(entries));else localStorage.removeItem(deleteKey(t))}
+function recordDeleteIntents(t,entries){
+ if(!t?.cloudId)return true;
+ try{
+  if(!state[t.cloudId]||!Array.isArray(entries)||!entries.length)throw Error("尚未取得共編版本");
+  const p=payload(t),base=state[t.cloudId].base,allowed=["ideaPlaces","expenses","packing","foodWishlist","wishlist","documents","settlementPayments","journal","days"];
+  const result=getDeleteIntents(t).filter(x=>!deleteFind(p,x.collection,x.id));
+  for(const entry of entries){
+   const k=entry.collection,id=entry.item?.id;
+   if(!allowed.includes(k)||typeof id!=="string"||!id||!deleteFind(p,k,id))throw Error("項目缺少可安全刪除的識別碼");
+   const item=deleteFind(base,k,id)||deleteFind(p,k,id);
+   if(!item)throw Error("找不到原始項目");
+   if(!result.some(x=>x.collection===k&&x.id===id))result.push({collection:k,id,item:copy(item)});
+  }
+  if(result.length>500)throw Error("請分批刪除，單次最多500筆");
+  setDeleteIntents(t,result);return true;
+ }catch(e){toast("暫不刪除："+e.message+"；原資料保留。");return false}
+}
+function pruneDeleteIntents(t){const entries=getDeleteIntents(t);if(!entries.length)return;const p=payload(t),next=entries.filter(x=>!deleteFind(p,x.collection,x.id));if(next.length!==entries.length)setDeleteIntents(t,next)}
+function pendingConfirmedDeletes(t,remote,local,result){return getDeleteIntents(t).filter(x=>deleteFind(remote,x.collection,x.id)&&!deleteFind(local,x.collection,x.id)&&!deleteFind(result,x.collection,x.id))}
+function clearCompletedDeletes(t,remote){const entries=getDeleteIntents(t);if(!entries.length)return;const p=payload(t),next=entries.filter(x=>deleteFind(remote,x.collection,x.id)||deleteFind(p,x.collection,x.id));if(next.length!==entries.length)setDeleteIntents(t,next)}
+window.VoyageDeleteIntent={record:recordDeleteIntents};
 function persistAuth(data){if(!data?.access_token||!data?.refresh_token||!data?.user?.id)throw Error("無法建立暱稱登入");auth={...data,voyageIdentity:auth?.user?.id===data.user.id?auth.voyageIdentity:undefined,nickname:data.user.user_metadata?.nickname||auth?.nickname,expires_at:data.expires_at||Math.floor(Date.now()/1000)+(data.expires_in||3600)};localStorage.setItem(AUTH,JSON.stringify(auth));return auth}
 async function request(path,body,token,method="POST"){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);try{const r=await fetch(URL_BASE+path,{method,headers:{apikey:KEY,"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{}),...(path.includes("/rest/v1/")&&method==="POST"&&!path.includes("/rpc/")?{Prefer:"return=representation"}:{})},...(method==="GET"?{}:{body:JSON.stringify(body)}),signal:controller.signal,cache:"no-store"});const txt=await r.text();let data;try{data=txt?JSON.parse(txt):null}catch{data=txt}if(!r.ok)throw Error(data?.message||data?.msg||data?.error_description||data?.error||"HTTP "+r.status);return data}finally{clearTimeout(timeout)}}
 async function token(){if(!auth)throw Error("請先輸入暱稱");if(auth.expires_at>Date.now()/1000+90)return auth.access_token;return persistAuth(await request("/auth/v1/token?grant_type=refresh_token",{refresh_token:auth.refresh_token})).access_token}
@@ -45,18 +72,21 @@ function withName(t){const name=personName(t);if(name&&!t.people.includes(name))
 function uiStatus(s){status=s;const el=document.getElementById("voyageFriendsStatus");if(el)el.textContent=s}
 function editingNow(){return !!document.querySelector("dialog[open]:not(.voyage-country-tasks)")||(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||"")&&!["checkbox","radio"].includes(document.activeElement?.type))}
 async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cloudId)return;try{
- const st=state[t.cloudId];
+ pruneDeleteIntents(t);const st=state[t.cloudId];
  // Idle clients read only a version number; dirty clients still use the original full merge + CAS path.
  if(t.friendsOwnerNickname&&!t.people?.includes("我")&&Number.isSafeInteger(st.version)&&eq(st.base,payload(t))){
   const remoteVersion=await getVersion(t.cloudId);
   if(editingNow()||document.hidden)return;
-  if(state[t.cloudId]===st&&remoteVersion===st.version&&eq(st.base,payload(t))){uiStatus("已同步");return}
+  if(state[t.cloudId]===st&&remoteVersion===st.version&&eq(st.base,payload(t))){clearCompletedDeletes(t,st.base);uiStatus("已同步");return}
  }
  const row=await getRow(t.cloudId);if(editingNow())return;const canonical=row.payload.friendsOwnerNickname||(row.owner===identityId()?member():null);if(canonical&&(!t.friendsOwnerNickname||t.people?.includes("我"))){t.friendsOwnerNickname=canonical;normalizeOwner(t,canonical);save()}const local=payload(t);const changed=!eq(st.base,local);
- if(!changed){if(Number(row.version)!==st.version)replace(t,row);uiStatus("已同步");return}
+ if(!changed){if(Number(row.version)!==st.version)replace(t,row);clearCompletedDeletes(t,row.payload);uiStatus("已同步");return}
  let result=local;
  if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){conflict={id:t.cloudId,local,remote:row};localStorage.setItem("voyage-friends-conflict-"+t.cloudId,JSON.stringify(conflict));uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
- const version=await rpc("voyage_save",{p_trip_id:row.id,p_expected_version:Number(row.version),p_payload:result});
+ const confirmed=pendingConfirmedDeletes(t,row.payload,local,result);
+ const args={p_trip_id:row.id,p_expected_version:Number(row.version),p_payload:result};
+ const version=confirmed.length?await rpc("voyage_save_confirmed_deletions",{...args,p_deletions:confirmed}):await rpc("voyage_save",args);
+ clearCompletedDeletes(t,result);
  const updated={...row,version,payload:result};
  if(eq(payload(t),local)&&!editingNow()){if(!eq(local,result))replace(t,updated,result);else bind(t,updated)}else{
   // Do not mark the merged cloud snapshot as the local base until the local object has received it.
@@ -64,7 +94,7 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflict?.id===t.cl
   state[t.cloudId]={...st,base:copy(local),version:Number(row.version)};keep();t.cloudVersion=Number(version);save();uiStatus("已保存雲端，本機後續修改待合併");return
  }
  uiStatus("已同步");
- }catch(e){if(String(e.message).includes("DELETE_GUARD_ACTIVE")){uiStatus("資料保護已阻擋移除；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
+ }catch(e){if(/DELETE_GUARD_ACTIVE|DELETE_INTENT|UNCONFIRMED_DELETE/.test(String(e.message))){uiStatus("刪除未獲安全確認；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
 async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,version&order=updated_at.desc",null,await token(),"GET");let added=0;for(const summary of rows){if(trips.some(t=>t.cloudId===summary.id))continue;const row=await getRow(summary.id);if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
 async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(!force&&editingNow())return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
 
