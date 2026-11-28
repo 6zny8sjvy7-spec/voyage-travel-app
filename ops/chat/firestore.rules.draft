@@ -1,0 +1,38 @@
+// REVIEW ONLY. Do not deploy until the trusted token issuer, lease renewal,
+// revocation, quota protection and emulator suite have passed.
+// Keep Firebase production's existing deny-all rule until release approval.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function roomLease(room) {
+   return request.auth != null
+    && request.auth.token.chat_room == room
+    && request.auth.token.chat_until is int
+    && request.auth.token.chat_until * 1000 > request.time.toMillis()
+    && request.auth.token.chat_until * 1000 <= request.time.toMillis() + 900000
+    && request.auth.token.chat_name is string
+    && request.auth.token.chat_name.size() > 0
+    && request.auth.token.chat_name.size() <= 30;
+  }
+  function validMessage(room, id) {
+   let d = request.resource.data;
+   return d.keys().hasAll(['id','roomId','senderId','displayName','text','replyTo','serverTime'])
+    && d.keys().hasOnly(['id','roomId','senderId','displayName','text','replyTo','serverTime'])
+    && id.matches('^[A-Za-z0-9_-]{1,128}$')
+    && d.id == id && d.roomId == room
+    && d.senderId == request.auth.uid
+    && d.displayName == request.auth.token.chat_name
+    && d.text is string && d.text.size() > 0 && d.text.size() <= 4000
+    && d.text.matches('(?s).*[^\\s].*')
+    && (d.replyTo == null || (d.replyTo is string && d.replyTo.matches('^[A-Za-z0-9_-]{1,128}$')))
+    && d.serverTime == request.time;
+  }
+  match /rooms/{room}/messages/{id} {
+   allow get: if roomLease(room);
+   allow list: if roomLease(room) && request.query.limit != null && request.query.limit <= 30;
+   allow create: if roomLease(room) && validMessage(room,id);
+   allow update, delete: if false;
+  }
+  match /{other=**} { allow read, write: if false; }
+ }
+}
