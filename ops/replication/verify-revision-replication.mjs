@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {webcrypto,randomBytes} from 'node:crypto';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
-import {importRecoveryKey,seal,open,replicateRevision} from './revision-replication.mjs';
+import {importRecoveryKey,seal,open,recoverRevision,replicateRevision} from './revision-replication.mjs';
 const secret=()=>randomBytes(32).toString('hex');const k=await importRecoveryKey(secret()),wrong=await importRecoveryKey(secret()),kid='recovery-v1';
 const id='e9b3c72d-0a25-4517-82a8-47c7b7db46e4';const r={trip_id:id,version:1,kind:'full',row_json:JSON.stringify({trip_id:id,version:1,payload:{synthetic:true,expenses:[123]}})};
 const d={trip_id:id,version:2,kind:'delta',row_json:JSON.stringify({trip_id:id,version:2,previous_version:1,delta:{synthetic:true},payload_hash:'fake'})};
@@ -21,4 +21,4 @@ await assert.rejects(replicateRevision({...r,row_json:r.row_json.replace('123','
 assert.equal((await replicateRevision(d,k,kid,transport)).state,'written_verified');pass('separate delta revision');
 const bad=async()=>({status:503});await assert.rejects(replicateRevision(r,k,kid,bad));pass('remote outage fails closed');
 const path='/v1/snapshot/'+id+'/1';map.get(path).digest='0'.repeat(64);await assert.rejects(replicateRevision(r,k,kid,transport));pass('digest mismatch rejected');
-await assert.rejects(importRecoveryKey('short'));pass('short key rejected');console.log(n+'/13 synthetic local checks passed');
+await assert.rejects(importRecoveryKey('short'));pass('short key rejected');assert.equal((await recoverRevision(id,1,e,k,kid)).row_json,r.row_json);pass('independent recovery without source');console.log(n+'/14 synthetic local checks passed');
