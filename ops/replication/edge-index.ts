@@ -1,4 +1,4 @@
-// Administrative exporter; live writes disabled until deployment-side gate is enabled.
+// Administrative exporter; private owner-only control row gates bounded trial writes.
 import postgres from "npm:postgres@3.4.7";
 import { importRecoveryKey, replicateRevision, recoverRevision, seal, open } from "./revision-replication.mjs";
 const BASE = "https://muddy-haze-dafc.kngb2sjjd7.workers.dev";
@@ -27,9 +27,17 @@ Deno.serve(async req => {
       await tx.unsafe("set local timezone='UTC'");
       const auth=await tx`select decrypted_secret from vault.decrypted_secrets where name='VOYAGE_REPLICATION_INVOKE_TOKEN'`;
       if(auth.length!==1||!await equalSecret(authorization,"Bearer "+auth[0].decrypted_secret))return {state:"unauthorized",verified:0};
-      if(mode==="replicate"&&Deno.env.get("VOYAGE_ENABLE_REVISION_REPLICATION")!=="true")return {state:"replication_disabled",verified:0};
+
       const [lock]=await tx`select pg_try_advisory_xact_lock(174225661, 7) as held`;
       if(!lock.held)return {state:"busy",verified:0};
+      let batchLimit=3;
+      if(mode==="replicate"){
+        const [ctl]=await tx`select enabled, max_verified_total from voyage_internal.cloud_revision_control where singleton=true for update`;
+        if(!ctl?.enabled)return {state:"replication_disabled",verified:0};
+        const [usage]=await tx`select count(*)::int as n from voyage_internal.cloud_revision_ack`;
+        batchLimit=Math.min(3,Number(ctl.max_verified_total)-usage.n);
+        if(batchLimit<=0)return {state:"trial_limit_reached",verified:0};
+      }
       const secrets=await tx`select name,decrypted_secret from vault.decrypted_secrets where name in ('VOYAGE_BACKUP_TOKEN','VOYAGE_BACKUP_RECOVERY_KEY')`;
       const token=secrets.filter(s=>s.name==="VOYAGE_BACKUP_TOKEN");
       const recovery=secrets.filter(s=>s.name==="VOYAGE_BACKUP_RECOVERY_KEY");
@@ -79,7 +87,7 @@ Deno.serve(async req => {
         select trip_id,version,kind,row_json,current_hash,source_hash,source_kind,key_id
         from checked
         where source_hash is null or source_hash<>current_hash or source_kind<>kind or key_id<>${KEY_ID}
-        order by (source_hash is not null) desc,trip_id,version limit 3`;
+        order by (source_hash is not null) desc,trip_id,version limit ${batchLimit}`;
       let verified=0;
       for(const row of rows){
         if(row.source_hash!==null)throw Error("acknowledged_source_changed");
