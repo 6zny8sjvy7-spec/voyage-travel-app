@@ -24,6 +24,21 @@ document.head.append(style);
 const safeUrl=v=>{try{const u=new URL(String(v||''));return u.protocol==='https:'&&u.hostname?u.href:''}catch{return''}};
 const current=()=>U.current?.();
 const list=()=>{const t=current();if(!t)return [];if(!Array.isArray(t.ideaPlaces))t.ideaPlaces=[];return t.ideaPlaces};
+// Current itinerary membership, not the historical scheduledCount counter.
+// Explicit source IDs take priority; legacy events require an unambiguous exact name + link match.
+function scheduledCount(t,item){
+ const items=Array.isArray(t?.ideaPlaces)?t.ideaPlaces:[],name=v=>String(v??'').normalize('NFC').trim(),link=v=>safeUrl(v)||'';
+ const identity=x=>[name(x?.name),link(x?.mapUrl||x?.url)];
+ const key=JSON.stringify(identity(item)),unique=items.filter(x=>JSON.stringify(identity(x))===key).length===1;
+ let n=0;
+ for(const day of Array.isArray(t?.days)?t.days:[]){if(!Array.isArray(day))continue;for(const e of day){
+  if(!e||e.type==='transport')continue;
+  if(e.sourceCollection||e.sourceItemId){if(e.sourceCollection==='ideaPlaces'&&typeof item.id==='string'&&item.id&&e.sourceItemId===item.id)n++;continue}
+  if(e.type==='place'&&unique&&name(item.name)&&JSON.stringify(identity(e))===key)n++;
+ }}
+ return n;
+}
+function scheduledLabel(t,item){const n=scheduledCount(t,item);return n>1?'✓ 已加入行程 '+n+' 次':n===1?'✓ 已加入行程':''}
 function sourceName(url){
  try{const h=new URL(url).hostname.toLowerCase();if(h.includes('threads.'))return 'Threads';if(h.includes('instagram.com'))return 'Instagram';if(h==='maps.app.goo.gl'||h.includes('google.'))return 'Google Maps';return new URL(url).hostname}catch{return '原始連結'}
 }
@@ -54,11 +69,9 @@ function arrange(item){
   if(!Number.isInteger(index)||index<0||index>=t.days.length)throw Error('請選擇正確的旅行日期');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw Error('時間格式不正確');
   if(!Number.isFinite(duration)||duration<0)throw Error('停留分鐘數不正確');
-  const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo')};
+  const event={id:D.uid(),name:item.name,type:'place',sourceCollection:'ideaPlaces',sourceItemId:item.id,time,duration,notes:get('vIdeaMemo')};
   if(safeUrl(item.url)){event.mapUrl=item.url;event.url=item.url}
   t.days[index].push(event);
-  item.scheduledCount=(Number(item.scheduledCount)||0)+1;
-  item.lastScheduledDay=index;
   U.toast('已加入第 '+(index+1)+' 天行程；收藏仍會保留');
   return true;
  });
@@ -81,7 +94,7 @@ function renderIdeas(box){
   if(item.notes)card.append(E('p',{class:'ideas-note',text:item.notes}));
   const url=safeUrl(item.url);
   if(url)card.append(E('a',{class:'ideas-source',href:url,target:'_blank',rel:'noopener noreferrer',text:'🔗 開啟 '+sourceName(url)+' 原始連結'}));
-  if(item.scheduledCount)card.append(E('span',{class:'ideas-status',text:'已安排到行程 '+item.scheduledCount+' 次'}));
+  const label=scheduledLabel(t,item);if(label)card.append(E('span',{class:'ideas-status',text:label}));
   const actions=E('div',{class:'ideas-actions'});
   actions.append(button('📅 加入每日行程',()=>arrange(item),'primary'),button('編輯',()=>openNew(item)),button('刪除收藏',()=>{
    if(!confirm('確定刪除「'+item.name+'」的收藏嗎？已加入每日行程的活動不會刪除。'))return;
@@ -110,5 +123,5 @@ function refresh(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>
 new MutationObserver(refresh).observe(home,{childList:true,subtree:false});
 document.addEventListener('voyage-trip-changed',refresh);
 refresh();
-window.VoyageIdeas={show:()=>U.showPage('ideas'),read:list,arrange};
+window.VoyageIdeas={show:()=>U.showPage('ideas'),read:list,arrange,scheduledCount,scheduledLabel};
 })();
