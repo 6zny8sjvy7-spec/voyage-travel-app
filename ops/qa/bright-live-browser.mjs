@@ -19,7 +19,8 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await page.waitForFunction(()=>window.ready&&map.loaded()&&map.areTilesLoaded(),{},{timeout:60000});
  const actual=await page.evaluate(()=>({layers:map.getStyle().layers.length,features:map.queryRenderedFeatures().length,errors:mapErrors,canvas:map.getCanvas().width,zoom:map.getZoom()}));
  assert.ok(actual.layers>10&&actual.features>0&&actual.canvas>0,JSON.stringify(actual));assert.deepEqual(actual.errors,[]);assert.ok(tiles.length>0,"No successful vector tile responses");
- await page.evaluate(()=>{const el=document.createElement("button");el.textContent="🍜";el.id="real-food-pin";new maplibregl.Marker({element:el}).setLngLat([100.5018,13.7563]).setPopup(new maplibregl.Popup().setText("Public test pin")).addTo(map)});
+ console.log(name+": Bright tiles and rendered features verified: "+tiles.length+" / "+actual.features);
+ await page.evaluate(()=>{const el=document.createElement("button");el.type="button";el.textContent="🍜";el.id="real-food-pin";const point=[100.5018,13.7563];const popup=new maplibregl.Popup({offset:22}).setText("Public test pin").setLngLat(point);el.addEventListener("click",e=>{e.stopPropagation();popup.addTo(map)});new maplibregl.Marker({element:el}).setLngLat(point).addTo(map)});
  await page.locator("#real-food-pin").click();await page.getByText("Public test pin",{exact:true}).waitFor();
  await page.evaluate(()=>map.setZoom(14));await page.waitForFunction(()=>map.getZoom()===14&&map.loaded(),{},{timeout:45000});
  assert.deepEqual(errors,[]);console.log(name+": real Bright rendered, vector tiles="+tiles.length+", features="+actual.features+", pin popup and zoom passed");
