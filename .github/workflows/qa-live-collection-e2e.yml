@@ -40,7 +40,7 @@ jobs:
           import fs from 'node:fs';
           function edit(p,fn){let s=fs.readFileSync(p,'utf8');const replace=(a,b)=>{if(s.split(a).length!==2)throw Error('Expected one anchor in '+p+': '+a.slice(0,100));s=s.replace(a,b);};fn(replace);fs.writeFileSync(p,s);}
           edit('ops/maps/collection-location.mjs',replace=>{
-          replace("function mapTarget(url) {",`// The exact destination is independent of the optional business metadata.
+          replace("function mapTarget(url) {",String.raw`// The exact destination is independent of the optional business metadata.
           function explicitSharePoint(url) {
             if (!isMaps(url) || /\/maps\/(?:dir|embed)(?:\/|$)/.test(url.pathname) ||
                 url.searchParams.has('origin') || url.searchParams.has('waypoints')) return null;
@@ -55,7 +55,7 @@ jobs:
             const lat=Number(m[1]),lon=Number(m[2]);
             return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;
           }
-          function mapTarget(url) {`.replace(/\\\//g,'\\/')); 
+          function mapTarget(url) {`);
           replace("translateNames = null} = {}) {","translateNames = null, exactSharePreview = process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'} = {}) {");
           replace("  const build = async (raw,country,address) => {",`  async function exactCollectionPosition(raw,resolved,target,country,address) {
               if(!exactSharePreview)return null;
