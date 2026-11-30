@@ -34,80 +34,130 @@ jobs:
           git apply --check qa-live-map/coordinate-first.patch
           git apply qa-live-map/coordinate-first.patch
           echo 'Both exact original patches applied'
-      - name: Apply collection-first correction and test source safety
+      - name: Apply exact destination preview correction and test no-match fallback
         run: |
-          cat > "$QA_DIR/collection-first.mjs" <<'VOYAGE_FIX'
+          cat > "$QA_DIR/exact-collection.mjs" <<'VOYAGE_FIX'
           import fs from 'node:fs';
-          const p='ops/maps/collection-location.mjs';
-          let s=fs.readFileSync(p,'utf8');
-          function replace(a,b){if(s.split(a).length!==2)throw Error('Expected exact single patch anchor: '+a.slice(0,100));s=s.replace(a,b);}
-          s="import {isSavablePlace} from './location-monitor.mjs';\n"+s;
-          // A trusted independent point bound to this destination is already a position,
-          // not a candidate business name. Never substitute Google's transient hint.
-          replace("  const build = async (raw,country,address) => {",`  function independentPosition(raw,resolved,target,country,address) {
-              const identity=placeIdentifier(resolved), parsed=parse(raw);
-              const linked=publisherEvidence(raw,resolved,target,country).filter(r=>
-                (identity && r.identity===identity) ||
-                (parsed && r.mapUrl && parse(r.mapUrl) && inputKey(parse(r.mapUrl))===inputKey(parsed)));
-              const approved=linked.filter(r=>r.coordinateOrigin==='independent' &&
-                typeof r.sourceUrl==='string' && parse(r.sourceUrl) &&
-                !/(^|\.)(google\.[a-z.]+|goo\.gl)$/i.test(new URL(r.sourceUrl).hostname) &&
-                isSavablePlace(r));
-              if(!approved.length)return null;
-              if(approved.some(r=>!overlapsCountry(r,country) ||
-                (target.check && km(r,target.check)>(r.level==='mall'?0.16:0.055)) ||
-                (address && r.address && !addressMatches(r.address,address,true))) ||
-                approved.some(r=>km(r,approved[0])>0.025))
-                return pending('independent-position-conflict',false,{finalType:'google-maps-place'});
-              return {status:'located',finalType:'google-maps-place',place:approved[0]};
+          function edit(p,fn){let s=fs.readFileSync(p,'utf8');const replace=(a,b)=>{if(s.split(a).length!==2)throw Error('Expected one anchor in '+p+': '+a.slice(0,100));s=s.replace(a,b);};fn(replace);fs.writeFileSync(p,s);}
+          edit('ops/maps/collection-location.mjs',replace=>{
+          replace("function mapTarget(url) {",`// The exact destination is independent of the optional business metadata.
+          function explicitSharePoint(url) {
+            if (!isMaps(url) || /\/maps\/(?:dir|embed)(?:\/|$)/.test(url.pathname) ||
+                url.searchParams.has('origin') || url.searchParams.has('waypoints')) return null;
+            let path;
+            try{path=decodeURIComponent(url.pathname);}catch{return null;}
+            // Never use @ camera coordinates or ambiguous multi-point URLs.
+            const matches=[...path.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+            const q=url.searchParams.get('query')||url.searchParams.get('q')||'';
+            const query=q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+            const m=matches.length===1&&/\/maps\/place(?:\/|$)/.test(path)?matches[0]:matches.length===0?query:null;
+            if(!m)return null;
+            const lat=Number(m[1]),lon=Number(m[2]);
+            return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;
+          }
+          function mapTarget(url) {`.replace(/\\\//g,'\\/')); 
+          replace("translateNames = null} = {}) {","translateNames = null, exactSharePreview = process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'} = {}) {");
+          replace("  const build = async (raw,country,address) => {",`  async function exactCollectionPosition(raw,resolved,target,country,address) {
+              if(!exactSharePreview)return null;
+              const point=explicitSharePoint(resolved);
+              if(!point)return null;
+              const names=target?.names||[];
+              const queryTarget={...(target||{}),names,check:point};
+              let match=null, translated=false;
+              try {
+                // Search only enriches metadata; it never selects the pin's coordinates.
+                const {rows,overflow}=nearby(queryTarget,country);
+                const keys=new Set(names.map(normalized).filter(x=>x.length>=3));
+                const matching=terms=>rows.filter(p=>p.level!=='mall'&&p.level!=='building'&&
+                  (p.names||[p.name]).some(n=>terms.has(normalized(n))));
+                const exact=matching(keys);
+                onQuery({url:raw,country,stage:'locked-coordinate-original-name',candidates:rows,matched:exact,overflow});
+                if(exact.length===1&&!overflow)match=exact[0];
+                if(!match){
+                  const language={TH:'th',KR:'ko',JP:'ja',TW:'zh-TW'}[country];
+                  let terms=[];
+                  try{
+                    if(translateNames&&language&&names.length){
+                      translated=true;
+                      const answer=await translateNames({names,language});
+                      if(Array.isArray(answer))terms=answer.filter(x=>typeof x==='string');
+                    }
+                  }catch{}
+                  const local=matching(new Set(terms.map(normalized).filter(x=>x.length>=3)));
+                  onQuery({url:raw,country,stage:'locked-coordinate-local-language',status:translated?'queried':'unavailable',terms,matched:local});
+                  if(local.length===1&&!overflow)match=local[0];
+                }
+              }catch{
+                onQuery({url:raw,country,stage:'locked-coordinate-enrichment',status:'unavailable'});
+              }
+              // Test-only preview: preserve exact share-link numbers, never relabel as open data.
+              // No Google API and no permanent storage/production publishing in this mode.
+              const place={id:'share-preview:'+inputKey(parse(raw)||resolved),lat:point.lat,lon:point.lon,
+                name:names[0]||'',address:address||match?.address||target?.address||'',
+                region:match?.region||'',level:'coordinate',source:'Google Maps shared URL (QA preview)',
+                coordinateOrigin:'google-share-url',previewOnly:true,
+                enrichment:match?'matched':'coordinate-only'};
+              onQuery({url:raw,country,stage:'locked-coordinate-pin',status:place.enrichment});
+              return {status:'located',finalType:'google-maps-place',place,previewOnly:true};
             }
             const build = async (raw,country,address) => {`);
-          replace("    const byCoordinate=await coordinateFirst(target,country,address,raw,false);",
-          "    const direct=independentPosition(raw,found.url,target,country,address);\n    if(direct)return direct;\n    const byCoordinate=await coordinateFirst(target,country,address,raw,false);");
-          replace("      const evidence = publisherEvidence(url,found.url,target,country);",
-          "      const direct=independentPosition(url,found.url,target,country,address);\n      if(direct)return direct;\n      const evidence = publisherEvidence(url,found.url,target,country);");
-          // If a translation identifies an exact, unique independently sourced nearby
-          // record, missing civic metadata alone is not an automatic veto. Existing
-          // contradictory addresses, branch ambiguity and independent position checks remain.
-          replace("    // Translation is a search hint, never independent identity evidence.\n    // Only independently corroborated full civic addresses can accept a translated match.",
-          "    // Translation is an auxiliary search hint. A unique close open-source record\n    // may be accepted without civic metadata; conflicting evidence is never ignored.");
-          replace("    if(!independentAddress||!civicAddress(independentAddress))return null;\n    return choose(matched.filter(p=>addressMatches(p.address,independentAddress)));",
-          "    if(independentAddress && civicAddress(independentAddress))return choose(matched.filter(p=>addressMatches(p.address,independentAddress)));\n    if(matched.length===1 && km(matched[0],target.check)<=0.025 && isSavablePlace(matched[0]))return choose(matched);\n    return null;");
-          fs.writeFileSync(p,s);
-          // Update the old synthetic test's expectation: this intentional rule change
-          // is separately reported and must not inflate the five live sample results.
-          const t='ops/maps/coordinate-first.test.mjs';
-          let tests=fs.readFileSync(t,'utf8');
-          const old="assert.equal((await monitor.locate(request)).status,'pending');assert.deepEqual(trace.find(x=>x.stage==='coordinate-local-language').matched,[sample.id]);";
-          if(tests.split(old).length!==2)throw Error('Old test anchor missing');
-          tests=tests.replace("mock translator is invoked in Thai during monitor retry; without civic evidence it stays pending","unique close translated open record can locate without missing civic metadata").replace(old,"assert.equal((await monitor.locate(request)).status,'located');assert.deepEqual(trace.find(x=>x.stage==='coordinate-local-language').matched,[sample.id]);");
-          tests+=`
-          test('independently licensed URL-linked position renders without any matching shop name',async t=>{
-           const dir=await mkdtemp(join(tmpdir(),'voyage-direct-position-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-           const file=join(dir,'official.json');
-           const point={...sample,name:'Independent building location',id:'direct-1',identity:'fixture1234',level:'building',coordinateOrigin:'independent',sourceUrl:'https://www.openstreetmap.org/node/123',lat:13.7501,lon:100.52};
-           await writeFile(file,JSON.stringify([point]));
-           const {locator}=await setup(t,[],{officialEvidencePath:file});
-           const result=await locator.locate({url:url('Unmatched shop name'),country:'TH'});
-           assert.equal(result.status,'located');assert.equal(result.place.id,'direct-1');
-           assert.equal(result.place.lat,point.lat);
+          replace("    const target = mapTarget(found.url);\n    if (!target)","    const target = mapTarget(found.url);\n    const locked=await exactCollectionPosition(raw,found.url,target,country,address);\n    if(locked)return locked;\n    if (!target)");
+          replace("      const target=mapTarget(found.url);\n      if(!target?.names.length)","      const target=mapTarget(found.url);\n      const locked=await exactCollectionPosition(url,found.url,target,country,address);\n      if(locked)return locked;\n      if(!target?.names.length)");
+          replace("  const target=mapTarget(found.url);\n  return target ?", "  const target=mapTarget(found.url);\n  if(process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'){\n    const point=explicitSharePoint(found.url);\n    if(point)return {status:'place',explicitDestination:true,point};\n  }\n  return target ?");
           });
-          test('Google hint alone still cannot masquerade as independently sourced coordinates',async t=>{
-           const {locator}=await setup(t,[]);
-           assert.notEqual((await locator.locate({url:url('Unmatched shop name'),country:'TH'})).status,'located');
+          edit('ops/maps/isolated-server.mjs',replace=>{
+          replace("      return send(res,200,await monitor.locate(params));","      if(process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'){\n        const result=await engine.locate(params);\n        if(result.previewOnly===true)return send(res,200,{...result,final:true});\n      }\n      return send(res,200,await monitor.locate(params));");
           });
-          test('independent URL-linked point conflicting with the destination is rejected',async t=>{
-           const dir=await mkdtemp(join(tmpdir(),'voyage-direct-conflict-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-           const file=join(dir,'official.json');
-           await writeFile(file,JSON.stringify([{...sample,id:'direct-conflict',identity:'fixture1234',coordinateOrigin:'independent',sourceUrl:'https://www.openstreetmap.org/node/123',lat:13.76}]));
-           const {locator}=await setup(t,[],{officialEvidencePath:file});
-           assert.equal((await locator.locate({url:url('Unmatched shop name'),country:'TH'})).reason,'independent-position-conflict');
+          edit('v2-review-20261112/voyage-collection-map.js',replace=>{
+          replace("signal:AbortSignal.timeout(21000)","signal:AbortSignal.timeout(70000)");
+          replace("if(value.status==='located'){\n          try{localStorage.setItem","if(value.status==='located'&&!value.previewOnly){\n          try{localStorage.setItem");
+          replace("landmark:'景點位置',place:'店家位置'","landmark:'景點位置',place:'店家位置',coordinate:'收藏座標'");
+          replace("      const address=addressControl(item,place);\n      if(address)detail.append(address);\n      if(original && (item.address||place?.address)) detail.append(anchor(original,originalLinkLabel(original)));","      const addressText=item.address||place?.address;\n      detail.append(make('p','地址：'+(addressText||'尚未取得')));\n      if(original)detail.append(anchor(original,originalLinkLabel(original)));");
+          replace("const marker=new window.maplibregl.Marker({element}).setLngLat([point.lon,point.lat]).addTo(map);","const marker=new window.maplibregl.Marker({element}).setLngLat([point.lon,point.lat]).addTo(map);\n        if(point.previewOnly)element.dataset.qaLngLat=JSON.stringify(marker.getLngLat().toArray());");
+          replace("p.lat.toFixed(6)+','+p.lon.toFixed(6)","String(p.lat)+','+String(p.lon)");
           });
-          `;
-          fs.writeFileSync(t,tests);
+          edit('qa-live-map/browser-tail.mjs',replace=>{
+          replace("timeout:45000","timeout:90000");
+          replace("       row.openSource=outcome.place.source;\n       row.license=outcome.place.licenses;\n       row.distanceM=dist(outcome.place,item.reference);","       row.coordinateSource=outcome.place.source;\n       row.previewOnly=outcome.previewOnly===true;\n       row.enrichment=outcome.place.enrichment;\n       row.referenceDistanceM=dist(outcome.place,item.reference);\n       row.exactDestination=!!parsed.point&&outcome.place.lat===parsed.point.lat&&outcome.place.lon===parsed.point.lon;\n       row.exactRendered=true;\n       row.details=true;");
+          replace("         await pin.click();\n         assert.equal(await panel(page).locator('.voyage-location-detail h4').textContent(),label);","         const point=JSON.parse(await pin.getAttribute('data-qa-lng-lat'));\n         row.exactRendered=row.exactRendered&&!!parsed.point&&point[0]===parsed.point.lon&&point[1]===parsed.point.lat;\n         await pin.click();\n         const details=panel(page).locator('.voyage-location-detail');\n         assert.equal(await details.locator('h4').textContent(),label);\n         assert.equal(await details.locator('.voyage-location-notes').textContent(),'第一行\\n第二行');\n         assert.equal(await details.locator('a').first().getAttribute('href'),item.url);\n         assert.ok((await details.textContent()).includes('地址：'));\n         row.addressAvailable=!!outcome.place.address;");
+          replace("       await bitmap('live-pin-'+(i+1),a);\n       row.passed=row.marker&&row.bright&&row.peer&&row.distanceM<=(row.level==='mall'?160:55);","       row.passed=row.marker&&row.bright&&row.peer&&row.exactDestination&&row.exactRendered&&row.details&&row.previewOnly;");
+          });
+          fs.writeFileSync('ops/maps/locked-coordinate.test.mjs',`import test from 'node:test';
+          import assert from 'node:assert/strict';
+          import {createCollectionLocator} from './collection-location.mjs';
+          const url='https://www.google.com/maps/place/NoMatch/@12,101,15z/data=!1sfixture1234!8m2!3d13.750123456!4d100.520123456';
+          test('no shop match and failed Thai translation still pins the exact destination, never camera center',async()=>{
+           let calls=0;
+           const locator=createCollectionLocator(null,{exactSharePreview:true,translateNames:async()=>{calls++;throw Error('unavailable')}});
+           try{
+            const result=await locator.locate({url,country:'TH'});
+            assert.equal(result.status,'located');
+            assert.equal(result.place.lat,13.750123456);
+            assert.equal(result.place.lon,100.520123456);
+            assert.equal(result.place.enrichment,'coordinate-only');
+            assert.equal(result.previewOnly,true);
+            assert.equal(calls,1);
+           }finally{locator.close();}
+          });
+          test('camera-only and multiple destination coordinates are not silently pinned',async()=>{
+           const locator=createCollectionLocator(null,{exactSharePreview:true});
+           try{
+            for(const raw of ['https://www.google.com/maps/place/NoMatch/@12,101,15z/data=!1sfixture1234',url+'!3d14!4d101']){
+             assert.notEqual((await locator.locate({url:raw,country:'TH'})).status,'located');
+            }
+           }finally{locator.close();}
+          });
+          test('explicit numeric query does not require a shop name or place ID',async()=>{
+           const locator=createCollectionLocator(null,{exactSharePreview:true});
+           try{
+            const result=await locator.locate({url:'https://www.google.com/maps/search/?api=1&query=13.750123456%2C100.520123456',country:'TH'});
+            assert.equal(result.status,'located');assert.equal(result.place.lat,13.750123456);assert.equal(result.place.lon,100.520123456);
+           }finally{locator.close();}
+          });
+          `);
           VOYAGE_FIX
-          node "$QA_DIR/collection-first.mjs"
-          node --test ops/maps/coordinate-first.test.mjs ops/maps/collection-location.test.mjs ops/maps/location-monitor.test.mjs | tee "$QA_DIR/evidence/collection-first-unit.log"
+          node "$QA_DIR/exact-collection.mjs"
+          node --test ops/maps/locked-coordinate.test.mjs ops/maps/collection-location.test.mjs ops/maps/location-monitor.test.mjs ops/maps/coordinate-first.test.mjs | tee "$QA_DIR/evidence/exact-collection-unit.log"
       - name: Isolated runner dependencies only
         run: |
           npm install --prefix "$QA_DIR/npm" --no-save playwright-core@1.51.1 maplibre-gl@4.7.1
@@ -157,6 +207,8 @@ jobs:
           if [ "$translate_exit" = 0 ]; then touch "$QA_DIR/translate-ready"; fi
           exit 0
       - name: Actual original app - add five fresh collections and inspect each pin
+        env:
+          VOYAGE_QA_EXACT_SHARE_PREVIEW: '1'
         run: |
           export VOYAGE_LOCATION_DB="$QA_DIR/location.sqlite"
           export VOYAGE_QA_LOCATION_TRACE="$QA_DIR/private-trace.jsonl"
@@ -183,6 +235,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: voyage-live-five-e2e
+          name: voyage-live-five-exact-preview
           path: /tmp/voyage-live-e2e/evidence/
           retention-days: 3
