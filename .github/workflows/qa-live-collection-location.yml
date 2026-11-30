@@ -1,0 +1,62 @@
+name: VOYAGE isolated live collection location probe
+on:
+  push:
+    branches: [qa/20261130-live-collection-map]
+    paths: ['.github/workflows/qa-live-collection-location.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-lookup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Real five public place links and independent open geocoding
+        env:
+          QA_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request, urllib.parse, urllib.error
+          samples = [
+            ("Kuay Jab Mr. Joe", "https://maps.app.goo.gl/bE6kR87jnNnJWurD6"),
+            ("朱拉50巷廚房", "https://maps.app.goo.gl/bT7D5PHcL9sZsdsHA"),
+            ("紅拉洽蚵仔煎", "https://maps.app.goo.gl/j5aUvzi5vyYQSQRA7"),
+            ("December’s", "https://maps.app.goo.gl/7YXW7Q1mQJUM9TwG9"),
+            ("TUDI Yaowarat", "https://maps.app.goo.gl/MYrNw1bTNuhsfDF2A"),
+          ]
+          rows = []
+          for name, url in samples:
+              row = {"name": name}
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent":"VOYAGE one-time link connectivity QA"})
+                  with urllib.request.urlopen(req, timeout=15) as res:
+                      row["link_http"] = res.status
+                      row["redirected"] = res.geturl() != url
+                      row["final_host"] = urllib.parse.urlsplit(res.geturl()).hostname
+              except Exception as ex:
+                  row["link_error"] = str(ex)
+              # Independent public POI name search, not Google-derived coordinates or data.
+              # Five sequential, one-time queries, no production usage or repeated retries.
+              time.sleep(2)
+              try:
+                  params = urllib.parse.urlencode({"q":name + ", Bangkok, Thailand","format":"jsonv2","countrycodes":"th","limit":5})
+                  req = urllib.request.Request("https://nominatim.openstreetmap.org/search?" + params,headers={"User-Agent":"VOYAGE-isolated-onetime-QA/1.0 (https://github.com/" + __import__("os").environ["QA_REPO"] + ")","Accept-Language":"th,en"})
+                  with urllib.request.urlopen(req,timeout=15) as res:
+                      row["osm_http"] = res.status
+                      found=json.load(res)
+                      row["osm_candidates"] = [{k:v.get(k) for k in ("osm_type","osm_id","display_name","lat","lon","category","type")} for v in found]
+              except Exception as ex:
+                  row["osm_error"] = str(ex)
+              rows.append(row)
+              print(json.dumps(row,ensure_ascii=False),flush=True)
+          report={"scope":"Real link connectivity and independent candidate lookup ONLY; not integrated app, automatic translation, pin verification or final acceptance.","google_data":"No Google place coordinates or content saved; only response status and final hostname.","osm_attribution":"© OpenStreetMap contributors, ODbL https://www.openstreetmap.org/copyright","rows":rows,"redirected":sum(r.get("redirected",False) for r in rows),"with_open_candidates":sum(bool(r.get("osm_candidates")) for r in rows)}
+          with open("live-location-probe.json","w") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          print(json.dumps({k:v for k,v in report.items() if k!="rows"},ensure_ascii=False))
+          PY
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-live-location-probe
+          path: live-location-probe.json
+          retention-days: 3
