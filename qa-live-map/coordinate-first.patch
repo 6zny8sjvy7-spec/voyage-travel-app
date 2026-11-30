@@ -1,0 +1,174 @@
+diff --git a/ops/maps/build-place-index.py b/ops/maps/build-place-index.py
+index 39eab75..e0ff1ea 100644
+--- a/ops/maps/build-place-index.py
++++ b/ops/maps/build-place-index.py
+@@ -61,7 +61,9 @@ def main():
+     db = sqlite3.connect(scratch)
+     db.executescript("""CREATE TABLE places(id TEXT PRIMARY KEY,country TEXT,wire TEXT);
+         CREATE TABLE aliases(country TEXT,key TEXT,id TEXT,PRIMARY KEY(country,key,id)) WITHOUT ROWID;
+-        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);""")
++        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);
++        CREATE TABLE place_spatial(id TEXT PRIMARY KEY,lat REAL,lon REAL);
++        CREATE INDEX place_spatial_lat_lon ON place_spatial(lat,lon);""")
+     db.execute("INSERT INTO meta VALUES('release',?)",(args.release,))
+     cur = con.execute(query,[parquet])
+     count = 0
+@@ -79,7 +81,7 @@ def main():
+             if not variants:
+                 continue
+             item = dict(id=id, country=country, name=primary, address=(addresses or [{}])[0].get('freeform') or '',
+-                        region=(addresses or [{}])[0].get('locality') or '',lat=lat,lon=lon,
++                        region=(addresses or [{}])[0].get('locality') or '',lat=lat,lon=lon, names=list(dict.fromkeys([primary,*common,*rules,*bilingual_titles(primary)])),
+                         category=categories or '',confidence=confidence,
+                         sources=sorted({(s['dataset'],s['license']) for s in sources if s.get('dataset')}))
+             if not item['sources']:
+@@ -88,6 +90,7 @@ def main():
+             aliases.extend((country,name,id) for name in variants)
+         db.executemany('INSERT OR IGNORE INTO places VALUES(?,?,?)',places)
+         db.executemany('INSERT OR IGNORE INTO aliases VALUES(?,?,?)',aliases)
++        db.executemany('INSERT OR IGNORE INTO place_spatial VALUES(?,?,?)',[(id,json.loads(wire)['lat'],json.loads(wire)['lon']) for id,country,wire in places])
+         db.commit()
+         count+=len(places)
+     db.close()
+diff --git a/ops/maps/collection-location.mjs b/ops/maps/collection-location.mjs
+index eed61f7..b16e820 100644
+--- a/ops/maps/collection-location.mjs
++++ b/ops/maps/collection-location.mjs
+@@ -153,7 +153,7 @@ function mapTarget(url) {
+   const implicit = !place && /^(.*?)(\d{1,5}\/\d{1,5}\s+)/u.exec(first);
+   const names = [text, implicit?.[1] || first].map(x => x.trim()).filter(Boolean);
+   const addr = place ? '' : [implicit ? first.slice(implicit[1].length) : '', ...tail].filter(Boolean).join(', ');
+-  // Explicit destination coordinates are used only to veto conflicting open data.
++  // Explicit destination coordinates are transient lookup hints, never saved as open coordinates.
+   // The camera center (@latitude,longitude) is never read.
+   const pathname = (()=>{try{return decodeURIComponent(url.pathname);}catch{return url.pathname;}})();
+   const matches = [...pathname.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+@@ -170,7 +170,7 @@ function km(a,b) {
+ export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUserAgent = process.env.VOYAGE_WIKIDATA_USER_AGENT,
+   venueEvidencePath = process.env.VOYAGE_VERIFIED_VENUES, osmPath = process.env.VOYAGE_OSM_POIS,
+   officialEvidencePath = process.env.VOYAGE_OFFICIAL_PLACES,
+-  localityPath = process.env.VOYAGE_OPEN_LOCALITIES, streetPath = process.env.VOYAGE_OPEN_STREETS, onQuery = () => {}} = {}) {
++  localityPath = process.env.VOYAGE_OPEN_LOCALITIES, streetPath = process.env.VOYAGE_OPEN_STREETS, onQuery = () => {}, translateNames = null} = {}) {
+   const db = indexPath ? new DatabaseSync(indexPath,{readOnly:true}) : null;
+   const lookup = db?.prepare('SELECT wire FROM aliases JOIN places USING(id) WHERE aliases.country=? AND key=? LIMIT 101');
+   const release = db?.prepare("SELECT value FROM meta WHERE key='release'").get()?.value;
+@@ -191,6 +191,51 @@ export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUse
+     }
+   }
+   const osm = new Map();
++  const spatial = new Map();
++  const gridKey=(country,y,x)=>`${country}:${y}:${x}`;
++  const cell=x=>Math.floor(x*1000);
++  const spatialLookup = db?.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='place_spatial'").get()
++    ? db.prepare('SELECT wire FROM place_spatial JOIN places USING(id) WHERE places.country=? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT 501') : null;
++  function nearby(target,country) {
++    if (!target.check) return {rows:[],overflow:false};
++    const {lat,lon}=target.check, dy=0.055/110, dx=dy/Math.max(0.1,Math.cos(lat*Math.PI/180));
++    const rows=[];
++    for(let y=cell(lat-dy);y<=cell(lat+dy);y++) for(let x=cell(lon-dx);x<=cell(lon+dx);x++)
++      rows.push(...(spatial.get(gridKey(country,y,x))||[]));
++    const indexed=spatialLookup?.all(country,lat-dy,lat+dy,lon-dx,lon+dx)||[];
++    for(const {wire} of indexed) {const row=JSON.parse(wire); rows.push({...overturePlace(row),names:row.names||[row.name],country:row.country});}
++    const result=[...new Map(rows.filter(p=>km(p,target.check)<=0.055).map(p=>[p.source+':'+p.id,p])).values()];
++    return {rows:result,overflow:indexed.length>=501||result.length>500};
++  }
++  async function coordinateFirst(target,country,address,url,allowTranslation,independentAddress='') {
++    if(!target.check) return null;
++    const {rows,overflow}=nearby(target,country);
++    onQuery({url,country,stage:'coordinate-first',radiusMeters:55,candidates:rows.slice(0,500).map(p=>({id:p.id,name:p.name,address:p.address,source:p.source,distanceMeters:Math.round(km(p,target.check)*1000)})),overflow,overtureSpatialAvailable:Boolean(spatialLookup)});
++    if(overflow)return pending('spatial-candidates-overflow',false,{finalType:'google-maps-place'});
++    const names=new Set(target.names.map(normalized).filter(n=>n.length>=3));
++    const observed=address||target.address;
++    const compatible=p=>!observed||Boolean(p.address&&addressMatches(p.address,observed,true));
++    const valid=p=>p.level!=='mall'&&p.level!=='building'&&compatible(p);
++    const exact=rows.filter(p=>valid(p)&&(p.names||[p.name]).some(n=>names.has(normalized(n))));
++    const choose=matches=>{
++      if(!matches.length)return null;
++      if(matches.some(p=>km(p,matches[0])>0.025))return pending('independent-branch-conflict',false,{finalType:'google-maps-place'});
++      return {status:'located',finalType:'google-maps-place',place:matches[0]};
++    };
++    if(exact.length)return choose(exact);
++    if(!allowTranslation)return null;
++    const language={TH:'th',KR:'ko',JP:'ja',TW:'zh-TW'}[country];
++    if(!translateNames){onQuery({url,country,stage:'coordinate-local-language',language,status:'provider-not-configured',terms:[]});return null;}
++    // Translation is a search hint, never independent identity evidence.
++    // Only independently corroborated full civic addresses can accept a translated match.
++    let terms=[];
++    try {const result=await translateNames({names:target.names,language}); if(Array.isArray(result))terms=result.filter(x=>typeof x==='string'&&x.length<=300).slice(0,12);} catch {onQuery({url,country,stage:'coordinate-local-language',language,status:'provider-unavailable',terms:[]});return null;}
++    const local=new Set(terms.map(normalized).filter(n=>n.length>=3));
++    const matched=rows.filter(p=>valid(p)&&(p.names||[p.name]).some(n=>local.has(normalized(n))));
++    onQuery({url,country,stage:'coordinate-local-language',language,status:'queried',terms,matched:matched.map(p=>p.id),addressCorroborated:Boolean(observed)});
++    if(!independentAddress||!civicAddress(independentAddress))return null;
++    return choose(matched.filter(p=>addressMatches(p.address,independentAddress)));
++  }
+   const civicPlaces=[];
+   const addOpenAlias=(key,place)=>{
+     if(!osm.has(key))osm.set(key,[]);
+@@ -199,6 +244,7 @@ export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUse
+   for(const path of (osmPath||'').split(delimiter).filter(Boolean)){
+     for(const place of JSON.parse(readFileSync(path,'utf8'))){
+       if(['mall','building'].includes(place.level))civicPlaces.push(place);
++      if(Number.isFinite(place.lat)&&Number.isFinite(place.lon)){const key=gridKey(place.country,cell(place.lat),cell(place.lon));if(!spatial.has(key))spatial.set(key,[]);spatial.get(key).push(place);}
+       for(const key of localizedKeys(place.names)) addOpenAlias(place.country+':roman:'+key,place);
+       for(const name of new Set(place.names.map(normalized).filter(x=>x.length>=3))){
+         addOpenAlias(place.country+':'+name,place);
+@@ -305,6 +351,8 @@ export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUse
+       return {status:'located',finalType:'google-maps-place',place:malls[0].place};
+     }
+     if (!overlapsCountry(target.check,country)) return pending('destination-country-conflict',false,{finalType:'google-maps-place'});
++    const byCoordinate=await coordinateFirst(target,country,address,raw,false);
++    if(byCoordinate)return byCoordinate;
+     const exactOsm=openStreetMapMatches(target,country,address).matches;
+     if(exactOsm.length===1&&(!target.check||km(exactOsm[0],target.check)<=0.055)){
+       return {status:'located',finalType:'google-maps-place',place:exactOsm[0]};
+@@ -370,6 +418,9 @@ export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUse
+           !addressMatches(address,addresses[0]) && !similar(address,addresses[0])) return pending('official-branch-conflict');
+       const verifiedAddress = address || addresses[0] || target.address;
+       onQuery({url,country,stage:'publisher',terms:target.names,matched:evidence.map(record=>record.sourceUrl).filter(Boolean)});
++      const linkedPublisherAddress=evidence.find(record=>record.identity===placeIdentifier(found.url) || record.mapUrl && parse(record.mapUrl) && inputKey(parse(record.mapUrl))===inputKey(parse(url)))?.address;
++      const byCoordinate=await coordinateFirst(target,country,verifiedAddress,url,true,linkedPublisherAddress || target.address);
++      if(byCoordinate)return byCoordinate;
+       const mallMatches=mallAtAddress({...target,address:target.address||verifiedAddress},country);
+       onQuery({url,country,stage:'open-venue',terms:target.address?[target.address]:[],matched:mallMatches.map(place=>place.id)});
+       if (mallMatches.length > 1) return pending('independent-branch-conflict');
+diff --git a/ops/maps/coordinate-first.test.mjs b/ops/maps/coordinate-first.test.mjs
+new file mode 100644
+index 0000000..8d51f60
+--- /dev/null
++++ b/ops/maps/coordinate-first.test.mjs
+@@ -0,0 +1,35 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {mkdtemp,rm,writeFile} from 'node:fs/promises';
++import {tmpdir} from 'node:os';
++import {join} from 'node:path';
++import {DatabaseSync} from 'node:sqlite';
++import {createCollectionLocator} from './collection-location.mjs';
++import {createLocationMonitor} from './location-monitor.mjs';
++const url=(name,lat=13.75,lon=100.52)=>`https://www.google.com/maps/place/${encodeURIComponent(name)}/data=!1sfixture1234!8m2!3d${lat}!4d${lon}`;
++const sample={id:'fixture-a',country:'TH',name:'ร้านทดสอบ',names:['ร้านทดสอบ'],lat:13.7501,lon:100.52,address:'12 Sample Road',level:'place',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']]};
++async function setup(t,rows=[sample],options={}){
++ const dir=await mkdtemp(join(tmpdir(),'voyage-coordinate-'));t.after(()=>rm(dir,{recursive:true,force:true}));
++ const file=join(dir,'osm.json');await writeFile(file,JSON.stringify(rows));
++ const trace=[];const locator=createCollectionLocator(null,{osmPath:file,fetcher:async()=>{throw Error('offline fixture')},onQuery:x=>trace.push(x),...options});t.after(()=>locator.close());return {locator,trace,dir};
++}
++test('coordinate search enumerates native names even when original name does not match',async t=>{
++ const {locator,trace}=await setup(t);const result=await locator.repair({url:url('中文測試店'),country:'TH'});
++ assert.equal(result.status,'pending');assert.equal(trace.find(x=>x.stage==='coordinate-first').candidates[0].name,sample.name);
++ assert.equal(trace.find(x=>x.stage==='coordinate-local-language').status,'provider-not-configured');
++});
++test('mock translator is invoked in Thai during monitor retry; without civic evidence it stays pending',async t=>{
++ let called=0;const {locator,trace,dir}=await setup(t,[sample],{translateNames:async ({language})=>{called++;assert.equal(language,'th');return [sample.name]}});
++ let now=0;const monitor=createLocationMonitor(join(dir,'jobs.sqlite'),{initial:locator.locate,repair:locator.repair,now:()=>now,delays:[1]});t.after(()=>monitor.close());
++ const request={url:url('中文測試店'),country:'TH'};assert.equal((await monitor.locate(request)).status,'pending');now=2;await monitor.run();assert.equal(called,1);assert.equal((await monitor.locate(request)).status,'pending');assert.deepEqual(trace.find(x=>x.stage==='coordinate-local-language').matched,[sample.id]);
++});
++test('translation plus URL-linked publisher address locates open record, not input coordinates',async t=>{
++ const dir=await mkdtemp(join(tmpdir(),'voyage-evidence-'));t.after(()=>rm(dir,{recursive:true,force:true}));const file=join(dir,'official.json');await writeFile(file,JSON.stringify([{country:'TH',identity:'fixture1234',address:sample.address,sourceUrl:'https://example.org/fixture'}]));
++ const {locator}=await setup(t,[sample],{officialEvidencePath:file,translateNames:async()=>[sample.name]});const result=await locator.repair({url:url('中文測試店'),country:'TH'});assert.equal(result.status,'located');assert.equal(result.place.lat,sample.lat);
++});
++test('translated match with conflicting civic address is not accepted',async t=>{
++ const {locator}=await setup(t,[sample],{translateNames:async()=>[sample.name]});assert.equal((await locator.repair({url:url('中文測試店'),country:'TH',address:'99 Sample Road'})).status,'pending');
++});
++test('coordinate-first Overture index works independently of name index',async t=>{
++ const dir=await mkdtemp(join(tmpdir(),'voyage-spatial-'));t.after(()=>rm(dir,{recursive:true,force:true}));const path=join(dir,'index.sqlite');const db=new DatabaseSync(path);db.exec('CREATE TABLE places(id TEXT,country TEXT,wire TEXT); CREATE TABLE aliases(country TEXT,key TEXT,id TEXT); CREATE TABLE meta(key TEXT,value TEXT); CREATE TABLE place_spatial(id TEXT,lat REAL,lon REAL);');db.prepare('INSERT INTO places VALUES(?,?,?)').run(sample.id,'TH',JSON.stringify({...sample,category:'restaurant',sources:[['fixture','CC0-1.0']]}));db.prepare('INSERT INTO place_spatial VALUES(?,?,?)').run(sample.id,sample.lat,sample.lon);db.close();const trace=[];const locator=createCollectionLocator(path,{onQuery:x=>trace.push(x),fetcher:async()=>{throw Error('offline fixture')}});t.after(()=>locator.close());const result=await locator.locate({url:url(sample.name),country:'TH'});assert.equal(result.status,'located');assert.equal(result.place.source,'Overture Places');assert.equal(trace[0].stage,'coordinate-first');
++});

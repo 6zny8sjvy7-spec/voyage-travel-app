@@ -1,0 +1,108 @@
+name: VOYAGE five live add-to-map end-to-end QA
+on:
+  push:
+    branches: [qa/20261130-live-collection-map]
+    paths: ['.github/workflows/qa-live-collection-e2e.yml','qa-live-map/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  five-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QA_DIR: /tmp/voyage-live-e2e
+      VOYAGE_QA_PORT: '8173'
+      VOYAGE_QA_REPAIR_MS: '1000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Apply original patches with exact blob checks
+        run: |
+          mkdir -p "$QA_DIR/evidence"
+          test "$(git hash-object qa-live-map/complete.patch)" = 9a85ae05323babe34cc72df5d7500b9d63c8e330
+          test "$(git hash-object qa-live-map/coordinate-first.patch)" = 8bf0fd0d159585bf7052c029533366b078de3ea4
+          git apply --check qa-live-map/complete.patch
+          git apply qa-live-map/complete.patch
+          git apply --check qa-live-map/coordinate-first.patch
+          git apply qa-live-map/coordinate-first.patch
+          echo 'Both exact original patches applied'
+      - name: Isolated runner dependencies only
+        run: |
+          npm install --prefix "$QA_DIR/npm" --no-save playwright-core@1.51.1 maplibre-gl@4.7.1
+          ln -s "$QA_DIR/npm/node_modules" node_modules
+          node "$QA_DIR/npm/node_modules/playwright-core/cli.js" install chromium
+          mkdir -p "$QA_DIR/maplibre"
+          cp "$QA_DIR/npm/node_modules/maplibre-gl/dist/maplibre-gl.js" "$QA_DIR/maplibre/maplibre.js"
+          cp "$QA_DIR/npm/node_modules/maplibre-gl/dist/maplibre-gl.css" "$QA_DIR/maplibre/maplibre.css"
+      - name: Open source data restricted to central Bangkok
+        run: |
+          set +e
+          python -m pip install --quiet osmium shapely duckdb overturemaps==2.1.1 >"$QA_DIR/evidence/data-install.log" 2>&1
+          printf 'data dependency exit=%s\n' "$?" | tee "$QA_DIR/evidence/source-status.txt"
+          curl -fsS --max-time 75 --data-urlencode 'data=[out:xml][timeout:55];(nwr["name"](13.695,100.49,13.765,100.55);way["building"]["addr:housenumber"](13.695,100.49,13.765,100.55););(._;>;);out body;' 'https://overpass-api.de/api/interpreter' -o "$QA_DIR/area.osm"
+          osm_exit=$?
+          if [ "$osm_exit" = 0 ]; then
+            python ops/maps/import-osm-places.py TH "$QA_DIR/area.osm" "$QA_DIR/osm.json" --areas
+            osm_exit=$?
+          fi
+          printf 'OSM regional import exit=%s\n' "$osm_exit" | tee -a "$QA_DIR/evidence/source-status.txt"
+          if [ "$osm_exit" != 0 ]; then rm -f "$QA_DIR/osm.json"; fi
+          timeout 240 overturemaps download --bbox=100.49,13.695,100.55,13.765 -f geoparquet --type=place -o "$QA_DIR/overture.parquet"
+          overture_exit=$?
+          if [ "$overture_exit" = 0 ]; then
+            python ops/maps/build-place-index.py --parquet-glob "$QA_DIR/overture.parquet" --output "$QA_DIR/overture.sqlite"
+            overture_exit=$?
+          fi
+          printf 'Overture regional import exit=%s\n' "$overture_exit" | tee -a "$QA_DIR/evidence/source-status.txt"
+          if [ "$overture_exit" != 0 ]; then rm -f "$QA_DIR/overture.sqlite"; fi
+          exit 0
+      - name: Real offline Chinese to English to Thai translator
+        run: |
+          set +e
+          python -m pip install --quiet argostranslate >"$QA_DIR/evidence/translation-install.log" 2>&1
+          translate_exit=$?
+          if [ "$translate_exit" = 0 ]; then
+            timeout 240 python qa-live-map/translate.py --install >>"$QA_DIR/evidence/translation-install.log" 2>&1
+            translate_exit=$?
+          fi
+          printf 'Argos translation installation exit=%s\n' "$translate_exit" | tee -a "$QA_DIR/evidence/source-status.txt"
+          if [ "$translate_exit" = 0 ]; then touch "$QA_DIR/translate-ready"; fi
+          exit 0
+      - name: Actual original app - add five fresh collections and inspect each pin
+        run: |
+          export VOYAGE_LOCATION_DB="$QA_DIR/location.sqlite"
+          export VOYAGE_QA_LOCATION_TRACE="$QA_DIR/private-trace.jsonl"
+          export VOYAGE_MAPLIBRE_DIR="$QA_DIR/maplibre"
+          export VOYAGE_QA_INPUT="$QA_DIR/synthetic.json"
+          export VOYAGE_QA_ARTIFACTS="$QA_DIR/evidence"
+          export VOYAGE_QA_FINAL_FIVE="$QA_DIR/five.json"
+          if [ -f "$QA_DIR/osm.json" ]; then export VOYAGE_OSM_POIS="$QA_DIR/osm.json"; fi
+          if [ -f "$QA_DIR/overture.sqlite" ]; then export VOYAGE_PLACE_INDEX="$QA_DIR/overture.sqlite"; fi
+          node qa-live-map/prepare.mjs
+          node ops/maps/isolated-server.mjs >"$QA_DIR/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS 'http://127.0.0.1:8173/voyage-travel-app/' -o /dev/null; then break; fi
+            sleep 1
+          done
+          set +e
+          node ops/maps/live-five-browser.mjs chromium --final-five
+          result=$?
+          if [ "$result" != 0 ]; then echo "Browser QA exit=$result"; tail -20 "$QA_DIR/server.log"; fi
+          exit "$result"
+      - name: Preserve sanitized public QA results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voyage-live-five-e2e
+          path: /tmp/voyage-live-e2e/evidence/
+          retention-days: 3

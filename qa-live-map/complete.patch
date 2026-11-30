@@ -1,0 +1,3353 @@
+diff --git a/index.html b/index.html
+index 12cda1a..630f4d4 100644
+--- a/index.html
++++ b/index.html
+@@ -1070,6 +1070,7 @@ function visibleDays(){const total=trip().days.length,start=Math.floor(day/7)*7;
+ function bounds(indices){let earliest=7*60,latest=21*60;for(const i of indices)for(const x of trip().days[i]||[]){const time=timeInfo(x);earliest=Math.min(earliest,time.start);latest=Math.max(latest,time.start+time.duration)}earliest=Math.max(0,Math.floor((earliest-30)/60)*60);latest=Math.min(2880,Math.ceil((latest+40)/60)*60);return{first:earliest,last:Math.max(latest,earliest+360),height:(Math.max(latest,earliest+360)-earliest)*pxPerMin}}
+ function makeRuler(b){const r=E("div",{class:"v3-ruler"});for(let t=b.first;t<=b.last;t+=60){r.append(E("span",{class:"v3-hour",text:formatMinutes(t).replace("（隔日）","")}));}return r}
+ function createEvent(x,dayIndex,b,single=false){const t=timeInfo(x),kind=category(x),y=Math.max(0,(t.start-b.first)*pxPerMin),h=Math.max(28,t.duration*pxPerMin-3),card=E("article",{class:"v3-schedule-event v3-kind-"+kind+(selected.event===x&&selected.day===dayIndex?" is-selected":""),tabindex:"0",role:"button","aria-label":x.name+"，"+formatMinutes(t.start)+" 至 "+(t.actual?formatMinutes(t.start+t.duration):"未設定結束時間")+"，點選在下方地圖顯示"});
++if(x.id)card.dataset.eventId=x.id;
+ card.style.top=y+"px";card.style.height=h+"px";
+ const ticketText=x.type==="flight"&&x.ticketDepartTime&&x.ticketArriveTime?((x.ticketDepartDate||"")+" "+x.ticketDepartTime+"（出發地） → "+(x.ticketArriveDate||"")+" "+x.ticketArriveTime+"（抵達地） · "+(x.flightMinutes||t.duration)+" 分鐘"):"";
+ const time=E("div",{class:"v3-event-time",text:ticketText||((t.hasStart?formatMinutes(t.start):"開始時間未設定")+"–"+(t.actual&&t.hasStart?formatMinutes(t.start+t.duration):"結束時間未定")+" · "+(t.actual?t.duration+" 分":"停留分鐘未設定"))});
+@@ -1077,7 +1078,7 @@ card.append(time,E("strong",{class:"v3-event-name",text:x.name}));
+ if(kind==="transport"){card.append(E("small",{class:"v3-event-detail",text:routeText(x)||"交通時間"}));}
+ else if(x.notes&&h>80){card.append(E("small",{class:"v3-event-detail",text:x.notes.slice(0,90)}))}
+ if(!t.actual)card.append(E("small",{class:"v3-duration-warning",text:"請設定停留分鐘（目前僅為排版占位）"}));
+-let timer=null;const locate=()=>{selected.event=x;selected.day=dayIndex;if(day!==dayIndex){day=dayIndex;render()}focusPlace(x,{scroll:true})};const edit=()=>{if(timer){clearTimeout(timer);timer=null}day=dayIndex;const index=trip().days[dayIndex].indexOf(x);if(index>=0){const flight=x.type==="flight"&&x.linkedDocumentId?trip().documents?.find(d=>d.id===x.linkedDocumentId):null;if(flight&&window.VoyageBookingV4?.editFlight)window.VoyageBookingV4.editFlight(flight);else U.eventEditor(index,false)}};let lastTap=0;card.onclick=ev=>{const now=Date.now();if(ev.detail>1||(lastTap&&now-lastTap<380)){ev.preventDefault();lastTap=0;edit();return}lastTap=now;if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;lastTap=0;locate()},390)};card.ondblclick=ev=>{ev.preventDefault();ev.stopPropagation();if(lastTap)edit()};card.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();if(ev.shiftKey)edit();else locate()}};card.title="點一下定位下方地圖，點兩下編輯";return card}
++let timer=null;const locate=()=>{selected.event=x;selected.day=dayIndex;if(day!==dayIndex){day=dayIndex;render()}if(!window.VoyageCollectionMap?.focusEvent(x.id))focusPlace(x,{scroll:true})};const edit=()=>{if(timer){clearTimeout(timer);timer=null}day=dayIndex;const index=trip().days[dayIndex].indexOf(x);if(index>=0){const flight=x.type==="flight"&&x.linkedDocumentId?trip().documents?.find(d=>d.id===x.linkedDocumentId):null;if(flight&&window.VoyageBookingV4?.editFlight)window.VoyageBookingV4.editFlight(flight);else U.eventEditor(index,false)}};let lastTap=0;card.onclick=ev=>{const now=Date.now();if(ev.detail>1||(lastTap&&now-lastTap<380)){ev.preventDefault();lastTap=0;edit();return}lastTap=now;if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;lastTap=0;locate()},390)};card.ondblclick=ev=>{ev.preventDefault();ev.stopPropagation();if(lastTap)edit()};card.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();if(ev.shiftKey)edit();else locate()}};card.title="點一下定位下方地圖，點兩下編輯";return card}
+ function drawGrid(indices,single){const b=bounds(indices),container=E("div",{class:"v3-grid-viewport"}),inner=E("div",{class:"v3-calendar-grid"}),ruler=makeRuler(b);
+ container.append(ruler,inner);
+ for(const i of indices){const col=E("section",{class:"v3-time-column"+(i===day?" active-day":""),"data-day":String(i)}),header=E("button",{class:"v3-column-heading",text:"第 "+(i+1)+" 天"+(trip().startDate?" · "+D.dayISO(trip().startDate,i).slice(5)+" "+new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(D.dayISO(trip().startDate,i)+"T12:00:00Z")):"")});header.onclick=()=>{day=i;selected.day=i;render();syncView()};col.append(header);
+@@ -1262,14 +1263,15 @@ field("vFoodAddress","地址或區域","text","",{full:true}),
+ field("vFoodCost","預估金額（目的地幣別）","number","0",{min:0,step:"0.01"}),
+ field("vFoodNotes","想吃的品項、排隊及營業提醒","textarea","",{full:true}),
+ field("vFoodURL","地圖／官方網址（HTTPS，選填）","url","",{full:true})
+-],()=>{const name=get("vFoodName"),url=get("vFoodURL"),cost=D.amount(get("vFoodCost"));if(!name||cost===null)throw Error("請輸入名稱與有效預算");if(url&&!/^https:\/\//i.test(url))throw Error("網址必須是 HTTPS");t.foodWishlist.push({id:D.uid(),name,kind:get("vFoodKind"),address:get("vFoodAddress"),cost,notes:get("vFoodNotes"),url,visited:false});return true})},"primary")]));
+-for(const x of t.foodWishlist){const card=E("div",{class:"v3-food-row"}),main=E("div",{class:"v1-item-main"});main.append(E("strong",{text:(x.visited?"✓ ":"")+x.name}),E("div",{class:"v1-sub",text:[({restaurant:"餐廳",street:"小吃",dessert:"甜點",coffee:"咖啡",market:"市場",dish:"料理"}[x.kind]||"美食"),x.address,x.cost?D.money(x.cost,t.currency):"",x.notes].filter(Boolean).join(" · ")}));card.append(main);
++],()=>{const name=get("vFoodName"),url=get("vFoodURL"),cost=D.amount(get("vFoodCost"));if(!name||cost===null)throw Error("請輸入名稱與有效預算");if(url&&!/^https:\/\//i.test(url))throw Error("網址必須是 HTTPS");t.foodWishlist.push({id:D.uid(),name,kind:get("vFoodKind"),address:get("vFoodAddress"),cost,notes:document.getElementById("vFoodNotes").value,url,visited:false});return true})},"primary")]));
++for(const x of t.foodWishlist){const card=E("div",{class:"v3-food-row"}),main=E("div",{class:"v1-item-main"});main.append(E("strong",{text:(x.visited?"✓ ":"")+x.name}),E("div",{class:"v1-sub",text:[({restaurant:"餐廳",street:"小吃",dessert:"甜點",coffee:"咖啡",market:"市場",dish:"料理"}[x.kind]||"美食"),x.address,x.cost?D.money(x.cost,t.currency):"",x.notes].filter(Boolean).join(" · ")}));if(x.url){try{const original=new URL(x.url);if(original.protocol==="https:"&&!original.username&&!original.password)main.append(E("a",{href:original.href,target:"_blank",rel:"noopener noreferrer",text:"查看原始連結"}))}catch{}}
++card.append(main);
+ card.append(E("div",{class:"v1-actions"},[button("編輯",()=>editFoodWishlist(t,x.id)),button("📅 安排到行程",()=>{const choices=t.days.map((_,i)=>[String(i),"第 "+(i+1)+" 天"+(t.startDate?" · "+D.dayISO(t.startDate,i):"")]);openDialog("把「"+x.name+"」排入行程",[
+ field("vFoodDay","哪一天","select",String(day),{options:choices}),
+ field("vFoodTime","用餐開始時間","time","12:00"),
+ field("vFoodMinutes","用餐分鐘","number","60",{min:1}),
+ field("vFoodRemark","安排備註","textarea",x.notes||"",{full:true})
+-],()=>{const d=+get("vFoodDay"),time=get("vFoodTime"),duration=+get("vFoodMinutes");if(!Number.isInteger(d)||!t.days[d]||!D.validTime(time)||!Number.isInteger(duration)||duration<1||duration>1440)throw Error("請填入合法日期、時間與分鐘");const entry={id:D.uid(),type:"food",name:x.name,time,duration,notes:[x.address,get("vFoodRemark")].filter(Boolean).join(" · "),cost:x.cost||0,url:x.url};const conflicts=D.conflicts([...t.days[d],entry]);if(conflicts.length&&!confirm("與現有活動時間重疊，仍要加入嗎？"))return false;t.days[d].push(entry);day=d;return true})}),button(x.visited?"標記未吃":"✓ 已吃過",()=>{x.visited=!x.visited;save();render()}),button("移除收藏",()=>{if(!confirm("移除「"+x.name+"」收藏？已排入行程的紀錄會保留。"))return;if(t.cloudId&&!window.VoyageDeleteIntent?.record(t,[{collection:"foodWishlist",item:x}]))return;t.foodWishlist=t.foodWishlist.filter(v=>v.id!==x.id);save();render()})]));box.append(card)}
++],()=>{const d=+get("vFoodDay"),time=get("vFoodTime"),duration=+get("vFoodMinutes");if(!Number.isInteger(d)||!t.days[d]||!D.validTime(time)||!Number.isInteger(duration)||duration<1||duration>1440)throw Error("請填入合法日期、時間與分鐘");const entry={id:D.uid(),type:"food",name:x.name,time,duration,notes:[x.address,get("vFoodRemark")].filter(Boolean).join(" · "),cost:x.cost||0,url:x.url,sourceCollection:"foodWishlist",sourceItemId:x.id,address:x.address||""};const conflicts=D.conflicts([...t.days[d],entry]);if(conflicts.length&&!confirm("與現有活動時間重疊，仍要加入嗎？"))return false;t.days[d].push(entry);day=d;return true})}),button(x.visited?"標記未吃":"✓ 已吃過",()=>{x.visited=!x.visited;save();render()}),button("移除收藏",()=>{if(!confirm("移除「"+x.name+"」收藏？已排入行程的紀錄會保留。"))return;if(t.cloudId&&!window.VoyageDeleteIntent?.record(t,[{collection:"foodWishlist",item:x}]))return;t.foodWishlist=t.foodWishlist.filter(v=>v.id!==x.id);save();render()})]));box.append(card)}
+ if(!t.foodWishlist.length)box.append(E("div",{class:"v1-notice",text:"還沒有想吃的食物。先收藏一間烤肉店、咖啡店或街頭小吃，再安排用餐時間。"}));
+ };
+ const originalWishlist=pages.wishlist;
+@@ -1369,6 +1371,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
+ <script src="./voyage-bangkok-bus-v1.js?v=20261128-bus9"></script>
+ <script src="./voyage-saved-map-links-v1.js"></script>
+ <script src="./voyage-friends-v1.js?v=20261128-identity-safe2"></script>
++<script src="./voyage-collection-map.js"></script>
+ <script id="voyage-offline-readiness">
+ (()=>{"use strict";
+ const U=window.VoyageUI;if(!U)return;
+diff --git a/ops/maps/README.md b/ops/maps/README.md
+new file mode 100644
+index 0000000..52f1fce
+--- /dev/null
++++ b/ops/maps/README.md
+@@ -0,0 +1,88 @@
++# VOYAGE 收藏定位隔離接續
++
++基準 main：`d106a82ec90e6f0a6818206bf6218c6f1c4626a0`，正式版本 `20261129-food-edit2`。這是可套用的隔離補丁。根頁只有取得相同來源的定位端點設定才會啟用地圖。正式伺服器未變更。
++
++## 檔案與資料流
++
++| 檔案 | 功能 |
++|---|---|
++| `index.html` | 保持原美食與每日行程入口／儲存，保留美食原連結。安排進每日行程時紀錄原收藏 ID 與當時網址。 |
++| `v2-review-20261112/voyage-ideas-v1.js` | 保留新增、編輯、刪除及安排功能。即時從當前日程算已安排次數。舊計數不刪除。 |
++| `voyage-collection-map.js/.css` | 三頁共用地圖、GPS、距離、群組、詳細資訊、原地點連結、待定位狀態。結果只套用到當前網址／國家／地址，未寫回旅行資料。 |
++| `ops/maps/collection-location.mjs` | 限定 HTTPS 網域與路徑的短址解析；對開放資料比對別名及地址、拒絕歧義或衝突座標。與靜態前端分離。 |
++| `ops/maps/wikidata-landmark.mjs` | 可選補充來源。以多語名稱、國家、實體類型、單一地球座標和 Google URL 的目的地一致性核對，地址採獨立 P6375，座標使用 Wikidata CC0。 |
++| `ops/maps/verify-mall-evidence.py` | 可選的隔離商場證據匯入。驗證官網 JSON-LD、Wikidata P856 官網網域、P17 國家、P31 類別及 P625 座標，座標採 Wikidata CC0。審核者需在匯入前確認官網來源。 |
++| `ops/maps/build-place-index.py` | 從公開 Overture GeoParquet 匯入 SQLite 索引，逐項過濾許可授權、資料品質與區域，不包含固定收藏對照表。 |
++| `ops/maps/isolated-server.mjs` | 只在 127.0.0.1 執行的測試 HTTP 服務和 CAS 共編測試端。共編沿原前端同步端點契約，與正式 Supabase 和 Cloudflare 無連線。禁止拿此測試伺服器部署到公網。 |
++| `browser-qa.mjs` | Playwright 以既有頁面開表單／儲存，兩份獨立瀏覽器狀態，在隔離 API 服務內測修改、刪除、同時新增、離線恢復。 |
++| `qa-new-places.json` | 20 筆額外表單測試，含 2 筆從公開官方頁取得的短址、18 個具名 Maps 長址。這些長址沒有已驗證的 Google Place ID，不能等同 18 筆官方分享網址。 |
++| `check-collections.mjs` | 唯讀快照的逐筆服務測試。快照由私有 SQL SELECT 另行提供，不包含在補丁。 |
++
++## 重現
++
++1. 在空的工作樹確認基準，再用 `git apply --check VOYAGE-Geo-Autolocation.patch` 驗證；只在隔離副本套用。
++2. Python 安裝 `duckdb`。執行 `python ops/maps/build-place-index.py --output /private/voyage-places.sqlite`。目前範圍是曼谷／大城、首爾、東京／大阪、台北／台中／高雄周邊，非全國資料。大區域下載和索引需足夠暫存、頻寬和記憶體。可改用具相同 schema 的經授權 Overture 匯出建立索引。
++3. Node.js 24，選用 Playwright Chromium／WebKit。MapLibre GL JS 4.7.1 的官方 `maplibre-gl.js`／`maplibre-gl.css` 以 `maplibre.js`／`maplibre.css` 讀自 `VOYAGE_MAPLIBRE_DIR`。設定 `VOYAGE_LOCATION_DB`、`VOYAGE_QA_PORT` 與定位資料來源 後執行 `node ops/maps/isolated-server.mjs`，開 `http://127.0.0.1:8173/voyage-travel-app/`。不對外曝光連接埠。可選擇設定包含聯絡方式的 `VOYAGE_WIKIDATA_USER_AGENT` 啟用 Wikidata。固定官方 host 與 GET 請求、不用 key、每 1.25 秒最多開一請求，使用量與服務政策仍須確認。對用途有疑問時維持關閉。
++4. 在同一個私人執行環境設定 `VOYAGE_QA_INPUT`（最新唯讀快照 JSON）、`VOYAGE_QA_ARTIFACTS`、`VOYAGE_CHROMIUM` 和 `VOYAGE_WEBKIT`，執行 `node ops/maps/browser-qa.mjs chromium` 或 `webkit`。另加 `--existing` 測資料副本、`--races` 測遲到回應、`--daily` 測加入及刪除日程。測試阻斷所有未列入地圖資源白名單的外部瀏覽器請求，原正式 Supabase 路徑改指向本機隔離 HTTP。瀏覽器真圖資由執行環境完成 TLS 驗證後傳遞原回應；無假圖磚。
++
++## 安全與上線門檻
++
++商場來源可用 `python ops/maps/verify-mall-evidence.py OFFICIAL_HTML WIKIDATA_ENTITY_JSON VENUES_JSON` 建立，並透過 `VOYAGE_VERIFIED_VENUES` 開啟。比對要求國家、商場別名、完整門牌及郵遞區號一致，沒有使用收藏 ID 或短址對照表。商場點位只代表商場。用於比對的 Google 網址名稱與地址是否可以成為正式自動比對輸入，仍需確認，這個匯入來源預設未啟用。測試可用 `VOYAGE_QA_SHARES` 指定從獨立發布者取得的 `[國別, 名稱, 原始分享網址, 發布頁]` JSON 陣列。
++
++- 既有正式旅行 schema、RLS、會員、密碼、備援和監控完全沒有執行變更。定位結果未寫入旅行內容，測試用 SQLite、快照及影像在隔離環境。共編紀錄只由目前的 App 儲存和版本檢查流程同步。
++- 正式版若要保存可重用位置，建議保留只含公開 POI 的結果快取，欄位包括來源 ID、版本、授權、地址、精度及重新檢查時間；與旅行關聯只需要國家／網址指紋和既有收藏 ID。定位回應以目前來源 URL 驗證，同時不得讓位置服務有變更或重建收藏的權限。首次可從無 schema 變更的唯讀側表試驗。
++- 正式端點須沿用驗證與旅程成員權限，設固定出口、HTML 不轉送、每裝置與每旅程限流、重試與監控。路徑白名單逐跳審查，只允許向 Google 官方短鏈發出請求；其他轉址類型不走通用代理。需要實測正式部署的 DNS、私有位址拒絕、租戶隔離、端點認證及快取失效。測試伺服器本身是回環位址、固定端口、同來源、防過大 body、每來源速率，沒有正式登入程式。
++- 網址變更或刪除不能透過遲到的結果還原舊收藏。本次結果存於短址範圍快取，只在渲染時讀當前 URL。不把回應塞回旅行 payload。舊日程繼續採用加入當下的 URL 及來源 ID，移除日程走原操作，不回頭刪收藏。
++- 正式發布前須以真實獨立隔離資料庫驗證原有 RLS、CAS 重試、多裝置及離線重連。確認合法位置來源和四國盲測全數達標，經使用者授權後再走部署。若需要回復，先停用定位端點旗標、恢復原地圖與清單，原有旅行資料維持現狀。無需以舊備份覆蓋資料。
++- 本輪未更改正式 Service Worker。離線既有行程維持原 app 行為，定位快取在同頁記憶體可用。驗收 iPhone Safari 前，保留離線冷啟動、持久位置快取、前景／背景及瀏覽器網路信任的實機測試。圖磚不能任意預抓或放進旅行資料庫。
++
++## 授權與容量（2026-11-29）
++
++OpenFreeMap 公共底圖免 key 免卡並無承諾 SLA，歸屬保留 OpenFreeMap／OpenMapTiles／OpenStreetMap。OSM 標準圖磚只用於允許的正常互動，無離線圖磚批次。公共 Nominatim 不適合作集中的例行查詢服務。Overture 部分 Places 來源使用 CDLA Permissive 2.0／Apache 2.0；回應保留實際來源和授權，正式分發需遵循來源條款與 NOTICE。Google 轉址與使用者提供的原始連結只作目的地辨識。Google 網址有明確座標時，座標只在記憶體用於拒絕不一致的開放點位，從未以 Google 座標建圖釘或寫入快取；正式發行仍應核對這項暫時比對的服務條款。最新資料覆蓋、名稱／別名對照、專有 ID 缺乏與分店衝突會造成未定位，禁止採相機中心或商場去替代店家。Google Maps JavaScript 或 Places 的開發 API 需要設定計費，本輪未啟用。
++
++已知用量參照上一輪冷開 Bright 12 個外部請求、約 0.816 MB。10 人每天各 5／10／20 次冷開約為每天 600／1,200／2,400 個請求、約 41／82／163 MB，未含縮放拖曳和快取節省。GPS 計算在裝置上，不觸發新定位服務查詢。現行原型共用 in-flight／TTL 快取，成功七天，同一已開啟頁面不重查，無每次開圖寫庫。正式若 10 人各新增 10 筆不同網址／日，預估每日 100 個首次定位工作，常見一短連結一次上游 redirect，即約 100 個上游請求，重試與多跳另外計算。Cloudflare/Supabase 仍須確認能否容納並更新分區索引，SQLite 原型不能直接當 Edge Function 部署。地圖資料可用區縮小時，收藏、原址與備註仍保留。
++
++- [Google Maps 使用者條款](https://www.google.com/intl/en_US/help/terms_maps/)
++- [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)
++- [Google Maps JavaScript API 計費](https://developers.google.com/maps/documentation/javascript/usage-and-billing)
++- [Wikidata 授權與使用條款](https://www.wikidata.org/wiki/Wikidata:Licensing)
++- [Wikidata API](https://www.wikidata.org/wiki/Wikidata:Data_access)
++- [Overture 各來源授權與歸屬](https://docs.overturemaps.org/attribution/)
++- [OpenFreeMap 條款](https://openfreemap.org/tos/)
++- [OSM 圖磚政策](https://operations.osmfoundation.org/policies/tiles/)
++- [Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/)
++- [teamLab Planets 公開短址來源](https://www.teamlab.art/e/planets/)
++- [ICONSIAM 公開短址來源](https://www.iconsiam.com/en/getting-here)
++
++## 2026-11-30 免費底圖與監控隔離迭代
++
++- `VOYAGE_LOCATION_DB` 是本機定位側表 SQLite 的路徑。已驗證、帶可保存授權的獨立座標保存於側表，且瀏覽器已成功讀取的座標另存於同來源 localStorage。以國家和原網址為鍵；名稱、地址欄文字與備註編輯不會使現有座標失效。改網址只查新鍵，原網址結果保留。清空網站資料或系統儲存回收後，離線端仍可能暫時看不到座標。線上可從側表重取。
++- `VOYAGE_OSM_POIS` 可傳入以系統路徑分隔符串接的獨立區域 JSON。使用 `pip install osmium shapely` 和 `python ops/maps/import-osm-places.py TH thailand.osm.pbf thai-pois.json --areas` 建立。來源 Geofabrik；保留 OpenStreetMap 貢獻者標示、原物件 ID 和 ODbL-1.0。日本可以使用關東或含目標區域的 PBF。完整公開資料不隨補丁分發。
++- 隔離監控只排入已由 Google 原連結確認為地點型的未定位記錄。初次以完整身份和地址對比；監控使用獨立 OSM 名稱／別名，搭配完整表單／目的地地址或明確目的地點位做一致性檢查，沒有以 Google 座標建立圖釘，沒有用相機中心。泰文通用餐飲詞做跨語詞序比對，仍需位置一致。
++- 預設重試間隔 1／5／60 分鐘。成功只更新側表，頁面讀取已修復結果。三次均失敗時寫入單一待通知事件，尚未接正式通知。正式接通知前須驗證活躍收藏與旅程權限，以免通知已移除或已改址的舊連結，並審核 Google 分享網址作一致性訊號的授權。
++- 以現有每日行程順序送已確認的點位給隔離 OSRM 端點，點擊「規劃道路路線」後才查詢。測試用 FOSSGIS 公開汽車服務，遵循一次一查詢與每秒上限；不承諾正式服務可用性，也未實作大眾運輸。失敗不畫直線。
++- `--monitor-road` 測監控導正、共編、隔離定位端點斷線加上重載、Bright 與真實 OSRM。搭配已驗證的歷史快照可用 `VOYAGE_QA_VERIFIED_SNAPSHOT`。只有受控場景使用 `VOYAGE_QA_OUTAGE_URL`。真實待定位場景使用 `VOYAGE_QA_REAL_REPAIR_URL` 指向實際原始短鏈；資料與位置不寫進測試程式。可執行 `node --test ops/maps/location-monitor.test.mjs` 驗證側表重啟及通知門檻。
++
++## 監控重新導正
++
++既有公開地理索引失敗可於更新資料版本後，在隔離副本以
++`VOYAGE_QA_SOURCE_REVISION` 重排一次耗盡的有效地點工作。
++已確認座標原封保留。成功會自隔離待通知清單移除。每個來源版本
++最多重新排程一次，並使用同樣的有限重試。
++
++- Overture 重建可使用
++  `python ops/maps/overture-regional.py --release 2026-11-18.0 --output /private/parquet`，
++  接著 `python ops/maps/build-place-index.py --parquet-glob '/private/parquet/*.parquet' --output /private/places.sqlite`。
++  HTTPS 匯入需 `pyarrow`、`requests`、`duckdb`，逐檔核對 HTTP 位元區間，
++  依 STAC 檔案／Parquet 列群組外框和逐筆區域縮小讀取範圍。
++- `VOYAGE_OSM_POIS` 可用冒號分隔的 Geofabrik 轉換 JSON。以
++  `python ops/maps/import-osm-places.py JP INPUT.pbf OUTPUT.json --areas`
++  建中部和關西索引，核對下載檔的 MD5。其他行政區仍須各自補足來源。
++- `ops/maps/import-official-places.py --help` 可把審核過的官網、政府與觀光
++  公布原始回應轉成證據索引。以 `VOYAGE_OFFICIAL_PLACES` 載入。
++  一般官網僅輸出地址和原頁證據，政府資料須有座標欄位、發布者與授權網址。
++  觀光區的園區位置不能充當指定門口，出租店取車與還車位置分開核對。
++- `VOYAGE_OPEN_LOCALITIES` 可載入 Wikidata CC0 的行政地名別名。
++  以官方完整地址、地段和門牌一致核對跨語言地址，地名資料不拿來建商家圖釘。
++- `node --test ops/maps/location-monitor.test.mjs` 驗證舊座標及版本重試。
++  瀏覽器軌跡 `--monitor-repair` 驗證圖釘兩端同步及原定位斷線再載入。
+diff --git a/ops/maps/browser-qa.mjs b/ops/maps/browser-qa.mjs
+new file mode 100644
+index 0000000..1356fdd
+--- /dev/null
++++ b/ops/maps/browser-qa.mjs
+@@ -0,0 +1,645 @@
++import assert from 'node:assert/strict';
++import {request} from 'node:http';
++import {DatabaseSync} from 'node:sqlite';
++import {readFile,writeFile,mkdir} from 'node:fs/promises';
++import {createRequire} from 'node:module';
++const require = createRequire(import.meta.url);
++const {chromium,webkit}=require('playwright-core');
++
++const origin='http://127.0.0.1:'+(process.env.VOYAGE_QA_PORT||8173);
++const app=origin+'/voyage-travel-app/';
++function local(url,options = {}){
++ return new Promise((resolve,reject)=>{
++  const req=request(url,options,res=>{
++   const chunks=[];
++   res.on('data',part=>chunks.push(part));
++   res.on('end',()=>resolve({status:res.statusCode,json:()=>Promise.resolve(JSON.parse(Buffer.concat(chunks).toString()))}));
++  });
++  req.on('error',reject);
++  req.end(options.body);
++ });
++}
++const mode=process.argv[2]||'chromium';
++const privateData=process.env.VOYAGE_QA_INPUT;
++const artifacts=process.env.VOYAGE_QA_ARTIFACTS;
++const original=JSON.parse(await readFile(privateData,'utf8'))[0];
++const blind=JSON.parse(await readFile(process.env.VOYAGE_QA_SHARES || new URL('qa-new-places.json',import.meta.url),'utf8'));
++const country={
++ TH:['泰國','曼谷',13.7385,100.5590,'Asia/Bangkok'],
++ KR:['韓國','首爾',37.5665,126.9780,'Asia/Seoul'],
++ JP:['日本','東京',35.6762,139.6503,'Asia/Tokyo'],
++ TW:['台灣','台北',25.0375,121.5637,'Asia/Taipei']
++};
++const people=['QA 旅伴 A','QA 旅伴 B'];
++const finalFive=process.argv.includes('--final-five') ? JSON.parse(await readFile(process.env.VOYAGE_QA_FINAL_FIVE,'utf8')) : null;
++const sharedVenue=process.argv.includes('--shared-venue');
++const existingOnly=process.argv.includes('--existing');
++const raceOnly=process.argv.includes('--races');
++const dayOnly=process.argv.includes('--daily');
++const sharesOnly=process.argv.includes('--shares-only');
++const withRoad=process.argv.includes('--monitor-road');
++const monitorOnly=withRoad || process.argv.includes('--monitor-repair');
++const tid='qa-geo-shared', cloud='qa-geo-row';
++const places=Object.entries(country).map(([code,[label,city,lat,lon,tz]])=>({
++ id:code==='TH'?tid:'qa-geo-'+code,name:'隔離驗收 '+city,country:label,city,countryCode:code,tz,lat,lon,
++ days:[[]],people,packing:[],wishlist:[],expenses:[],foodWishlist:[],ideaPlaces:[],settlementPayments:[],documents:[],archived:false,budget:0,currency:'TWD',
++ ...(code==='TH'?{friendsOwnerNickname:people[0]}:{})
++}));
++if(finalFive){
++  places[0].foodWishlist=finalFive.previouslyLocated.filter(row=>row.list==='foods');
++  places[0].ideaPlaces=finalFive.previouslyLocated.filter(row=>row.list==='ideas');
++}
++if(existingOnly) Object.assign(places[0],{foodWishlist:original.food,ideaPlaces:original.ideas});
++if(monitorOnly){
++  places[0].days=[original.food.slice(0,3).map((item,i)=>({id:item.id,name:item.name,
++    mapUrl:item.url,time:`1${i}:00`,type:'place'}))];
++}
++const thumb={width:390,height:844};
++const b=mode==='webkit'?await webkit.launch({executablePath:process.env.VOYAGE_WEBKIT}):
++ await chromium.launch({executablePath:process.env.VOYAGE_CHROMIUM,args:['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
++await mkdir(artifacts,{recursive:true});
++const records={engine:mode,scenarios:[],blind:[],net:{}};
++const bitmap=(name,p)=>p.screenshot({path:artifacts+'/'+mode+'-'+name+'.png'});
++const publicMapAssets=new Set(['tiles.openfreemap.org','tile.openstreetmap.org','a.tile.openstreetmap.org','b.tile.openstreetmap.org','c.tile.openstreetmap.org','unpkg.com']);
++const staticCache=new Map();
++
++const savedFinalPositions={};
++if(finalFive){
++  const db=new DatabaseSync(process.env.VOYAGE_LOCATION_DB,{readOnly:true});
++  const lookup=db.prepare("SELECT result FROM location_jobs WHERE country='TH' AND url=?");
++  for(const row of finalFive.previouslyLocated){
++    const value=lookup.get(row.url);
++    assert.ok(value,row.name);
++    savedFinalPositions['voyage-open-position-v1:'+JSON.stringify(['TH',row.url])]=value.result;
++  }
++  db.close();
++}
++
++async function browserContext(member,initialTrip=tid,geoError=0) {
++  const ctx=await b.newContext({viewport:thumb,isMobile:true,hasTouch:true,serviceWorkers:'block',geolocation:{latitude:13.7385,longitude:100.559}});
++  await ctx.addInitScript(({places,tid,cloud,member,people,initialTrip,geoError,savedFinalPositions})=>{
++    for(const [key,value] of Object.entries(savedFinalPositions))localStorage.setItem(key,value);
++    if(geoError)Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(_,reject){queueMicrotask(()=>reject({code:geoError}));}}});
++    const actor=member?'qa-b':'qa-a', seed=structuredClone(places);
++    seed[0].cloudId=cloud;seed[0].cloudVersion=1;seed[0].friendsOriginalId=tid;
++    if(!sessionStorage.getItem('voyage-qa-seeded')){
++      localStorage.setItem('voyage-v02',JSON.stringify(seed));
++      localStorage.setItem('voyage-v02-active-id',initialTrip);
++      localStorage.setItem('voyage-friends-auth-1',JSON.stringify({access_token:actor,refresh_token:actor,user:{id:actor,user_metadata:{nickname:people[member]}},voyageIdentity:{id:actor,nickname:people[member]},expires_at:Date.now()/1000+36000}));
++      localStorage.setItem('voyage-friends-state-1',JSON.stringify({[cloud]:{version:1,base:places[0],name:people[member]}}));
++      sessionStorage.setItem('voyage-qa-seeded','1');
++    }
++    const native=window.fetch.bind(window);
++    window.fetch=(input,settings)=>{
++      if(typeof input==='string'&&input.startsWith('https://jebxjyxpuxgnmowndhqb.supabase.co/')) {
++        const url=new URL(input);return native(url.pathname+url.search,settings);
++      }
++      return native(input,settings);
++    };
++  },{places,tid,cloud,member,people,initialTrip,geoError,savedFinalPositions});
++  await ctx.route(/^https:\/\//,async route=>{
++    const u=new URL(route.request().url());
++    if(!publicMapAssets.has(u.hostname)) return route.abort();
++    if(u.hostname==='unpkg.com'&&!u.pathname.startsWith('/leaflet@1.9.4/')) return route.abort();
++    if(u.pathname==='/'||u.pathname.endsWith('.png')&&u.hostname==='unpkg.com') return route.abort();
++    try {
++      if(!staticCache.has(u.href)){
++        staticCache.set(u.href,fetch(u,{redirect:'error',signal:AbortSignal.timeout(15000)}).then(async r=>({
++          status:r.status,headers:Object.fromEntries([...r.headers].filter(([k])=>!['content-encoding','content-length','transfer-encoding','set-cookie','connection'].includes(k))),
++          body:Buffer.from(await r.arrayBuffer())
++        })).catch(e=>{staticCache.delete(u.href);throw e;}));
++      }
++      const response=await staticCache.get(u.href);
++      records.net[u.hostname]=(records.net[u.hostname]||0)+1;
++      return route.fulfill(response);
++    }catch{return route.abort();}
++  });
++  const page=await ctx.newPage();
++  page.on('dialog',d=>d.accept());
++  page.on('pageerror',e=>{(records.errors||=[]).push(e.message);});
++  await page.goto(app,{waitUntil:'domcontentloaded',timeout:45000});
++  await page.waitForFunction(()=>typeof window.VoyageUI?.showPage==='function');
++  return {ctx,page};
++}
++const show=(p,n)=>p.evaluate(n=>window.VoyageUI.showPage(n),n);
++const card=(p,name,list='ideas')=>p.locator(list==='ideas'?'#v1Content .ideas-card':'#v1Content .v3-food-row').filter({hasText:name});
++const badge=(p,name,list)=>card(p,name,list).locator('.voyage-location-badge');
++const newItem=async(p,name,url,list='ideas',notes='第一行\n第二行')=>{
++  const forms=list==='ideas'?['新增地點／貼上網址','#vIdeaName','#vIdeaUrl','#vIdeaNotes']:['收藏想吃的','#vFoodName','#vFoodURL','#vFoodNotes'];
++  await p.getByRole('button',{name:new RegExp(forms[0])}).click();
++  await p.locator(forms[1]).fill(name);
++  if(url) await p.locator(forms[2]).fill(url);
++  await p.locator(forms[3]).fill(notes);
++  await p.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++};
++const waitBadge=async (p,name,list,expected)=>{
++  const field=badge(p,name,list);
++  await p.waitForFunction(({selector,name,expected})=>{
++    const card=[...document.querySelectorAll(selector)].find(e=>e.textContent.includes(name));
++    const status=card?.querySelector('[data-location-status]')?.dataset.locationStatus;
++    return !!status&&(expected?status===expected:status!=='loading');
++  },{selector:list==='foods'?'#v1Content .v3-food-row':'#v1Content .ideas-card',name,expected},{timeout:18000});
++  return field.getAttribute('data-location-status');
++};
++const existing=original.food.find(x=>x.name.includes('Lon Lon'));
++const replace=original.food.find(x=>/fran/i.test(x.name));
++let activePage;
++try {
++  const setup=await local(origin+'/qa/seed',{method:'POST',headers:{'Content-Type':'application/json','X-Voyage-QA':'isolated'},body:JSON.stringify({id:cloud,owner:'qa-a',version:1,payload:places[0]})});
++  assert.equal(setup.status,200);
++  const {page:a,ctx:aCtx}=await browserContext(0);
++  activePage=a;
++  const {page:c,ctx:cCtx}=await browserContext(1);
++  if(finalFive) {
++    const pane = page=>page.locator('#v1Content .voyage-collection-map');
++    const data=new DatabaseSync(process.env.VOYAGE_LOCATION_DB,{readOnly:true});
++    const byUrl=data.prepare("SELECT result,attempts,next_attempt FROM location_jobs WHERE country='TH' AND url=?");
++    const result=url=>{
++      const row=byUrl.get(url);
++      return row ? {...JSON.parse(row.result),attempts:row.attempts,final:row.next_attempt===null} : null;
++    };
++    const baseline = new Map();
++    for (const item of finalFive.previouslyLocated) {
++      const record = await result(item.url);
++      assert.equal(record.status,'located',item.name);
++      baseline.set(item.url,record.place);
++    }
++    records.regression=finalFive.previouslyLocated.length;
++    for (const [i,item] of finalFive.five.entries()) {
++      const label='QA 收藏 '+(i+1);
++      await show(a,item.list);await show(c,item.list);
++      const request=a.waitForRequest(req=>req.url().endsWith('/qa/locate')&&req.postDataJSON()?.url===item.url);
++      await newItem(a,label,item.url,item.list);
++      assert.deepEqual((await request).postDataJSON(),{url:item.url,country:'TH',address:''});
++      await waitBadge(a,label,item.list);
++      await waitBadge(c,label,item.list);
++      const expiry=Date.now()+26000;
++      let outcome;
++      do {
++        outcome=await result(item.url);
++        if(outcome?.final||outcome?.status==='located')break;
++        await new Promise(resolve=>setTimeout(resolve,400));
++      } while(Date.now()<expiry);
++      assert.ok(outcome&&outcome.final, label+' resolved to a terminal monitoring result');
++      const actual=await waitBadge(a,label,item.list,outcome.status);
++      const peer=await waitBadge(c,label,item.list,outcome.status);
++      const id=await a.evaluate(({label,list})=>{
++        const rows=window.VoyageUI.current()[list==='foods'?'foodWishlist':'ideaPlaces'];
++        return rows.find(row=>row.name===label).id;
++      },{label,list:item.list});
++      const pin=page=>pane(page).locator('[data-pin~="'+id+'"]');
++      let rendered=false;
++      if(outcome.status==='located'){
++        for(const page of [a,c]){
++          await badge(page,label,item.list).click();
++          await pin(page).click();
++          assert.equal(await pane(page).locator('.voyage-location-detail h4').textContent(),label);
++        }
++        rendered=true;
++      } else {
++        for(const page of [a,c])assert.equal(await pin(page).count(),0);
++      }
++      let originalAddressLink=false;
++      if(rendered){
++        const address=pane(c).locator('.voyage-location-detail .voyage-location-address');
++        assert.equal(await address.getAttribute('href'),new URL(item.url).href);
++        originalAddressLink=true;
++        await bitmap('original-address-'+(i+1),c);
++      }
++      records.blind.push({name:item.name,status:actual,peer,rendered,originalAddressLink,
++        place:outcome.place,reason:outcome.reason,
++        source:outcome.place?.source,attempts:outcome.attempts,final:outcome.final});
++      await writeFile(artifacts+'/'+mode+'-partial.json',JSON.stringify(records,null,2));
++    }
++    records.gps=[];
++    const positions=[{latitude:13.73850,longitude:100.55900},{latitude:13.71870,longitude:100.51410}];
++    const planar=(point,position)=>{
++      const radians=Math.PI/180;
++      return 6371*Math.hypot((point.lat-position.latitude)*radians,
++        (point.lon-position.longitude)*radians*Math.cos((point.lat+position.latitude)*radians/2));
++    };
++    for(const list of ['foods','ideas']){
++      await show(a,list);
++      await pane(a).locator('[data-basemap=bright]').waitFor({timeout:25000});
++      const controls=finalFive.previouslyLocated.filter(row=>row.list===list);
++      for(const row of controls)await waitBadge(a,row.name,list,'located');
++      await aCtx.grantPermissions(['geolocation'],{origin});
++      for(const [index,position] of positions.entries()){
++        await aCtx.setGeolocation({...position,accuracy:6});
++        await pane(a).getByRole('button',{name:'我的位置'}).click();
++        await pane(a).locator('.voyage-location-here').waitFor();
++        const measured=controls.map(row=>({...row,km:planar(baseline.get(row.url),position)})).sort((x,y)=>x.km-y.km);
++        const selected=measured[0];
++        await a.waitForFunction(({name,list,km})=>{
++          const selector=list==='foods'?'#v1Content .v3-food-row':'#v1Content .ideas-card';
++          const row=[...document.querySelectorAll(selector)].find(row=>row.textContent.includes(name));
++          const text=row?.querySelector('.voyage-location-badge')?.textContent || '';
++          return Math.abs(Number(text.match(/[\d.]+(?= 公里)/)?.[0])-km)<0.015;
++        },{name:selected.name,list,km:selected.km});
++        await pane(a).getByRole('button',{name:'全部',exact:true}).click();
++        const me=await pane(a).locator('.voyage-location-here').boundingBox();
++        const map=await pane(a).locator('.maplibregl-map').boundingBox();
++        assert.ok(Math.abs(me.x+me.width/2-map.x-map.width/2)<3);
++        assert.ok(Math.abs(me.y+me.height/2-map.y-map.height/2)<3);
++        const outcomes=[];
++        for(const radius of [1,3,5,Infinity]){
++          await pane(a).locator('[data-radius="'+radius+'"]').click();
++          const expected=measured.filter(row=>row.km<=radius);
++          const rowId=controls.map(row=>row.id);
++          const sorted=await a.evaluate(({ids,list})=>{
++            const rows=[...document.querySelectorAll(list==='foods'?'#v1Content .v3-food-row':'#v1Content .ideas-card')];
++            const source=window.VoyageUI.current()[list==='foods'?'foodWishlist':'ideaPlaces'];
++            return rows.filter(row=>!row.hidden).map(row=>({
++              id:source.find(x=>ids.includes(x.id)&&row.textContent.includes(x.name))?.id,
++              distance:row.querySelector('.voyage-location-badge')?.textContent
++            })).filter(x=>x.id);
++          },{ids:rowId,list});
++          assert.deepEqual(sorted.map(row=>row.id),expected.map(row=>row.id));
++          sorted.forEach((row,i)=>assert.ok(Math.abs(Number(row.distance.match(/[\d.]+(?= 公里)/)?.[0])-expected[i].km)<0.015));
++          const markerIds=await pane(a).locator('[data-pin]').evaluateAll(pins=>pins.flatMap(pin=>pin.dataset.pin.split(' ')));
++          assert.deepEqual(markerIds.filter(id=>rowId.includes(id)).sort(),expected.map(row=>row.id).sort());
++          outcomes.push({radius:Number.isFinite(radius)?radius:'all',count:expected.length});
++        }
++        records.gps.push({list,position,outcomes});
++        await bitmap('gps-'+list+'-'+(index+1),a);
++      }
++    }
++    for(const error of [1,3]){
++      const fresh=await browserContext(0,tid,error);
++      await show(fresh.page,'foods');
++      await pane(fresh.page).getByRole('button',{name:'我的位置'}).click();
++      await pane(fresh.page).getByText(error===1?/定位權限未開啟/:/定位逾時/).waitFor();
++      assert.equal(await pane(fresh.page).locator('.voyage-location-here').count(),0);
++      assert.ok(await card(fresh.page,finalFive.previouslyLocated.find(item=>item.list==='foods').name,'foods').isVisible());
++      await fresh.ctx.close();
++    }
++    for(const [url,point] of baseline)assert.deepEqual(result(url).place,point);
++    const successful=records.blind.findIndex(item=>item.rendered && finalFive.five[records.blind.indexOf(item)].list==='foods');
++    if(successful>=0){
++      const {list}=finalFive.five[successful];
++      const label='QA 收藏 '+(successful+1);
++      const replacement=finalFive.previouslyLocated.find(item=>item.list===list).url;
++      await show(a,list);await show(c,list);
++      await card(a,label,list).getByRole('button',{name:'編輯',exact:true}).click();
++      await a.locator(list==='foods'?'#vFoodEditURL':'#vIdeaUrl').fill(replacement);
++      await a.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++      const id=await c.waitForFunction(({label,replacement,list})=>{
++        const rows=window.VoyageUI.current()[list==='foods'?'foodWishlist':'ideaPlaces'];
++        return rows.find(row=>row.name===label&&row.url===replacement)?.id;
++      },{label,replacement,list}).then(handle=>handle.jsonValue());
++      const renderedPin=page=>pane(page).locator('[data-pin~="'+id+'"]');
++      const oldPointId=finalFive.previouslyLocated.find(item=>item.url===replacement).id;
++      await pane(c).locator('[data-pin~="'+id+'"][data-pin~="'+oldPointId+'"]').waitFor();
++      const cached=await c.evaluate(url=>JSON.parse(localStorage.getItem('voyage-open-position-v1:'+JSON.stringify(['TH',url]))).place,replacement);
++      assert.deepEqual(cached,baseline.get(replacement));
++      await card(c,label,list).getByRole('button',{name:/移除收藏|刪除收藏|刪除/}).click();
++      await card(a,label,list).waitFor({state:'detached'});
++      assert.equal(await renderedPin(a).count(),0);
++      records.scenarios.push('A 改網址後 B 沿用新地點座標，B 刪除後 A 自動移除對應圖釘');
++    }
++    data.close();
++    records.scenarios.push('12 筆舊座標原位保留、五筆新收藏在雙旅伴同步、GPS 雙位置與篩選比對、權限拒絕及逾時');
++  } else if(sharedVenue) {
++    const alias=JSON.parse(await readFile(process.env.VOYAGE_QA_VENUE,'utf8'));
++    for(const list of ['foods','ideas']){
++      const results=[];
++      await show(a,list);await show(c,list);
++      const pane=page=>page.locator('#v1Content .voyage-collection-map');
++      await pane(a).locator('[data-basemap=bright]').waitFor();
++      for(let n=1;n<=5;n++){
++        await newItem(a,'QA 商場店家 '+n,alias.url,list,'備註 '+n);
++        await waitBadge(c,'QA 商場店家 '+n,list,'located');
++      }
++      const grouped=page=>pane(page).getByRole('button',{name:'同位置 5 筆收藏'});
++      await grouped(c).click();
++      const choices=pane(c).locator('.voyage-location-choices');
++      assert.equal(await choices.getByRole('button').count(),5);
++      await bitmap('shared-'+list,c);
++      const ids=(await grouped(c).getAttribute('data-pin')).split(' ');
++      assert.equal(new Set(ids).size,5);
++      for(let n=1;n<=5;n++){
++        await grouped(c).click();
++        await choices.getByRole('button',{name:'QA 商場店家 '+n,exact:true}).click();
++        const detail=pane(c).locator('.voyage-location-detail');
++        assert.equal(await detail.locator('h4').textContent(),'QA 商場店家 '+n);
++        assert.equal(await detail.locator('.voyage-location-notes').textContent(),'備註 '+n);
++        const link=detail.locator('.voyage-location-address');
++        assert.equal(await link.getAttribute('href'),new URL(alias.url).href);
++        if(n===1){
++          let capture;
++          const requested=new Promise(resolve=>{capture=resolve;});
++          await cCtx.route(url=>url.href===new URL(alias.url).href,route=>{
++            capture(route.request().url());
++            return route.fulfill({status:200,body:'QA navigation captured'});
++          });
++          const popup=c.waitForEvent('popup');
++          await link.click();
++          const addressed=await popup;
++          assert.equal(await requested,new URL(alias.url).href);
++          await addressed.close();
++          await bitmap('shared-address-'+list,c);
++        }
++      }
++      await card(a,'QA 商場店家 3',list).getByRole('button',{name:'編輯',exact:true}).click();
++      const edt=a.locator(list==='foods'?'#vFoodEditNotes':'#vIdeaNotes');
++      await edt.fill('旅伴改過的獨立備註');
++      await a.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++      await card(c,'QA 商場店家 3',list).getByText('旅伴改過的獨立備註').waitFor();
++      await c.bringToFront();
++      await card(c,'QA 商場店家 5',list).getByRole('button',{name:/移除收藏|刪除收藏|刪除/}).click();
++      await card(c,'QA 商場店家 5',list).waitFor({state:'detached',timeout:12000});
++      const expires=Date.now()+18000;
++      for(;;) {
++        const snapshot=await local(origin+'/qa/operations').then(r=>r.json());
++        const key=list==='foods'?'foodWishlist':'ideaPlaces';
++        if(!snapshot.row.payload[key].some(item=>item.name==='QA 商場店家 5'))break;
++        assert.ok(Date.now()<expires,'The isolated server retains the deleted item');
++        await new Promise(resolve=>setTimeout(resolve,400));
++      }
++      await a.bringToFront();
++      const four=pane(a).getByRole('button',{name:'同位置 4 筆收藏'});
++      await a.waitForFunction(list=>{
++        const collection=window.VoyageUI.current()[list==='foods'?'foodWishlist':'ideaPlaces'];
++        return !collection.some(item=>item.name==='QA 商場店家 5') &&
++          collection.filter(item=>item.name.startsWith('QA 商場店家 ')).length===4;
++      },list,{timeout:22000});
++      await pane(a).scrollIntoViewIfNeeded();
++      await four.waitFor();
++      const denyLocation=route=>route.abort();
++      await aCtx.route('**/qa/locate',denyLocation);
++      await a.reload({waitUntil:'domcontentloaded'});
++      await a.waitForFunction(()=>typeof window.VoyageUI?.showPage==='function');
++      await show(a,list);
++      await pane(a).scrollIntoViewIfNeeded();
++      await four.waitFor({timeout:22000});
++      await aCtx.unroute('**/qa/locate',denyLocation);
++      assert.equal(new Set((await four.getAttribute('data-pin')).split(' ')).size,4);
++      assert.equal(await card(a,'QA 商場店家 5',list).count(),0);
++      results.push({list,added:5,uniqueIds:ids.length,afterDeleteAndReload:4,addressOpenedOriginal:true});
++      (records.sharedVenue||=[]).push(...results);
++    }
++  } else if(monitorOnly) {
++    const repairUrl=process.env.VOYAGE_QA_REAL_REPAIR_URL||existing.url;
++    await show(a,'ideas');await show(c,'ideas');
++    await newItem(a,'QA 自動導正共編',repairUrl);
++    await waitBadge(a,'QA 自動導正共編','ideas','pending');
++    await waitBadge(a,'QA 自動導正共編','ideas','located');
++    await waitBadge(c,'QA 自動導正共編','ideas','located');
++    for(const p of [a,c]){
++      const pane=p.locator('#v1Content .voyage-collection-map');
++      await pane.locator('[data-basemap=bright]').waitFor({timeout:30000});
++      await badge(p,'QA 自動導正共編').click();
++      await pane.locator('[data-pin]').filter({hasText:'●'}).first().click();
++      assert.equal(await pane.locator('.voyage-location-notes').textContent(),'第一行\n第二行');
++    }
++    await bitmap('monitor-guest',c);
++    records.scenarios.push(process.env.VOYAGE_QA_REAL_REPAIR_URL?
++      '前輪實際待定位地點透過開放資料完成自動導正，兩獨立會話自動出現 Bright 圖釘':
++      '受控來源中斷後，監控取回前輪已驗證的開放座標，兩獨立會話自動出現 Bright 圖釘');
++    const cached=await a.evaluate(url=>localStorage.getItem('voyage-open-position-v1:'+JSON.stringify(['TH',url])),repairUrl);
++    assert.ok(cached);
++    await card(c,'QA 自動導正共編').getByRole('button',{name:'編輯',exact:true}).click();
++    await c.locator('#vIdeaName').fill('QA 座標不變');
++    await c.locator('#vIdeaNotes').fill('僅修改備註');
++    await c.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++    await waitBadge(a,'QA 座標不變','ideas','located');
++    assert.equal(await a.evaluate(url=>localStorage.getItem('voyage-open-position-v1:'+JSON.stringify(['TH',url])),repairUrl),cached);
++    records.scenarios.push('共編修改名稱及備註，已保存的經緯度保持一致');
++    await c.route('**/qa/locate',route=>route.abort());
++    await c.reload({waitUntil:'domcontentloaded'});
++    await c.waitForFunction(()=>typeof window.VoyageUI?.showPage==='function');
++    await show(c,'ideas');
++    await waitBadge(c,'QA 座標不變','ideas','located');
++    records.scenarios.push('定位服務斷線後重新整理，已保存座標仍顯示');
++    if(withRoad){
++      await a.locator('[data-tablink=itinerary]').click();
++      const pane=a.locator('#itinerary .voyage-collection-map');
++      await pane.evaluate(el=>el.scrollIntoView({block:'center'}));
++      await pane.locator('[data-basemap=bright]').waitFor({timeout:30000});
++      const routed=a.waitForResponse(r=>r.url().endsWith('/qa/route'));
++      await pane.getByRole('button',{name:'規劃道路路線'}).click();
++      const result=await (await routed).json();
++      assert.equal(result.status,'routed');
++      assert.equal(result.legs,2);
++      await pane.getByText(/道路順序已連線/).waitFor();
++      records.road={distanceMeters:result.distanceMeters,legs:result.legs,vertices:result.geometry.coordinates.length};
++      await bitmap('real-osrm-road',a);
++      records.scenarios.push('三個原行程點保持順序，畫出真實 OSRM 道路折線');
++    }
++  } else if(dayOnly) {
++    await show(a,'ideas');
++    await newItem(a,'QA 地點加入日程',existing.url);
++    await waitBadge(a,'QA 地點加入日程','ideas','located');
++    await card(a,'QA 地點加入日程').getByRole('button',{name:'加入每日行程'}).click();
++    await a.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++    await card(a,'QA 地點加入日程').locator('.ideas-status').waitFor();
++    await a.locator('[data-tablink=itinerary]').click();
++    const pane=a.locator('#itinerary .voyage-collection-map');
++    await pane.locator('[data-pin]').waitFor({timeout:25000});
++    await a.locator('#itinerary #events .v3-schedule-event .v3-event-name').click();
++    await pane.locator('.voyage-location-detail h4').waitFor({state:'visible',timeout:8000});
++    await pane.locator('[data-pin]').click();
++    assert.equal(await pane.locator('.voyage-location-detail h4').textContent(),'QA 地點加入日程');
++    await bitmap('daily',a);
++    records.scenarios.push('行程名單加入每日行程後，沿用已定位的原地址／URL，在每日地圖可點開');
++    await a.locator('#itinerary #events .v3-schedule-event').filter({hasText:'QA 地點加入日程'}).locator('.v3-event-name').dblclick();
++    await a.locator('#v1DeleteScheduledEvent').click();
++    await show(a,'ideas');
++    await waitBadge(a,'QA 地點加入日程','ideas','located');
++    assert.equal(await card(a,'QA 地點加入日程').locator('.ideas-status').count(),0);
++    records.scenarios.push('以原日程編輯入口刪除事件後，原收藏仍定位，已加入狀態消失');
++    await newItem(a,'QA 同址獨立收藏',existing.url);
++    await waitBadge(a,'QA 同址獨立收藏','ideas','located');
++    await badge(a,'QA 同址獨立收藏','ideas').click();
++    const listPanel=a.locator('#v1Content .voyage-collection-map');
++    await listPanel.locator('[aria-label="同位置 2 筆收藏"]').click();
++    for(const name of ['QA 地點加入日程','QA 同址獨立收藏']){
++      await listPanel.locator('.voyage-location-choices').getByRole('button',{name,exact:true}).click();
++      assert.equal(await listPanel.locator('.voyage-location-detail h4').textContent(),name);
++    }
++    await bitmap('same-position',a);
++    records.scenarios.push('同一真實網址的兩筆收藏可由重疊圖釘分別點選，保留各自的收藏 ID');
++    await show(a,'history');
++    await a.locator('#v1Content .v1-item').filter({hasText:'隔離驗收 東京'}).getByRole('button',{name:'開啟',exact:true}).click();
++    assert.equal(await a.evaluate(()=>window.VoyageUI.current().id),'qa-geo-JP');
++    await show(a,'ideas');
++    assert.equal(await card(a,'QA 地點加入日程').count(),0);
++    assert.equal(await a.locator('#v1Content [data-pin]').count(),0);
++    records.scenarios.push('從歷史旅行開啟日本後，不會帶入泰國收藏或圖釘');
++
++  } else if (raceOnly) {
++    await show(a,'foods');await show(c,'foods');
++    const holdResponse = async (p,url) => {
++      let arrive,finish,complete;
++      const received = new Promise(r=>arrive=r), release = new Promise(r=>finish=r), completed=new Promise(r=>complete=r);
++      const intercept = async route=>{
++        const body=route.request().postDataJSON();
++        if(body?.url!==url) return route.continue();
++        const real=await local(origin+'/qa/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
++        const resolved=await real.json();
++        arrive(resolved);
++        await release;
++        try {await route.fulfill({status:real.status,json:resolved});} finally {complete();}
++      };
++      await p.route('**/qa/locate',intercept);
++      return {received,finish:async()=>{finish();await completed;await p.unroute('**/qa/locate',intercept);}};
++    };
++    const replacement = await local(origin+'/qa/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:replace.url,country:'TH'})}).then(r=>r.json());
++    assert.equal(replacement.status,'located');
++    const hold=await holdResponse(a,existing.url);
++    await newItem(a,'QA 延遲改址',existing.url,'foods');
++    assert.equal((await hold.received).status,'located');
++    await card(a,'QA 延遲改址','foods').getByRole('button',{name:'編輯',exact:true}).click();
++    await a.locator('#vFoodEditURL').fill(replace.url);
++    await a.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++    await waitBadge(a,'QA 延遲改址','foods','located');
++    await hold.finish();
++    await badge(a,'QA 延遲改址','foods').click();
++    assert.equal(await a.locator('#v1Content .voyage-location-detail a').first().getAttribute('href'),replace.url);
++    records.scenarios.push('舊網址真實定位回應延後返回，畫面仍採用新網址');
++    const delayed=new URL(existing.url);
++    delayed.hash='voyage-private-qa';
++    const deletion=await holdResponse(a,delayed.href);
++    await newItem(a,'QA 延遲刪除',delayed.href,'foods');
++    assert.equal((await deletion.received).status,'located');
++    await card(c,'QA 延遲刪除','foods').getByRole('button',{name:'移除收藏',exact:true}).click({timeout:22000});
++    await card(a,'QA 延遲刪除','foods').waitFor({state:'detached',timeout:22000});
++    await deletion.finish();
++    const rows=await local(origin+'/qa/operations').then(r=>r.json());
++    assert.ok(!rows.row.payload.foodWishlist.some(x=>x.name==='QA 延遲刪除'));
++    assert.equal(await card(a,'QA 延遲刪除','foods').count(),0);
++    records.scenarios.push('已刪除收藏沒有因延遲的真實定位回應而重現');
++    records.sync=rows.operations;
++    await bitmap('race',a);
++  } else if(existingOnly) {
++    records.existing=[];
++    for (const [list,items] of [['foods',original.food],['ideas',original.ideas]]) {
++      await show(a,list);
++      for(const item of items) {
++        const status=await waitBadge(a,item.name,list);
++        let marker=false;
++        if(status==='located') {
++          await badge(a,item.name,list).click();
++          const pane=a.locator('#v1Content .voyage-collection-map');
++          const pin=pane.locator('[data-pin~="'+item.id+'"]');
++          await pin.waitFor({timeout:20000});
++          await pin.click();
++          const choices=pane.locator('.voyage-location-choices');
++          if(await choices.isVisible()) await choices.getByRole('button',{name:item.name,exact:true}).click();
++          assert.equal(await pane.locator('.voyage-location-detail h4').textContent(),item.name);
++          if(item.address) assert.ok((await pane.locator('.voyage-location-detail').textContent()).includes(item.address));
++          if(item.notes) assert.equal(await pane.locator('.voyage-location-notes').textContent(),item.notes);
++          marker=true;
++        }
++        records.existing.push({id:item.id,name:item.name,list,status,marker});
++      }
++      await bitmap('existing-'+list,a);
++    }
++  } else if (!sharesOnly) {
++  await show(a,'foods');await show(c,'foods');
++  const report=await local(origin+'/qa/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:existing.url,country:'TH'})}).then(x=>x.json());
++  const second=await local(origin+'/qa/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:replace.url,country:'TH'})}).then(x=>x.json());
++  records.controlLocations=[report,second];
++  await newItem(a,'QA 新增收藏',existing.url,'foods');
++  await waitBadge(a,'QA 新增收藏','foods',report.status);
++  await waitBadge(c,'QA 新增收藏','foods',report.status);
++  records.scenarios.push('A 新增，B 由隔離 CAS 服務收到收藏且狀態一致');
++  if(report.status==='located') {
++    const pane=a.locator('#v1Content .voyage-collection-map');
++    await pane.locator('[data-basemap=bright]').waitFor({timeout:25000});
++    await badge(a,'QA 新增收藏','foods').click();
++    await pane.locator('[data-pin]').first().click();
++    assert.equal(await pane.locator('.voyage-location-notes').textContent(),'第一行\n第二行');
++    await bitmap('new-pin',a);
++    await bitmap('peer-pin',c);
++    records.scenarios.push('A、B 共用定位結果，真實 Bright 圖磚與新增圖釘可點擊');
++    await aCtx.grantPermissions(['geolocation'],{origin});
++    await pane.getByRole('button',{name:'我'+'的位置'}).click();
++    await pane.locator('.voyage-location-here').waitFor({timeout:8000});
++    for(const radius of [1,3,5,Infinity]) await pane.locator('[data-radius="'+radius+'"]').click();
++    await bitmap('gps',a);
++    records.scenarios.push('實際瀏覽器定位及 1／3／5 公里篩選');
++  }
++  await card(a,'QA 新增收藏','foods').getByRole('button',{name:'編輯',exact:true}).click();
++  await a.locator('#vFoodEditURL').fill(replace.url);
++  await a.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
++  await c.waitForFunction(url=>JSON.parse(localStorage.getItem('voyage-v02')).some(t=>t.foodWishlist?.some(x=>x.name==='QA 新增收藏'&&x.url===url)),replace.url,{timeout:20000});
++  await waitBadge(c,'QA 新增收藏','foods',second.status);
++  records.scenarios.push('A 改網址，B 看到新網址和重新定位結果');
++  const del=card(c,'QA 新增收藏','foods').getByRole('button',{name:/^(移除收藏|刪除收藏)$/});
++  await del.click();
++  await card(a,'QA 新增收藏','foods').waitFor({state:'detached',timeout:22000});
++  assert.equal(await a.locator('#v1Content [data-pin]').count(),0);
++  records.scenarios.push('B 刪除，A 自動移除收藏與圖釘');
++
++  await show(a,'ideas');await show(c,'ideas');
++  await Promise.all([newItem(a,'QA 同時 A','https://www.threads.com/'),newItem(c,'QA 同時 B','https://www.youtube.com/')]);
++  for(const p of [a,c]) for(const name of ['QA 同時 A','QA 同時 B']) await waitBadge(p,name,'ideas','non-map');
++  records.scenarios.push('A、B 同時新增，兩筆資料均保留且同步');
++  await cCtx.setOffline(true);
++  await newItem(c,'QA 離線新增','');
++  await waitBadge(c,'QA 離線新增','ideas','missing');
++  assert.equal(await card(a,'QA 離線新增').count(),0);
++  await cCtx.setOffline(false);
++  await waitBadge(a,'QA 離線新增','ideas','missing');
++  records.scenarios.push('B 離線新增仍儲存，恢復後 A 自動收到');
++  records.sync=await local(origin+'/qa/operations').then(r=>r.json()).then(x=>x.operations);
++  }
++
++
++} catch(e) {
++  records.fatal=e.stack;
++  if(sharedVenue){
++    const snapshot=await local(origin+'/qa/operations').then(r=>r.json()).catch(()=>null);
++    records.sharedDiagnostics={operations:snapshot?.operations?.slice(-15),
++      payload:(['foodWishlist','ideaPlaces'].map(key=>[key,snapshot?.row?.payload?.[key]?.map(row=>row.name)]))};
++  }
++  process.exitCode=1;
++} finally {
++ try {
++  if(mode==='chromium' && activePage && !existingOnly && !raceOnly && !dayOnly && !monitorOnly && !finalFive && !sharedVenue){
++    const countryPages=new Map();
++    for(const [code,name,url,publisher] of blind) {
++      const activeId=code==='TH'?tid:'qa-geo-'+code;
++      if(!countryPages.has(code)) countryPages.set(code,(await browserContext(0,activeId)).page);
++      const a=countryPages.get(code);
++      assert.equal(await a.evaluate(()=>window.VoyageUI.current().id),activeId);
++      await show(a,'ideas');
++      const started=performance.now();
++      const appResponse=a.waitForResponse(response=>{
++        if(!response.url().endsWith('/qa/locate')) return false;
++        return response.request().postDataJSON()?.url===url;
++      },{timeout:24000}).then(async response=>({
++        request:response.request().postDataJSON(),http:response.status(),result:await response.json()
++      })).catch(error=>({error:error.message.split('\n')[0]}));
++      await newItem(a,name,url);
++      let status='timeout',reason='browser-wait',marker=false,source=null;
++      try {
++        status=await waitBadge(a,name,'ideas',process.env.VOYAGE_QA_WAIT_REPAIR==='1'?'located':undefined);
++        const located=await local(origin+'/qa/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,country:code})}).then(r=>r.json());
++        reason=located.reason||'';source=located.place?.source||null;
++        if(status==='located') {
++          await badge(a,name).click();
++          const panel=a.locator('#v1Content .voyage-collection-map');
++          await panel.locator('.voyage-location-detail').waitFor({state:'visible'});
++          const pin=panel.locator('[data-pin]').filter({visible:true}).getByText('●',{exact:true});
++          const named=panel.locator('[data-pin]').and(panel.getByRole('button',{name,exact:true}));
++          if(await named.count()===1) await named.click();
++          else await pin.first().click();
++          assert.equal(await panel.locator('.voyage-location-detail h4').textContent(),name);
++          marker=true;
++          await bitmap('blind-pin-'+code,a);
++        }
++      }catch(e){reason+=' '+e.message.split('\n')[0];}
++      const exchange=await appResponse;
++      assert.equal(exchange.request?.country,code,JSON.stringify(exchange));
++      records.blind.push({code,name,url,publisher,status,reason,marker,source,appResponse:exchange,milliseconds:Math.round(performance.now()-started)});
++      await writeFile(artifacts+'/'+mode+'-results.json',JSON.stringify(records,null,2));
++    }
++    if(countryPages.size) await bitmap('blind-collection',[...countryPages.values()].at(-1));
++  }
++ } catch(e) {records.blindFatal=e.stack;}
++  await writeFile(artifacts+'/'+mode+(existingOnly?'-existing':raceOnly?'-races':dayOnly?'-daily':'')+'-results.json',JSON.stringify(records,null,2));
++  await b.close();
++  console.log(JSON.stringify({engine:mode,scenarios:records.scenarios,blind:records.blind.length,fatal:records.fatal,assets:records.net}));
++}
+diff --git a/ops/maps/build-place-index.py b/ops/maps/build-place-index.py
+new file mode 100644
+index 0000000..39eab75
+--- /dev/null
++++ b/ops/maps/build-place-index.py
+@@ -0,0 +1,98 @@
++"""Build a private searchable index from Overture Places GeoParquet."""
++import argparse
++import json
++import os
++import re
++import sqlite3
++import unicodedata
++from pathlib import Path
++
++import duckdb
++
++REGIONS = {
++    'TH': [(13.58, 14.70, 100.36, 100.84)],
++    'KR': [(37.37, 37.72, 126.72, 127.24)],
++    'JP': [(35.42, 35.91, 139.37, 140.04), (34.52, 35.12, 135.32, 135.88), (34.92, 35.33, 136.65, 137.15)],
++    'TW': [(24.88, 25.24, 121.27, 121.73), (24.05, 24.33, 120.47, 120.85), (22.51, 22.83, 120.19, 120.46)],
++}
++LICENSES = {'CDLA-Permissive-2.0', 'Apache-2.0', 'CC0-1.0', 'MIT'}
++
++def key(value):
++    return ''.join(c for c in unicodedata.normalize('NFKD', value).lower() if unicodedata.category(c)[0] in 'LN')
++
++def bilingual_titles(name):
++    # Providers sometimes put equivalent native and Latin titles in one field.
++    pieces = re.split(r'\s+[-–—]\s+', name)
++    if len(pieces) != 2:
++        return []
++    latin = re.compile(r'^[\x20-\x7e]+$')
++    thai = re.compile(r'[\u0e00-\u0e7f]')
++    if latin.fullmatch(pieces[0]) and thai.search(pieces[1]) and not re.search('[A-Za-z]',pieces[1]):
++        return pieces
++    if latin.fullmatch(pieces[1]) and thai.search(pieces[0]) and not re.search('[A-Za-z]',pieces[0]):
++        return pieces
++    return []
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--output', type=Path, required=True)
++    parser.add_argument('--release', default='2026-11-18.0')
++    parser.add_argument('--parquet-glob', help='Read regional HTTPS-extracted Parquet from local disk')
++    args = parser.parse_args()
++    if not args.release.replace('-', '').replace('.', '').isdigit():
++        parser.error('Invalid Overture release')
++    scratch = args.output.with_name(args.output.name + '.building')
++    if args.output.exists() or scratch.exists():
++        parser.error('Choose a fresh output path for the index')
++    country_cases = []
++    for country, regions in REGIONS.items():
++        extent = ' OR '.join(f'(bbox.ymin BETWEEN {a} AND {b} AND bbox.xmin BETWEEN {c} AND {d})' for a,b,c,d in regions)
++        country_cases.append((country, extent))
++    cases = ' '.join(f"WHEN {extent} THEN '{code}'" for code, extent in country_cases)
++    bbox_filter = ' OR '.join(extent for _, extent in country_cases)
++    con = duckdb.connect()
++    con.execute("SET threads=2; SET memory_limit='475MB'; SET preserve_insertion_order=false;")
++    if not args.parquet_glob:
++        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
++    parquet = args.parquet_glob or f"s3://overturemaps-us-west-2/release/{args.release}/theme=places/type=place/*.parquet"
++    query = f"""SELECT id,names,addresses,bbox.ymin,bbox.xmin,basic_category,confidence,sources, CASE {cases} END
++                FROM read_parquet(?) WHERE ({bbox_filter}) AND coalesce(operating_status,'open') NOT IN ('closed','permanently_closed') AND confidence >= 0.45"""
++    db = sqlite3.connect(scratch)
++    db.executescript("""CREATE TABLE places(id TEXT PRIMARY KEY,country TEXT,wire TEXT);
++        CREATE TABLE aliases(country TEXT,key TEXT,id TEXT,PRIMARY KEY(country,key,id)) WITHOUT ROWID;
++        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);""")
++    db.execute("INSERT INTO meta VALUES('release',?)",(args.release,))
++    cur = con.execute(query,[parquet])
++    count = 0
++    while batch := cur.fetchmany(4000):
++        places, aliases = [], []
++        for id,names,addresses,lat,lon,categories,confidence,sources,country in batch:
++            if not names or not names.get('primary') or not sources or any(s.get('license') not in LICENSES for s in sources):
++                continue
++            if addresses and any(a.get('country') and a['country'].upper()!=country for a in addresses):
++                continue
++            primary = names['primary']
++            common = list((names.get('common') or {}).values())
++            rules = [rule.get('value') for rule in names.get('rules') or [] if rule.get('value')]
++            variants = sorted({key(value) for value in [primary, *common, *rules, *bilingual_titles(primary)] if isinstance(value,str) and len(key(value))>=3})
++            if not variants:
++                continue
++            item = dict(id=id, country=country, name=primary, address=(addresses or [{}])[0].get('freeform') or '',
++                        region=(addresses or [{}])[0].get('locality') or '',lat=lat,lon=lon,
++                        category=categories or '',confidence=confidence,
++                        sources=sorted({(s['dataset'],s['license']) for s in sources if s.get('dataset')}))
++            if not item['sources']:
++                continue
++            places.append((id,country,json.dumps(item,ensure_ascii=False,separators=(',',':'))))
++            aliases.extend((country,name,id) for name in variants)
++        db.executemany('INSERT OR IGNORE INTO places VALUES(?,?,?)',places)
++        db.executemany('INSERT OR IGNORE INTO aliases VALUES(?,?,?)',aliases)
++        db.commit()
++        count+=len(places)
++    db.close()
++    os.replace(scratch,args.output)
++    print(f'{count} licensed Overture places indexed',flush=True)
++
++if __name__ == '__main__':
++    main()
+diff --git a/ops/maps/check-collections.mjs b/ops/maps/check-collections.mjs
+new file mode 100644
+index 0000000..350347d
+--- /dev/null
++++ b/ops/maps/check-collections.mjs
+@@ -0,0 +1,15 @@
++import fs from 'node:fs/promises';
++import {createCollectionLocator} from './collection-location.mjs';
++const [input,out]=process.argv.slice(2);
++const [s]=JSON.parse(await fs.readFile(input,'utf8'));
++const resolve=createCollectionLocator(process.env.VOYAGE_PLACE_INDEX);
++const rows=[...s.food.map((r,i)=>['食品',i+1,r]),...s.ideas.map((r,i)=>['行程',i+1,r])];
++const result=[];
++for(const [category,i,r] of rows) {
++  const t=performance.now();
++  const item=await resolve.locate({url:r.url||'',country:'TH',address:r.address||''});
++  result.push({category,i,id:r.id,name:r.name,url:r.url,ms:Math.round(performance.now()-t),...item});
++}
++await fs.writeFile(out,JSON.stringify(result,null,2),{mode:0o600});
++resolve.close();
++console.log(Object.groupBy(result,x=>x.status).located?.length||0,'located of',result.length);
+diff --git a/ops/maps/collection-location.mjs b/ops/maps/collection-location.mjs
+new file mode 100644
+index 0000000..eed61f7
+--- /dev/null
++++ b/ops/maps/collection-location.mjs
+@@ -0,0 +1,431 @@
++import {createBuildingLookup, createVenueLookup, localizedKeys} from './place-evidence.mjs';
++import {DatabaseSync} from 'node:sqlite';
++import {createWikidataLookup} from './wikidata-landmark.mjs';
++import {readFileSync} from 'node:fs';
++import {delimiter} from 'node:path';
++
++const hosts = new Set([
++  'google.com','www.google.com','maps.google.com','www.google.co.th','maps.google.co.th',
++  'www.google.co.jp','maps.google.co.jp','www.google.co.kr','maps.google.co.kr',
++  'www.google.com.tw','maps.google.com.tw'
++]);
++const redirects = new Set([301,302,303,307,308]);
++const supported = new Set(['TH','KR','JP','TW']);
++const regionBounds = {
++  TH:[5.5,20.8,97.25,105.65],
++  KR:[32.9,39,124.3,132.2],
++  JP:[20.3,46,122.8,154.2],
++  TW:[21.8,25.4,118.0,122.2]
++};
++function overlapsCountry(point,country) {
++  const bounds = regionBounds[country];
++  return !point || !bounds || (point.lat>=bounds[0] && point.lat<=bounds[1] &&
++    point.lon>=bounds[2] && point.lon<=bounds[3]);
++}
++const pending = (reason, retryable = false, extra = {}) => ({status:'pending', reason, retryable, ...extra});
++const normalized = value => (value || '').normalize('NFKD').toLowerCase().replaceAll('臺','台').replace(/[^\p{L}\p{N}]/gu,'');
++function thaiFoodIdentity(value) {
++  const text=value.normalize('NFKC').toLowerCase()
++    .replace(/\b(?:kuai|kuay|guay)\s+(?:tiao|tiew|teow)\s+(?:ruea|rua)\b/gu,'boat noodle')
++    .replace(/\bnoodles\b/gu,'noodle');
++  return /\bboat\s+noodle\b/u.test(text)?(text.match(/[\p{L}\p{N}]+/gu)||[]).sort().join(' '):'';
++}
++// Complete Thai dish-name romanizations can vary across sharing and directory services.
++function thaiNoodleContactKey(value) {
++  const text=normalized(value);
++  return text.match(/^(?:kuay|guay|kway|kuai)(?:jab|jub|chap)([a-z]{4,})$/)?.[1] || '';
++}
++const similar = (left,right) => {
++  const a = normalized(left), b = normalized(right);
++  return a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a));
++};
++
++function civicAddress(raw) {
++  const parts = String(raw || '').normalize('NFKC').toLowerCase()
++    .replace(/[–—−]/gu,'-').match(/^(\d+(?:\/\d+)?(?:-\d+)?)\s+([^,]+)/u);
++  if (!parts) return null;
++  const street = parts[2].replace(/\brama (?:1|i)\b/u,'rama i')
++    .replace(/\b(?:roads?|rd|soi|alley|aly|street)\b/gu,' ').trim().replace(/\s+/gu,' ');
++  return {number:parts[1],street};
++}
++
++function addressMatches(left,right,allowAbbreviatedStreet=false) {
++  const a=civicAddress(left), b=civicAddress(right);
++  if (!a || !b || a.number!==b.number) return false;
++  return similar(left,right) || a.street===b.street ||
++    (allowAbbreviatedStreet && (
++      (a.street.length>=8 && b.street.startsWith(a.street+' ')) ||
++      (b.street.length>=8 && a.street.startsWith(b.street+' '))));
++}
++
++function mallName(value) {
++  return normalized(value.replace(/購物中心|購物商場|商業中心|shopping (?:centre|center|mall)/giu,''));
++}
++
++function vettedMallMatches(venues, target, country) {
++  const title=mallName(target.names[1] || target.names[0]);
++  if (title.length<4 || !target.address) return [];
++  const suppliedPostal=target.address.match(/\b\d{5}\b/u)?.[0];
++  return venues.filter(venue=>venue.country===country && venue.place.level==='mall' &&
++    venue.place.source==='Wikidata' && venue.aliases.some(alias=>mallName(alias)===title) &&
++    suppliedPostal===venue.postal && addressMatches(venue.street,target.address));
++}
++
++function parse(raw) {
++  if (typeof raw !== 'string' || raw.length > 4096) return null;
++  try {
++    const url = new URL(raw);
++    return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
++  } catch { return null; }
++}
++function shortKind(url) {
++  if (url.hostname === 'share.google' && /^\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'share';
++  if (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'maps';
++  if (url.hostname === 'goo.gl' && /^\/maps\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'maps';
++  return '';
++}
++function isMaps(url) {
++  return hosts.has(url.hostname) && (/^\/maps(?:\/|$)/.test(url.pathname) || (url.hostname.startsWith('maps.google.') && url.pathname === '/'));
++}
++function captcha(url) {
++  return hosts.has(url.hostname) && /^\/sorry(?:\/|$)/.test(url.pathname);
++}
++function inputKey(url) {
++  const u = new URL(url);
++  for (const key of [...u.searchParams.keys()]) {
++    if (/^(g_st|g_ep|skid|entry|hl|lucs|shh|utm_.+)$/i.test(key)) u.searchParams.delete(key);
++  }
++  u.hash = '';
++  return u.href;
++}
++
++async function destination(raw, fetcher) {
++  let url = parse(raw);
++  if (!url) return {result: raw ? {status:'unknown',reason:'invalid-url'} : {status:'missing'}};
++  const original = shortKind(url);
++  const signal = AbortSignal.timeout(7500);
++  const visited = new Set();
++  for (let hop = 0; hop <= 4; hop++) {
++    if (captcha(url)) return {result:{status:'unknown',reason:'verification'}};
++    if (isMaps(url)) return {url};
++    if (original === 'share' && hosts.has(url.hostname) && url.pathname === '/share.google') {
++      return {result:{status:'unknown',reason:'share-destination-unconfirmed'}};
++    }
++    if (!shortKind(url)) return {result: original === 'maps' ? pending('unexpected-redirect') : {status:'non-map',reason:original==='share'?'share-non-map':'external-link'}};
++    if (hop === 4 || visited.has(url.href)) return {result: original === 'share' ? {status:'unknown',reason:'redirect-limit'} : pending('redirect-limit')};
++    visited.add(url.href);
++    try {
++      const response = await fetcher(url, {redirect:'manual', credentials:'omit', signal, headers:{Accept:'text/html'}});
++      const next = response.headers.get('location');
++      await response.body?.cancel();
++      if (!redirects.has(response.status) || !next) {
++        const temporary = [429,500,502,503,504].includes(response.status);
++        return {result:original === 'share' ? {status:'unknown',reason:'share-destination-unconfirmed',retryable:temporary} : pending('no-redirect',temporary)};
++      }
++      url = parse(new URL(next,url).href);
++      if (!url) return {result: original === 'share' ? {status:'unknown',reason:'unsafe-redirect'} : pending('unsafe-redirect')};
++    } catch {
++      return {result:original === 'share' ? {status:'unknown',reason:'network',retryable:true} : pending('network',true)};
++    }
++  }
++}
++
++function placeIdentifier(url) {
++  const fromQuery=['ftid','cid','query_place_id','place_id'].map(k=>url.searchParams.get(k)).find(x=>/^[\w:-]{8,}$/.test(x||''));
++  if(fromQuery)return fromQuery;
++  try {
++    return decodeURIComponent(url.pathname).match(/!1s([\w:-]{8,})(?:!|$)/)?.[1]||'';
++  }catch{return '';}
++}
++
++function mapTarget(url) {
++  const explicitSearch = url.searchParams.has('query_place_id') || url.searchParams.has('place_id');
++  if (/\/maps\/(dir|embed)(?:\/|$)/.test(url.pathname) || (/\/maps\/search(?:\/|$)/.test(url.pathname) && !explicitSearch) ||
++      url.searchParams.has('origin') || url.searchParams.has('waypoints')) return null;
++  let place = '';
++  try { place = decodeURIComponent(url.pathname.match(/\/maps\/place\/([^/]+)/)?.[1] || '').replaceAll('+',' ').trim(); }
++  catch { return null; }
++  const query = url.searchParams.get('q') || url.searchParams.get('query') || '';
++  if (!placeIdentifier(url)) return null;
++  const text = place || query;
++  if (!text || /^-?\d+(\.\d+)?\s*,/.test(text)) return {names:[],address:''};
++  const [first,...tail] = text.split(/[,，]/);
++  const implicit = !place && /^(.*?)(\d{1,5}\/\d{1,5}\s+)/u.exec(first);
++  const names = [text, implicit?.[1] || first].map(x => x.trim()).filter(Boolean);
++  const addr = place ? '' : [implicit ? first.slice(implicit[1].length) : '', ...tail].filter(Boolean).join(', ');
++  // Explicit destination coordinates are used only to veto conflicting open data.
++  // The camera center (@latitude,longitude) is never read.
++  const pathname = (()=>{try{return decodeURIComponent(url.pathname);}catch{return url.pathname;}})();
++  const matches = [...pathname.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
++  const check = matches.length === 1 ? {lat:Number(matches[0][1]),lon:Number(matches[0][2])} : null;
++  return {names,address:addr,check};
++}
++
++function km(a,b) {
++  const r = x => x*Math.PI/180;
++  const s = Math.sin(r(a.lat-b.lat)/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(a.lon-b.lon)/2)**2;
++  return 12742*Math.asin(Math.min(1,Math.sqrt(s)));
++}
++
++export function createCollectionLocator(indexPath, {fetcher = fetch, wikidataUserAgent = process.env.VOYAGE_WIKIDATA_USER_AGENT,
++  venueEvidencePath = process.env.VOYAGE_VERIFIED_VENUES, osmPath = process.env.VOYAGE_OSM_POIS,
++  officialEvidencePath = process.env.VOYAGE_OFFICIAL_PLACES,
++  localityPath = process.env.VOYAGE_OPEN_LOCALITIES, streetPath = process.env.VOYAGE_OPEN_STREETS, onQuery = () => {}} = {}) {
++  const db = indexPath ? new DatabaseSync(indexPath,{readOnly:true}) : null;
++  const lookup = db?.prepare('SELECT wire FROM aliases JOIN places USING(id) WHERE aliases.country=? AND key=? LIMIT 101');
++  const release = db?.prepare("SELECT value FROM meta WHERE key='release'").get()?.value;
++  const cache = new Map(), active = new Map();
++  const targets=new Map();
++  const lookupLandmark = createWikidataLookup(wikidataUserAgent,fetcher);
++  const venues = venueEvidencePath ? JSON.parse(readFileSync(venueEvidencePath,'utf8')) : [];
++  const localities = localityPath ? JSON.parse(readFileSync(localityPath,'utf8')) : [];
++  const official = new Map();
++  for (const path of (officialEvidencePath || '').split(delimiter).filter(Boolean)) {
++    for (const record of JSON.parse(readFileSync(path,'utf8'))) {
++      const evidenceKey = record.identity || record.mapUrl ||
++        (record.name && record.address ? 'name:'+normalized(record.name) : '');
++      if (!evidenceKey) continue;
++      const key = record.country+':'+evidenceKey;
++      if (!official.has(key)) official.set(key,[]);
++      official.get(key).push(record);
++    }
++  }
++  const osm = new Map();
++  const civicPlaces=[];
++  const addOpenAlias=(key,place)=>{
++    if(!osm.has(key))osm.set(key,[]);
++    osm.get(key).push(place);
++  };
++  for(const path of (osmPath||'').split(delimiter).filter(Boolean)){
++    for(const place of JSON.parse(readFileSync(path,'utf8'))){
++      if(['mall','building'].includes(place.level))civicPlaces.push(place);
++      for(const key of localizedKeys(place.names)) addOpenAlias(place.country+':roman:'+key,place);
++      for(const name of new Set(place.names.map(normalized).filter(x=>x.length>=3))){
++        addOpenAlias(place.country+':'+name,place);
++      }
++      if(place.country==='TH'){
++        const contactKey=thaiNoodleContactKey(place.contactAlias);
++        if(contactKey && place.address && place.names.some(name=>/[\u0e00-\u0e7f]/u.test(name))){
++          addOpenAlias('TH:dining-contact:'+contactKey,place);
++        }
++        for(const identity of new Set(place.names.map(thaiFoodIdentity).filter(Boolean))){
++          addOpenAlias('TH:food:'+identity,place);
++        }
++      }
++    }
++  }
++  const streets=streetPath?JSON.parse(readFileSync(streetPath,'utf8')):[];
++  const mallAtAddress=createVenueLookup(civicPlaces,streets);
++  const buildingAtAddress=createBuildingLookup(civicPlaces,streets);
++  async function targetFor(raw) {
++    if(targets.has(raw))return targets.get(raw);
++    const resolved=await destination(raw,fetcher);
++    if(resolved.url){
++      if(targets.size>=500)targets.delete(targets.keys().next().value);
++      targets.set(raw,resolved);
++    }
++    return resolved;
++  }
++  function openStreetMapMatches(target,country,address,allowCoordinateCheck=false) {
++    const names=new Set(target.names.map(normalized));
++    if(country==='TH'&&allowCoordinateCheck&&target.check){
++      for(const name of target.names.slice(0,2)){
++        const contactKey=thaiNoodleContactKey(name);
++        if(contactKey)names.add('dining-contact:'+contactKey);
++        const identity=thaiFoodIdentity(name);
++        if(identity)names.add('food:'+identity);
++      }
++    }
++    const observedAddress=address||target.address;
++    if (allowCoordinateCheck && (target.check || observedAddress)) {
++      for(const key of localizedKeys(target.names))names.add('roman:'+key);
++    }
++    const candidates=new Map([...names].flatMap(name=>osm.get(country+':'+name)||[]).map(place=>[place.id,place]));
++    const matches=[...candidates.values()].filter(place=>
++      (allowCoordinateCheck && target.check ? km(place,target.check)<=0.055 : addressMatches(place.address,observedAddress)) &&
++      (!place.address||!observedAddress||addressMatches(place.address,observedAddress,true)));
++    return {matches,candidateCount:candidates.size};
++  }
++  function overturePlace(selected) {
++    const level = /(^|_)(shopping_mall|shopping_center|department_store)(_|$)/.test(selected.category) ? 'mall' :
++      /(^|_)(park|zoo|museum|tourist_attraction|viewpoint)(_|$)/.test(selected.category) ? 'landmark' : 'place';
++    return {id:selected.id,name:selected.name,address:selected.address,region:selected.region,lat:selected.lat,lon:selected.lon,
++      level,source:'Overture Places',release,licenses:selected.sources};
++  }
++  function ruralAddressProof(candidate,target,evidence) {
++    if (candidate.country!=='TH' || target.check || !target.address) return null;
++    const withoutCountry = value=>normalized(value.replace(/\s*(?:泰國|Thailand)$/iu,''));
++    const number = value=>value?.trim().match(/^(\d+(?:\/\d+)?)\s*[, ]/u)?.[1];
++    const expected = number(target.address);
++    if (!expected || expected!==number(candidate.address)) return null;
++    const publisher = evidence.find(item=>!item.mapUrl &&
++      normalized(item.name)===normalized(target.names[1]) &&
++      withoutCountry(item.address)===withoutCountry(target.address));
++    if (!publisher) return null;
++    const rows = localities.filter(row=>row.country==='TH' &&
++      normalized(target.address).includes(normalized(row.latin)) &&
++      normalized(candidate.address).includes(normalized(row.native)));
++    return rows.length===1 ? rows[0].sourceUrl : null;
++  }
++  function retryOverture(target,country,address,evidence) {
++    // Only the full destination and its address-separated title qualify during repair.
++    const keys = new Set(target.names.map(normalized).filter(key=>key.length>=3));
++    const rows = [...keys].flatMap(key=>lookup?.all(country,key)||[]);
++    if (rows.length >= 101) return {matches:[],overflow:true,candidateCount:rows.length};
++    const candidates = [...new Map(rows.map(({wire})=>{const place=JSON.parse(wire);return [place.id,place];})).values()];
++    const observed = address || target.address;
++    const rural = candidates.map(place=>({place,witness:ruralAddressProof(place,target,evidence)}))
++      .filter(row=>row.witness).map(({place,witness})=>({...overturePlace(place),evidenceUrls:[witness]}));
++    const matches = candidates.filter(place=>{
++      if (target.check && km(place,target.check)>0.055) return false;
++      if (observed && place.address && !addressMatches(place.address,observed,true)) return false;
++      return (observed && addressMatches(place.address,observed)) || Boolean(target.check);
++    }).map(overturePlace);
++    return {matches:[...new Map([...matches,...rural].map(place=>[place.id,place])).values()],candidateCount:candidates.length};
++  }
++  function publisherEvidence(raw,resolved,target,country) {
++    const exact = parse(raw);
++    const identity = placeIdentifier(resolved);
++    const key = exact ? inputKey(exact) : '';
++    return [...new Set([
++      ...(official.get(country+':'+key)||[]),
++      ...(official.get(country+':'+identity)||[]),
++      ...target.names.slice(0,2).flatMap(name=>official.get(country+':name:'+normalized(name))||[])
++    ])];
++  }
++  const build = async (raw,country,address) => {
++    const found = await targetFor(raw);
++    if (found.result) return found.result;
++    const target = mapTarget(found.url);
++    if (!target) return /\/maps\/place(?:\/|$)/.test(found.url.pathname) ? pending('place-name-unavailable') : {status:'non-map',reason:'not-a-place'};
++    if (!supported.has(country)) return pending('area-unsupported',false,{finalType:'google-maps-place'});
++    if (!target.names.length) return pending('place-name-unavailable',false,{finalType:'google-maps-place'});
++    const malls=vettedMallMatches(venues,target,country);
++    if (malls.length===1) {
++      return {status:'located',finalType:'google-maps-place',place:malls[0].place};
++    }
++    if (!overlapsCountry(target.check,country)) return pending('destination-country-conflict',false,{finalType:'google-maps-place'});
++    const exactOsm=openStreetMapMatches(target,country,address).matches;
++    if(exactOsm.length===1&&(!target.check||km(exactOsm[0],target.check)<=0.055)){
++      return {status:'located',finalType:'google-maps-place',place:exactOsm[0]};
++    }
++    const keys = [...new Set(target.names.map(normalized))].filter(x => x.length >= 3);
++    const matches = keys.map(key=>lookup?.all(country,key)||[]).find(rows=>rows.length)?.map(x=>JSON.parse(x.wire)) || [];
++    const unique = [...new Map(matches.map(p => [p.id,p])).values()];
++    if (!unique.length) {
++      if (target.check) {
++        const landmark = await lookupLandmark(target.names[0],country);
++        if (landmark && km(landmark,target.check) <= (landmark.level==='mall'?0.16:0.075)) {
++          return {status:'located',finalType:'google-maps-place',place:landmark};
++        }
++      }
++      return pending('no-open-match',false,{finalType:'google-maps-place'});
++    }
++    if (unique.length >= 100) return pending('ambiguous-open-match');
++    const observedAddress = address || target.address;
++    const strong = observedAddress && unique.filter(p =>
++      addressMatches(p.address,observedAddress,Boolean(address && target.check)));
++    const candidates = strong?.length ? strong : unique;
++    const selected = [...candidates].sort((a,b) => b.confidence-a.confidence)[0];
++    if (candidates.some(p => km(p,selected)>0.025)) return pending('ambiguous-open-match');
++    if (!target.check && !strong?.length) return pending('branch-unconfirmed');
++    if (target.check && km(selected,target.check) > (/park|zoo|national|shopping_mall/.test(selected.category) ? 0.24 : 0.10)) return pending('open-position-conflict');
++    const level = /(^|_)(shopping_mall|shopping_center|department_store)(_|$)/.test(selected.category) ? 'mall' : 'place';
++    return {status:'located', finalType:'google-maps-place', place:{
++      id:selected.id,name:selected.name,address:selected.address,region:selected.region,lat:selected.lat,lon:selected.lon,
++      level,source:'Overture Places',release,licenses:selected.sources
++    }};
++  };
++  return {
++    async locate({url = '', country = '', address = ''} = {}) {
++      const parsed = parse(url);
++      const key = JSON.stringify([parsed ? inputKey(parsed) : String(url).slice(0,4096),country, typeof address==='string'?address.slice(0,300):'']);
++      const hit = cache.get(key);
++      if (hit?.until > Date.now()) return hit.result;
++      if (active.has(key)) return active.get(key);
++      const task = build(url,country,typeof address==='string'?address.slice(0,300):'')
++        .then(result => {
++          if(result.status==='pending' && ['ambiguous-open-match','branch-unconfirmed','open-position-conflict'].includes(result.reason)) {
++            result.finalType='google-maps-place';
++          }
++          if (!result.retryable) {
++            if (cache.size >= 2000) cache.delete(cache.keys().next().value);
++            cache.set(key,{result,until:Date.now()+(result.status==='located' ? 7*864e5 : 30*60e3)});
++          }
++          return result;
++        }).finally(() => active.delete(key));
++      active.set(key,task);
++      return task;
++    },
++    async repair({url,country,address=''}) {
++      const found=await targetFor(url);
++      if(found.result)return found.result;
++      const target=mapTarget(found.url);
++      if(!target?.names.length)return pending('no-complete-place-identity');
++      if (!overlapsCountry(target.check,country)) return pending('destination-country-conflict');
++      const evidence = publisherEvidence(url,found.url,target,country);
++      const addresses = [...new Set(evidence.map(record=>record.address).filter(Boolean))];
++      if (addresses.length > 1) return pending('official-branch-conflict');
++      if (address && addresses.length && normalized(address)!==normalized(addresses[0]) &&
++          !addressMatches(address,addresses[0]) && !similar(address,addresses[0])) return pending('official-branch-conflict');
++      const verifiedAddress = address || addresses[0] || target.address;
++      onQuery({url,country,stage:'publisher',terms:target.names,matched:evidence.map(record=>record.sourceUrl).filter(Boolean)});
++      const mallMatches=mallAtAddress({...target,address:target.address||verifiedAddress},country);
++      onQuery({url,country,stage:'open-venue',terms:target.address?[target.address]:[],matched:mallMatches.map(place=>place.id)});
++      if (mallMatches.length > 1) return pending('independent-branch-conflict');
++      if (mallMatches.length === 1 && (!target.check || km(mallMatches[0],target.check)<=0.24)) {
++        return {status:'located',finalType:'google-maps-place',place:mallMatches[0]};
++      }
++      const published = evidence.filter(record=>record.source==='Taiwan Government Open Data');
++      const officialPins = published.filter(record=>target.check &&
++        (record.positionField==='NLSC lon/lat' || km(record,target.check)>0.001) && km(record,target.check)<=0.055)
++        .map(record=>({...record,name:target.names[0]}));
++      if (published.some(record=>target.check && km(record,target.check)>0.055)) {
++        return pending('official-position-conflict');
++      }
++      const alternatives=[...new Set(evidence.flatMap(record=>[record.name,...(record.aliases||[])]).filter(Boolean))];
++      const equivalentTarget={...target,names:[...target.names,...alternatives]};
++      const open = openStreetMapMatches(equivalentTarget,country,verifiedAddress,true);
++      const overture = retryOverture(equivalentTarget,country,verifiedAddress,evidence);
++      onQuery({url,country,stage:'local-aliases',terms:equivalentTarget.names,
++        romanized:localizedKeys(equivalentTarget.names),osmMatches:open.matches.map(place=>place.id),
++        overtureMatches:overture.matches.map(place=>place.id)});
++      const foundPins = [...open.matches,...overture.matches,...officialPins];
++      if (overture.overflow || foundPins.some(place=>km(place,foundPins[0])>0.025)) {
++        return pending('independent-branch-conflict');
++      }
++      if (foundPins.length) {
++        const place = foundPins[0];
++        const evidenceUrls = [...new Set([...(place.evidenceUrls||[]),...evidence.map(record=>record.sourceUrl)].filter(Boolean))];
++        return {status:'located',finalType:'google-maps-place',place:{...place,evidenceUrls}};
++      }
++      // A URL-linked publisher or the destination's full civic address can establish the building.
++      // A manually supplied address alone cannot confirm what the share link points to.
++      const linkedAddress=evidence.find(record=>record.identity===placeIdentifier(found.url) ||
++        record.mapUrl && parse(record.mapUrl) && inputKey(parse(record.mapUrl))===inputKey(parse(url)))?.address;
++      const civicAddress=linkedAddress || target.address;
++      const buildings=buildingAtAddress(civicAddress,country);
++      if(buildings.length>1)return pending('independent-branch-conflict');
++      if(buildings.length===1 && (!target.check || km(buildings[0],target.check)<=0.055)){
++        const place={...buildings[0],evidenceUrls:[...new Set([...buildings[0].evidenceUrls,...evidence.map(record=>record.sourceUrl)].filter(Boolean))]};
++        return {status:'located',finalType:'google-maps-place',place};
++      }
++      if(target.check) {
++        const landmark=await lookupLandmark(target.names[0],country);
++        if(landmark&&km(landmark,target.check)<0.055)return {status:'located',finalType:'google-maps-place',place:landmark};
++      }
++      if (published.length) return pending('official-coordinate-origin-unconfirmed');
++      return pending(open.candidateCount||overture.candidateCount||evidence.length?
++        'address-or-position-not-verified':'no-open-identity-match');
++    },
++    close:()=>db?.close()
++  };
++}
++
++export async function inspectMapLink(raw,{fetcher=fetch}={}) {
++  const found=await destination(raw,fetcher);
++  if(found.result)return found.result;
++  const target=mapTarget(found.url);
++  return target ? {status:'place',name:target.names[0]||'',identity:placeIdentifier(found.url),addressInUrl:Boolean(target.address),explicitDestination:Boolean(target.check)}
++    : {status:'non-map',reason:'not-a-place'};
++}
+diff --git a/ops/maps/collection-location.test.mjs b/ops/maps/collection-location.test.mjs
+new file mode 100644
+index 0000000..e0e8f69
+--- /dev/null
++++ b/ops/maps/collection-location.test.mjs
+@@ -0,0 +1,86 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {mkdtemp,rm,writeFile} from 'node:fs/promises';
++import {tmpdir} from 'node:os';
++import {join} from 'node:path';
++import {createCollectionLocator} from './collection-location.mjs';
++
++function googlePlace(name,latitude,longitude,id) {
++  return `https://www.google.com/maps/place/${encodeURIComponent(name)}/data=!1s${id}!8m2!3d${latitude}!4d${longitude}`;
++}
++
++test('repair rejects a declared country conflict before looking for a similarly named station',async()=>{
++  const locator=createCollectionLocator(null,{
++    fetcher:()=>assert.fail('No upstream lookup expected after country conflict')
++  });
++  const station=googlePlace('Seoul station',3.1,101.6,'station1234');
++  assert.equal((await locator.repair({country:'KR',url:station})).reason,'destination-country-conflict');
++  locator.close();
++});
++
++test('public coordinates require exact identity and do not silently override contradictory evidence',async()=>{
++  const dir=await mkdtemp(join(tmpdir(),'voyage-publisher-'));
++  const publicSource={country:'TW', name:'一號館',lat:25,lon:121,
++    level:'place',source:'Taiwan Government Open Data',positionField:'座標',
++    address:'新北市示意區示意路1號',
++    sourceUrl:'https://example.org/published-table',licenseUrl:'https://example.org/license',
++    licenses:[['Fixture agency','TW-OGL-1.0']]};
++  const records=[
++    {...publicSource, id:'fixture-1', identity:'fixture1234'},
++    {...publicSource, id:'fixture-2', identity:'fixture4567',lon:121.0002},
++    {...publicSource, id:'fixture-3', identity:'fixture7890',lon:121.003},
++  ];
++  try {
++    const file=join(dir,'published.json');
++    await writeFile(file,JSON.stringify(records));
++    const locator=createCollectionLocator(null,{officialEvidencePath:file});
++    const repair=id=>locator.repair({country:'TW',url:googlePlace('一號館',25,121,id)});
++    assert.equal((await repair('fixture1234')).reason,'official-coordinate-origin-unconfirmed');
++    assert.equal((await repair('fixture5678')).reason,'no-open-identity-match');
++    const match=await repair('fixture4567');
++    assert.equal(match.status,'located');
++    assert.equal(match.place.lon,121.0002);
++    assert.equal((await repair('fixture7890')).reason,'official-position-conflict');
++    locator.close();
++  }finally{await rm(dir,{recursive:true,force:true});}
++});
++
++test('a tagged Thai business handle provides a complete romanized alias on repair',async()=>{
++  const dir=await mkdtemp(join(tmpdir(),'voyage-dining-contact-'));
++  try {
++    const file=join(dir,'osm.json');
++    await writeFile(file,JSON.stringify([{
++      id:'node/test',country:'TH',name:'ก๋วยจั๊บร้านตัวอย่าง',names:['ก๋วยจั๊บร้านตัวอย่าง'],
++      contactAlias:'GuayJubTestVenue',address:'86 ถนนตัวอย่าง',lat:13.75,lon:100.52,
++      source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']]
++    }]));
++    const locator=createCollectionLocator(null,{osmPath:file});
++    const request={country:'TH',url:googlePlace('Kuay Jab Test Venue',13.7501,100.52,'sample1234')};
++    assert.equal((await locator.locate(request)).status,'pending');
++    assert.equal((await locator.repair(request)).place?.id,'node/test');
++    const branch={...request,url:googlePlace('Kuay Jab Test Venue East',13.7501,100.52,'sample1234')};
++    assert.equal((await locator.repair(branch)).status,'pending');
++    const far={...request,url:googlePlace('Kuay Jab Test Venue',13.76,100.52,'sample1234')};
++    assert.equal((await locator.repair(far)).status,'pending');
++    locator.close();
++  }finally{await rm(dir,{recursive:true,force:true});}
++});
++
++test('an explicit venue, published bilingual street and postal code can locate a shop at mall precision',async()=>{
++  const {createVenueLookup,createBuildingLookup}=await import('./place-evidence.mjs');
++  const place={id:'way/1',country:'TH',name:'Chibuya 19',names:['Chibuya 19'],
++    level:'mall',street:'ถนนตัวอย่าง',postal:'12345',sourceUrl:'https://www.openstreetmap.org/way/1'};
++  const roads=[{country:'TH',names:['Sample Road','ถนนตัวอย่าง']}];
++  const mall=createVenueLookup([place,place],roads);
++  const target={names:['QA Shop'], address:'2F82 อาคาร ชิบูญ่า Sample Rd, Bangkok 12345'};
++  const [match]=mall(target,'TH');
++  assert.equal(mall(target,'TH').length,1);
++  assert.equal(match.floor,'2F');
++  assert.equal(match.unit,'2F82');
++  assert.equal(match.level,'mall');
++  assert.equal(mall({...target,address:target.address.replace('12345','54321')},'TH').length,0);
++  assert.equal(mall({...target,address:target.address.replace('ชิบูญ่า','ชิบูญ่า 20')},'TH').length,0);
++  const building=createBuildingLookup([{...place,level:'building',house:'264'}],roads);
++  assert.equal(building('262 Sample Rd, Bangkok 12345','TH').length,0);
++  assert.equal(building('264 Sample Rd, Bangkok 12345','TH')[0].level,'building');
++});
+diff --git a/ops/maps/import-official-places.py b/ops/maps/import-official-places.py
+new file mode 100644
+index 0000000..965cced
+--- /dev/null
++++ b/ops/maps/import-official-places.py
+@@ -0,0 +1,230 @@
++"""Import reusable coordinate columns and exact-link branch evidence from reviewed publishers."""
++import argparse
++from collections import defaultdict
++from html.parser import HTMLParser
++import hashlib
++import json
++from pathlib import Path
++import re
++import subprocess
++from urllib.parse import urlsplit
++
++
++MAP_LINK = r'https://maps\.app\.goo\.gl/[\w-]+'
++CGA = {
++    'kind': 'cga-contact-table',
++    'url': 'https://www.cga.gov.tw/GipOpen/wSite/public/Attachment/f113072205.pdf',
++    'license_url': 'https://www.cga.gov.tw/GipOpen/wSite/ct?ctNode=3233&mp=999&xItem=28755',
++    'publisher': '海洋委員會海巡署',
++    'country': 'TW',
++}
++
++
++def cga_contacts(filename):
++    document = subprocess.run(['pdftotext', '-layout', str(filename), '-'],
++                              capture_output=True, text=True, check=True).stdout
++    if 'Google地圖位置' not in document or '座標' not in document:
++        raise ValueError('Unrecognized contact-table columns')
++    matches = defaultdict(list)
++    row_pattern = re.compile(
++        r'(https://maps\.app\.goo\.gl/)\s*N(\d{2}\.\d+)[°º]([^N]*?)'
++        r'([\w-]{7,})\s+E(\d{3}\.\d+)[°º]')
++    for row in row_pattern.finditer(document):
++        # Read the address only inside this coordinate pair's table row.
++        address = re.search(r'\b\d{3,6}\s*([\u4e00-\u9fff][^\s]+(?:號|地號))', row[3])
++        if not address:
++            continue
++        position = (float(row[2]), float(row[5]))
++        if not (21.8 < position[0] < 25.4 and 119.7 < position[1] < 122.1):
++            continue
++        matches[row[1]+row[4]].append((address[1], *position))
++    for url, rows in matches.items():
++        points = set(rows)
++        if len(points) != 1:
++            continue
++        address, lat, lon = next(iter(points))
++        yield dict(mapUrl=url, id='cga:'+hashlib.sha256(url.encode()).hexdigest()[:20], name=CGA['publisher'],
++                   country=CGA['country'], address=address, lat=lat, lon=lon, level='place',
++                   source='Taiwan Government Open Data', sourceUrl=CGA['url'], licenseUrl=CGA['license_url'],
++                   licenses=[[CGA['publisher'],'TW-OGL-1.0']], positionField='座標')
++
++
++class StructuredPlaces(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.blocks, self.block = [], None
++
++    def handle_starttag(self, tag, attrs):
++        if tag == 'script' and dict(attrs).get('type') == 'application/ld+json':
++            self.block = []
++
++    def handle_endtag(self, tag):
++        if tag == 'script' and self.block is not None:
++            self.blocks.append(''.join(self.block))
++            self.block = None
++
++    def handle_data(self, data):
++        if self.block is not None:
++            self.block.append(data)
++
++
++def walk(value):
++    if isinstance(value, list):
++        for item in value:
++            yield from walk(item)
++    elif isinstance(value, dict):
++        yield value
++        for child in value.values():
++            yield from walk(child)
++
++
++def structured_branches(filename, publisher, country):
++    if urlsplit(publisher).scheme != 'https':
++        raise ValueError('Expected a reviewed HTTPS publisher')
++    parser = StructuredPlaces()
++    parser.feed(filename.read_text(errors='replace'))
++    for raw in parser.blocks:
++        try:
++            objects = json.loads(raw)
++        except ValueError:
++            continue
++        for entity in walk(objects):
++            postal = entity.get('address')
++            if not isinstance(postal, dict):
++                continue
++            street = postal.get('streetAddress')
++            name = entity.get('name')
++            links = [entity.get('hasMap'), entity.get('sameAs')]
++            for link in (item for value in links for item in (value if isinstance(value,list) else [value])):
++                if isinstance(name,str) and isinstance(street,str) and isinstance(link,str) and re.fullmatch(MAP_LINK,link):
++                    yield dict(mapUrl=link, name=name, address=street, country=country, sourceUrl=publisher)
++
++
++class ListedBranches(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.name, self.parts, self.heading, self.address = None, [], None, None
++        self.records = []
++
++    def handle_starttag(self, tag, attrs):
++        if tag in ('h2','h3','h4'):
++            self.heading, self.parts = tag, []
++        elif tag == 'a' and self.name and self.address:
++            link = dict(attrs).get('href','')
++            if re.fullmatch(MAP_LINK, link):
++                self.records.append((self.name, self.address, link))
++                self.name, self.address = None, None
++
++    def handle_endtag(self, tag):
++        if tag == self.heading:
++            self.name = ' '.join(''.join(self.parts).split())
++            self.address, self.heading = None, None
++
++    def handle_data(self, data):
++        if self.heading:
++            self.parts.append(data)
++        elif self.name and re.match(r'^\s*\d+[\d/– -]*\s+\S.+,\s*\S', data):
++            self.address = ' '.join(data.split())
++
++
++def listed_branches(filename, publisher, country):
++    parser = ListedBranches()
++    parser.feed(filename.read_text(errors='replace'))
++    for name, address, url in parser.records:
++        yield dict(mapUrl=url, name=name, address=address, country=country, sourceUrl=publisher)
++
++
++def published_page(filename, publisher, kind):
++    raw = filename.read_text(errors='replace')
++    if kind == 'jp-operator':
++        title = re.search(r'<title>([^<]+)</title>',raw)
++        offers = defaultdict(set)
++        for match in re.finditer(r'住所\s+([^<]+)<br',raw):
++            nearby = raw[match.end():match.end()+1200]
++            for link in re.findall(MAP_LINK,nearby):
++                offers[link].add(' '.join(match[1].split()))
++        for link, addresses in offers.items():
++            if len(addresses) == 1 and title:
++                yield dict(mapUrl=link, name=title[1].split('｜')[0], address=next(iter(addresses)),
++                           country='JP', sourceUrl=publisher)
++    elif kind == 'th-park':
++        title = re.search(r'<title>([^<]+)</title>',raw)
++        fields = title[1].split(' | ') if title else []
++        if len(fields) >= 3 and re.match(r'^\d+,.+District,.+\d{5}',fields[-1]):
++            yield dict(name=fields[0],address=fields[-1],country='TH',sourceUrl=publisher)
++    elif kind == 'tw-tourism':
++        title = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"',raw)
++        address = re.search(r'"address":"([^"]+)","management":',raw)
++        if title and address:
++            yield dict(name=re.split(r'[－|｜]',title[1])[0],address=address[1],country='TW',sourceUrl=publisher)
++
++
++def nlsc_facilities(filename):
++    source = 'https://data.gov.tw/dataset/139251'
++    for item in json.loads(filename.read_text()):
++        fields = ('id','name','addr','lat','lon')
++        if any(not item.get(field) for field in fields) or item.get('type') != 'Point':
++            continue
++        lat, lon = float(item['lat']), float(item['lon'])
++        if 21.8 < lat < 25.4 and 119.7 < lon < 122.1:
++            yield dict(id='nlsc:'+item['id'],name=item['name'],address=item['addr'],
++                       country='TW',level='place',lat=lat,lon=lon,source='Taiwan Government Open Data',
++                       sourceUrl=source,licenseUrl=source,positionField='NLSC lon/lat',
++                       licenses=[['內政部國土測繪中心','TW-OGL-1.0']])
++
++
++def wikidata_localities(filename):
++    for identifier, locality in json.loads(filename.read_text())['entities'].items():
++        claims = locality.get('claims', {})
++        def values(key):
++            return set(row.get('mainsnak',{}).get('datavalue',{}).get('value',{}).get('id') for row in claims.get(key,[]))
++        if 'Q869' not in values('P17') or 'Q1077097' not in values('P31'):
++            continue
++        labels = locality.get('labels',{})
++        latin = labels.get('en',{}).get('value','')
++        thai = re.sub(r'^ตำบล','',labels.get('th',{}).get('value','')).strip()
++        if latin and thai:
++            yield dict(country='TH',latin=latin,native=thai,sourceUrl='https://www.wikidata.org/wiki/'+identifier)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest='source',required=True)
++    cga = sub.add_parser('cga-contact-table')
++    cga.add_argument('input',type=Path)
++    cga.add_argument('output',type=Path)
++    wiki = sub.add_parser('wikidata-localities')
++    wiki.add_argument('input',type=Path)
++    wiki.add_argument('output',type=Path)
++    page = sub.add_parser('publisher-page')
++    page.add_argument('input',type=Path)
++    page.add_argument('output',type=Path)
++    page.add_argument('--publisher',required=True)
++    page.add_argument('--kind',required=True,choices=['jp-operator','th-park','tw-tourism'])
++    nlsc = sub.add_parser('nlsc-facilities')
++    nlsc.add_argument('input',type=Path)
++    nlsc.add_argument('output',type=Path)
++    html = sub.add_parser('structured-branches')
++    html.add_argument('input',type=Path)
++    html.add_argument('output',type=Path)
++    html.add_argument('--publisher',required=True)
++    html.add_argument('--country',required=True,choices=['TH','KR','JP','TW'])
++    html.add_argument('--listed',action='store_true')
++    args = parser.parse_args()
++    if args.source == 'cga-contact-table':
++        records = list(cga_contacts(args.input))
++    elif args.source == 'wikidata-localities':
++        records = list(wikidata_localities(args.input))
++    elif args.source == 'publisher-page':
++        records = list(published_page(args.input,args.publisher,args.kind))
++    elif args.source == 'nlsc-facilities':
++        records = list(nlsc_facilities(args.input))
++    else:
++        read = listed_branches if args.listed else structured_branches
++        records = list(read(args.input,args.publisher,args.country))
++    args.output.write_text(json.dumps(records,ensure_ascii=False,indent=2)+'\n')
++    print(len(records))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/ops/maps/import-osm-places.py b/ops/maps/import-osm-places.py
+new file mode 100644
+index 0000000..8e93e2f
+--- /dev/null
++++ b/ops/maps/import-osm-places.py
+@@ -0,0 +1,126 @@
++"""Extract named open OSM place nodes from reviewed Geofabrik regional PBFs."""
++import argparse
++import json
++import math
++import re
++from urllib.parse import urlsplit
++from pathlib import Path
++import osmium
++
++KINDS = {"amenity","shop","tourism","leisure","office","historic","craft","healthcare","building","public_transport","railway"}
++TAG_NAMES = {"name","official_name","alt_name","short_name"}
++LANGUAGES = ("en","th","ko","ja","zh","zh-Hant","zh-TW")
++
++def contact_alias(tags):
++    if tags.get('amenity') not in ('restaurant','cafe','fast_food'):
++        return None
++    try:
++        match = urlsplit(tags.get('contact:facebook') or tags.get('facebook') or '')
++    except ValueError:
++        return None
++    if match.scheme != 'https' or match.netloc not in ('facebook.com','www.facebook.com'):
++        return None
++    handle = match.path.strip('/')
++    return handle if re.fullmatch(r'[A-Za-z][A-Za-z0-9.]{5,80}',handle) else None
++
++
++class Places(osmium.SimpleHandler):
++    def __init__(self, country, out, contact_only=False, streets_only=False):
++        super().__init__()
++        self.country = country
++        self.out = out
++        self.count = 0
++        self.contact_only = contact_only
++        self.streets_only = streets_only
++        self.street_keys = set()
++
++    def write(self, item, lon, lat, kind):
++        tags = item.tags
++        name = tags.get("name")
++        addressed_building = kind=="way" and bool(tags.get("building") and tags.get("addr:housenumber")
++                                                  and tags.get("addr:postcode") and tags.get("addr:street"))
++        if not name and addressed_building:
++            name = tags.get("addr:housenumber")+" "+tags.get("addr:street")
++        if self.streets_only:
++            return
++        if not name or not any(key in tags for key in KINDS) or not all(map(math.isfinite, (lon, lat))):
++            return
++        aliases = {name}
++        for key in TAG_NAMES:
++            value = tags.get(key)
++            if value:
++                aliases.update(value.split(";"))
++        for language in LANGUAGES:
++            value = tags.get("name:"+language)
++            if value:
++                aliases.add(value)
++        handle = contact_alias(tags) if self.country=='TH' else None
++        if self.contact_only and not handle:
++            return
++        civic = " ".join(filter(None, [tags.get("addr:housenumber"), tags.get("addr:street")]))
++        record = {
++            "id": f"{kind}/{item.id}", "country": self.country, "name": name,
++            "names": sorted(aliases), "lat": lat, "lon": lon,
++            "address": civic, "region": tags.get("addr:city", "") or tags.get("addr:district", ""),
++            "postal": tags.get("addr:postcode", ""), "street": tags.get("addr:street", ""),
++            "house": tags.get("addr:housenumber", ""),
++            "level": ("mall" if tags.get("shop")=="mall" else "landmark" if tags.get("tourism") in
++                      ("attraction","museum","zoo","viewpoint","theme_park") else "building" if addressed_building and not (tags.get("shop") or tags.get("amenity")) else "place"),
++            "source": "OpenStreetMap", "licenses": [["OpenStreetMap contributors", "ODbL-1.0"]],
++            "sourceUrl": f"https://www.openstreetmap.org/{kind}/{item.id}",
++            "geometryKind": "node" if kind == "node" else "representative-point",
++        }
++        if handle:
++            record['contactAlias'] = handle
++        if self.count:
++            self.out.write(",\n")
++        self.out.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
++        self.count += 1
++
++    def node(self, n):
++        if n.location.valid():
++            self.write(n, n.location.lon, n.location.lat, "node")
++
++    def way(self, w):
++        if self.streets_only:
++            tags=w.tags
++            if tags.get("highway") and tags.get("name") and tags.get("name:en"):
++                names = tuple(sorted({tags.get("name"), tags.get("name:en")}))
++                if names not in self.street_keys:
++                    self.street_keys.add(names)
++                    if self.count:
++                        self.out.write(",\n")
++                    self.out.write(json.dumps({"country":self.country,"names":names,"sourceId":f"way/{w.id}"},ensure_ascii=False))
++                    self.count += 1
++            return
++        if not (w.tags.get("name") or w.tags.get("building") and w.tags.get("addr:housenumber")) or not w.is_closed() or len(w.nodes)<4:
++            return
++        if not any(key in w.tags for key in KINDS) or not all(n.location.valid() for n in w.nodes):
++            return
++        from shapely.geometry import Polygon
++        polygon = Polygon([(n.location.lon,n.location.lat) for n in w.nodes])
++        if not polygon.is_valid or polygon.is_empty:
++            return
++        point = polygon.representative_point()
++        self.write(w,point.x,point.y,"way")
++
++def main():
++    parser=argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("country",choices=["TH","KR","JP","TW"])
++    parser.add_argument("pbf",type=Path)
++    parser.add_argument("out",type=Path)
++    parser.add_argument("--areas",action="store_true")
++    parser.add_argument('--contact-only',action='store_true',help='Extract dining places with a tagged public business handle only')
++    parser.add_argument('--streets-only',action='store_true',help='Extract bilingual road aliases with source identifiers')
++    args=parser.parse_args()
++    if args.streets_only and args.areas:
++        parser.error('--streets-only does not need node locations')
++    with args.out.open("w") as f:
++        f.write("[\n")
++        handler=Places(args.country,f,args.contact_only,args.streets_only)
++        handler.apply_file(args.pbf,locations=args.areas)
++        f.write("\n]\n")
++    print(handler.count,args.country)
++
++if __name__=="__main__":
++    main()
+diff --git a/ops/maps/isolated-server.mjs b/ops/maps/isolated-server.mjs
+new file mode 100644
+index 0000000..cec28c5
+--- /dev/null
++++ b/ops/maps/isolated-server.mjs
+@@ -0,0 +1,151 @@
++import http from 'node:http';
++import {readFile} from 'node:fs/promises';
++import {appendFileSync} from 'node:fs';
++import {fileURLToPath} from 'node:url';
++import path from 'node:path';
++import {createCollectionLocator} from './collection-location.mjs';
++import {createLocationMonitor} from './location-monitor.mjs';
++import {createRoadRouter} from './road-route.mjs';
++
++const app = fileURLToPath(new URL('../../',import.meta.url));
++const prefix = '/voyage-travel-app/';
++const port = Number(process.env.VOYAGE_QA_PORT || 8173);
++const origin = 'http://127.0.0.1:'+port;
++const dataset = process.env.VOYAGE_PLACE_INDEX;
++const traceFile=process.env.VOYAGE_QA_LOCATION_TRACE;
++const engine = createCollectionLocator(dataset,traceFile?
++  {onQuery:record=>appendFileSync(traceFile,JSON.stringify(record)+'\n')}:{});
++
++const locationDb=process.env.VOYAGE_LOCATION_DB;
++if(!locationDb)throw Error('Set VOYAGE_LOCATION_DB to a private SQLite path');
++const fixtureDelay=Number(process.env.VOYAGE_QA_REPAIR_MS);
++const fixtureFailure=process.env.VOYAGE_QA_OUTAGE_URL;
++let fixturePosition;
++const monitor=createLocationMonitor(locationDb,{
++  initial:params=>fixturePosition&&params.url===fixtureFailure?
++    {status:'pending',reason:'isolated-simulated-source-outage',finalType:'google-maps-place'}:engine.locate(params),
++  repair:params=>fixturePosition&&params.url===fixtureFailure?
++    {status:'located',place:fixturePosition,finalType:'google-maps-place'}:engine.repair(params),
++  ...(fixtureDelay>0?{delays:[fixtureDelay,fixtureDelay,fixtureDelay]}:{})});
++const road=createRoadRouter();
++if(process.env.VOYAGE_QA_VERIFIED_SNAPSHOT){
++  const snapshot=JSON.parse(await readFile(process.env.VOYAGE_QA_VERIFIED_SNAPSHOT,'utf8'));
++  for(const item of snapshot){
++    if(item.status!=='located')continue;
++    if(item.url===fixtureFailure)fixturePosition=item.place;
++    else monitor.seedVerified({country:'TH',url:item.url},item.place);
++  }
++}
++if(process.env.VOYAGE_QA_SOURCE_REVISION){
++  const queued=monitor.requeuePending(process.env.VOYAGE_QA_SOURCE_REVISION);
++  console.log('Requeued prior verified-place misses:',queued);
++}
++setInterval(()=>{monitor.run().catch(()=>{});},fixtureDelay>0?Math.min(fixtureDelay,1000):15000).unref();
++const mime = {'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.webp':'image/webp','.woff2':'font/woff2'};
++const auth = {'qa-a':'QA 旅伴 A','qa-b':'QA 旅伴 B'};
++let row = null;
++const limits = new Map();
++const operations = [];
++function send(res,status,value) {
++  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
++  res.end(JSON.stringify(value));
++}
++async function body(req,limit=8192) {
++  let size=0;
++  const chunks=[];
++  for await (const chunk of req) {
++    size+=chunk.length;
++    if (size>limit) throw new Error('BODY_LIMIT');
++    chunks.push(chunk);
++  }
++  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
++}
++function allow(key) {
++  const now=Date.now(),record=limits.get(key);
++  if (!record || now-record.start>=60000) {
++    limits.set(key,{start:now,count:1});
++    return true;
++  }
++  return ++record.count<=40;
++}
++async function syncApi(req,res,u) {
++  const actor=req.headers.authorization?.replace(/^Bearer /,'');
++  if (!auth[actor]) return send(res,401,{message:'Private QA identities only'});
++  if (u.pathname==='/rest/v1/voyage_trips' && req.method==='GET') {
++    if (!row) return send(res,200,[]);
++    const id=u.searchParams.get('id');
++    if (id && id!=='eq.'+row.id) return send(res,200,[]);
++    if (u.searchParams.get('select')==='id,version') return send(res,200,[{id:row.id,version:row.version}]);
++    return send(res,200,[row]);
++  }
++  if (u.pathname.endsWith('/voyage_identity')) return send(res,200,{id:actor,nickname:auth[actor]});
++  if (u.pathname.endsWith('/voyage_trip_password_profiles')) return send(res,200,row ? {[row.id]:auth[actor]} : {});
++  if (u.pathname.endsWith('/voyage_save') || u.pathname.endsWith('/voyage_save_confirmed_deletions')) {
++    const update=await body(req,512*1024);
++    if (!row || row.id!==update.p_trip_id || row.version!==update.p_expected_version) return send(res,409,{message:'VERSION_CONFLICT'});
++    const p=update.p_payload;
++    if (p.id!==row.payload.id || !Array.isArray(p.days)) return send(res,422,{message:'Invalid QA payload'});
++    const deleted=['foodWishlist','ideaPlaces'].flatMap(k=>(row.payload[k]||[]).filter(i=>!(p[k]||[]).some(x=>x.id===i.id)).map(i=>[k,i.id]));
++    if (deleted.some(([collection,id])=>!update.p_deletions?.some(d=>d.collection===collection && d.id===id))) return send(res,409,{message:'UNCONFIRMED_DELETE'});
++    row={...row,payload:p,version:row.version+1};
++    operations.push({actor,version:row.version,deleted:deleted.length,count:(p.foodWishlist?.length||0)+(p.ideaPlaces?.length||0)});
++    return send(res,200,row.version);
++  }
++  return send(res,200,[]);
++}
++const server=http.createServer(async (req,res)=>{
++  try {
++    if (req.headers.host!==new URL(origin).host) return send(res,403,{message:'Local QA origin required'});
++    const u=new URL(req.url,origin);
++    if (req.headers.origin && req.headers.origin!==origin) return send(res,403,{message:'Cross-origin disabled'});
++    if (u.pathname==='/rest/v1/voyage_trips' || u.pathname.startsWith('/rest/v1/rpc/')) return await syncApi(req,res,u);
++    if (u.pathname==='/qa/seed' && req.method==='POST') {
++      if (req.headers['x-voyage-qa']!=='isolated') return send(res,403,{message:'QA setup only'});
++      row=await body(req,64*1024);
++      operations.length=0;
++      return send(res,200,{ok:true});
++    }
++    if (u.pathname==='/qa/operations' && req.method==='GET') return send(res,200,{operations,row});
++    if (u.pathname==='/qa/config.js' && req.method==='GET') {
++      res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
++      return res.end("window.VOYAGE_LOCATION_ENDPOINT='/qa/locate';window.VOYAGE_ROAD_ENDPOINT='/qa/route';");
++    }
++    if (u.pathname==='/qa/locate' && req.method==='POST') {
++      if (!allow(req.socket.remoteAddress)) return send(res,429,{status:'pending',reason:'rate-limited',retryable:true});
++      const params=await body(req);
++      if (typeof params.url!=='string' || typeof params.country!=='string') return send(res,422,{status:'pending',reason:'input'});
++      return send(res,200,await monitor.locate(params));
++    }
++    if (u.pathname==='/qa/route' && req.method==='POST') {
++      if(req.headers.origin!==origin)return send(res,403,{message:'Local QA origin required'});
++      const rows=await body(req,32*1024);
++      if(!Array.isArray(rows)||rows.length<2||rows.length>12||rows.some(x=>!x||typeof x.url!=='string'||typeof x.country!=='string')){
++        return send(res,422,{status:'pending',reason:'route-input'});
++      }
++      return send(res,200,await road(rows.map(row=>monitor.verified(row))));
++    }
++    if (req.method!=='GET' || !u.pathname.startsWith(prefix)) return send(res,404,{message:'Not found'});
++    const relative=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';
++    if (!/^[a-z\d_./-]+$/i.test(relative) || relative.split('/').some(p=>p.startsWith('.'))) return send(res,404,{message:'Not found'});
++    if (relative.startsWith('ops/') || relative.startsWith('supabase/')) return send(res,404,{message:'Not found'});
++    if (relative==='v2-review-20261112/maplibre-gl.js' || relative==='v2-review-20261112/maplibre-gl.css') {
++      const external=path.join(process.env.VOYAGE_MAPLIBRE_DIR,relative.endsWith('.js')?'maplibre.js':'maplibre.css');
++      const bytes=await readFile(external);
++      res.writeHead(200,{'Content-Type':mime[path.extname(relative)]});
++      return res.end(bytes);
++    }
++    if (relative==='voyage-sw.js') return send(res,404,{message:'Offline app shell disabled on private QA origin'});
++    const local=path.join(app,relative);
++    let bytes=await readFile(local);
++    if (relative==='index.html') {
++      bytes=bytes.toString('utf8').replace('<head>','<head><script src="/qa/config.js"></script>');
++      res.setHeader('Content-Security-Policy',
++        "connect-src 'self' https://tiles.openfreemap.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com");
++    }
++    res.writeHead(200,{'Content-Type':mime[path.extname(local)]||'application/octet-stream','Cache-Control':'no-store'});
++    return res.end(bytes);
++  } catch (e) {
++    return send(res,e.code==='ENOENT'?404:e.message==='BODY_LIMIT'?413:500,{status:'pending',reason:'service',retryable:true});
++  }
++});
++server.listen(port,'127.0.0.1',()=>console.log('VOYAGE isolated QA listening on '+origin));
+diff --git a/ops/maps/localized-acceptance.mjs b/ops/maps/localized-acceptance.mjs
+new file mode 100644
+index 0000000..4209313
+--- /dev/null
++++ b/ops/maps/localized-acceptance.mjs
+@@ -0,0 +1,40 @@
++import {readFile,writeFile} from 'node:fs/promises';
++import {createCollectionLocator,inspectMapLink} from './collection-location.mjs';
++import {isSavablePlace} from './location-monitor.mjs';
++
++const manifest=process.env.VOYAGE_QA_INPUT;
++const output=process.env.VOYAGE_QA_RESULT;
++if(!manifest||!output)throw new Error('Set private fixture and result paths');
++const fixtures=JSON.parse(await readFile(manifest,'utf8'));
++const traces=new Map();
++const redirects=new Map();
++const fetcher=(url,options)=>{
++  if(!redirects.has(url.href))redirects.set(url.href,(async()=>{
++    const response=await fetch(url,options);
++    const result={status:response.status,headers:[...response.headers]};
++    await response.body?.cancel();
++    return result;
++  })().catch(error=>{redirects.delete(url.href);throw error;}));
++  return redirects.get(url.href).then(result=>new Response(null,result));
++};
++const locator=createCollectionLocator(process.env.VOYAGE_PLACE_INDEX,{fetcher,onQuery:record=>{
++  if(!traces.has(record.url))traces.set(record.url,[]);
++  traces.get(record.url).push(record);
++}});
++const rows=[];
++try{
++  for(let start=0;start<fixtures.length;start+=5){
++    rows.push(...await Promise.all(fixtures.slice(start,start+5).map(async item=>{
++      const request={country:item.country,url:item.url};
++      const parsed=await inspectMapLink(item.url,{fetcher});
++      const first=await locator.locate(request);
++      const repaired=first.status==='pending'&&parsed.status==='place' ? await locator.repair(request) : first;
++      const accepted=repaired.status==='located'&&isSavablePlace(repaired.place);
++      return {name:item.name,url:item.url,country:item.country,parsed,
++        initial:first.status,automatic:accepted?'located':repaired.status==='located'?'pending':repaired.status,
++        reason:accepted?undefined:repaired.reason||'invalid-or-unlicensed',
++        place:accepted?repaired.place:undefined,queries:traces.get(item.url)||[]};
++    })));
++  }
++  await writeFile(output,JSON.stringify({rows,distinctRedirectRequests:redirects.size},null,2)+'\n');
++}finally{locator.close();}
+diff --git a/ops/maps/location-monitor.mjs b/ops/maps/location-monitor.mjs
+new file mode 100644
+index 0000000..8b3f9bf
+--- /dev/null
++++ b/ops/maps/location-monitor.mjs
+@@ -0,0 +1,135 @@
++import {createHash} from 'node:crypto';
++import {DatabaseSync} from 'node:sqlite';
++
++const acceptedLicenses=new Set(['CC0-1.0','CDLA-Permissive-2.0','Apache-2.0','MIT','ODbL-1.0','TW-OGL-1.0']);
++const sources=new Set(['Overture Places','Wikidata','OpenStreetMap','Taiwan Government Open Data']);
++const hash=(country,url)=>createHash('sha256').update(JSON.stringify([country,url])).digest('hex');
++const boundedString=(value,n)=>typeof value==='string'?value.slice(0,n):'';
++
++export function isSavablePlace(place) {
++  if (place?.source === 'Taiwan Government Open Data' &&
++      (!['座標','NLSC lon/lat'].includes(place.positionField) || !place.licenseUrl || !place.sourceUrl ||
++       !place.licenses?.some(row=>row?.[1]==='TW-OGL-1.0'))) return false;
++  return Number.isFinite(place?.lat) && Math.abs(place.lat)<=90 && Number.isFinite(place.lon) && Math.abs(place.lon)<=180 &&
++    sources.has(place.source) && typeof place.id==='string' && place.id.length>0 &&
++    Array.isArray(place.licenses) && place.licenses.length>0 &&
++    place.licenses.every(row=>typeof row?.[0]==='string' && acceptedLicenses.has(row?.[1]));
++}
++
++export function createLocationMonitor(filename,{initial,repair,delays=[60_000,300_000,3_600_000],now=Date.now}) {
++  const db=new DatabaseSync(filename);
++  db.exec(`PRAGMA journal_mode=WAL;
++    CREATE TABLE IF NOT EXISTS location_jobs(
++      key TEXT PRIMARY KEY, country TEXT, url TEXT, address TEXT, first_attempt INTEGER,
++      attempts INTEGER, next_attempt INTEGER, initial_result TEXT, result TEXT);
++    CREATE TABLE IF NOT EXISTS location_alerts(key TEXT PRIMARY KEY, created INTEGER, reason TEXT);
++    CREATE TABLE IF NOT EXISTS location_source_retries(
++      key TEXT, revision TEXT, PRIMARY KEY(key,revision));
++    CREATE INDEX IF NOT EXISTS location_due ON location_jobs(next_attempt);
++  `);
++  const byKey=db.prepare('SELECT * FROM location_jobs WHERE key=?');
++  const due=db.prepare('SELECT * FROM location_jobs WHERE next_attempt<=? ORDER BY next_attempt LIMIT ?');
++  const insert=db.prepare('INSERT OR IGNORE INTO location_jobs VALUES(?,?,?,?,?,?,?,?,?)');
++  const save=db.prepare('UPDATE location_jobs SET attempts=?,next_attempt=?,result=? WHERE key=?');
++  const alert=db.prepare('INSERT OR IGNORE INTO location_alerts VALUES(?,?,?)');
++  const resolvedAlert=db.prepare('DELETE FROM location_alerts WHERE key=?');
++  const previousMisses=db.prepare(
++    "SELECT key FROM location_jobs WHERE next_attempt IS NULL AND json_extract(result,'$.status')='pending'");
++  const recordRevision=db.prepare('INSERT OR IGNORE INTO location_source_retries VALUES(?,?)');
++  const requeue=db.prepare('UPDATE location_jobs SET attempts=0,next_attempt=?,first_attempt=? WHERE key=?');
++  const pending=new Map();
++  let monitoring=false;
++  const status=row=>{
++    const result=JSON.parse(row.result);
++    return {...result,attempts:row.attempts,final:row.next_attempt===null,
++      elapsedMs:result.elapsedMs};
++  };
++  async function tryLocator(locator,request) {
++    try {
++      const result=await locator(request);
++      if(result.status==='located'&&!isSavablePlace(result.place)){
++        return {status:'pending',reason:'unlicensed-or-invalid',finalType:result.finalType};
++      }
++      return result;
++    } catch {
++      return {status:'pending',reason:'source-unavailable',retryable:true};
++    }
++  }
++  return {
++    async locate({country,url,address}={}) {
++      country=boundedString(country,2).toUpperCase();
++      url=boundedString(url,4096);
++      address=boundedString(address,300);
++      const key=hash(country,url), existing=byKey.get(key);
++      if(existing)return status(existing);
++      if(pending.has(key))return pending.get(key);
++      const task=(async()=>{
++        const started=now();
++        const result=await tryLocator(initial,{country,url,address});
++        const genuine=result.finalType==='google-maps-place';
++        if(!genuine) return {...result,final:!result.retryable};
++        const next=result.status==='pending'?now()+delays[0]:null;
++        const wire=JSON.stringify({...result,elapsedMs:now()-started});
++        insert.run(key,country,url,address,started,0,next,wire,wire);
++        return status(byKey.get(key));
++      })().finally(()=>pending.delete(key));
++      pending.set(key,task);
++      return task;
++    },
++    async run(limit=8) {
++      if(monitoring)return [];
++      monitoring=true;
++      try {
++        const outcomes=[];
++        for(const job of due.all(now(),limit)){
++          const result=await tryLocator(repair,{country:job.country,url:job.url,address:job.address});
++          const attempts=job.attempts+1;
++          const resolved=result.status==='located';
++          const next=!resolved&&attempts<delays.length?now()+delays[attempts]:null;
++          // Only a confirmed place enters the queue. Transient errors cannot reclassify it.
++          const outcome=resolved?result:{...result,status:'pending',finalType:'google-maps-place'};
++          const elapsedMs=now()-job.first_attempt;
++          save.run(attempts,next,JSON.stringify({...outcome,elapsedMs}),job.key);
++          if(resolved)resolvedAlert.run(job.key);
++          else if(next===null)alert.run(job.key,now(),outcome.reason||'unconfirmed');
++          outcomes.push({key:job.key,attempts,elapsedMs,status:outcome.status,reason:outcome.reason});
++        }
++        return outcomes;
++      }finally{monitoring=false;}
++    },
++    requeuePending(revision) {
++      if (!/^[a-zA-Z0-9._-]{1,80}$/.test(revision || '')) throw new TypeError('A source revision is required');
++      if (monitoring) return 0;
++      db.exec('BEGIN IMMEDIATE');
++      try {
++        let queued=0;
++        const started=now();
++        for (const {key} of previousMisses.all()) {
++          if (!recordRevision.run(key,revision).changes) continue;
++          queued+=Number(requeue.run(started+delays[0],started,key).changes);
++        }
++        db.exec('COMMIT');
++        return queued;
++      } catch (error) {
++        db.exec('ROLLBACK');
++        throw error;
++      }
++    },
++    seedVerified(request,place) {
++      if(!isSavablePlace(place))throw new TypeError('Verified open position and license required');
++      const key=hash(request.country,request.url);
++      const data=JSON.stringify({status:'located',finalType:'google-maps-place',place,elapsedMs:0});
++      insert.run(key,request.country,request.url,'',now(),0,null,data,data);
++    },
++    verified({country,url}) {
++      const row=byKey.get(hash(boundedString(country,2).toUpperCase(),boundedString(url,4096)));
++      if(!row)return null;
++      const result=JSON.parse(row.result);
++      return result.status==='located'&&isSavablePlace(result.place)?result.place:null;
++    },
++    alerts:()=>db.prepare(
++      'SELECT location_alerts.* FROM location_alerts JOIN location_jobs USING (key) WHERE next_attempt IS NULL ORDER BY created'
++    ).all(),
++    close:()=>db.close()
++  };
++}
+diff --git a/ops/maps/location-monitor.test.mjs b/ops/maps/location-monitor.test.mjs
+new file mode 100644
+index 0000000..23a72e9
+--- /dev/null
++++ b/ops/maps/location-monitor.test.mjs
+@@ -0,0 +1,77 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {mkdtemp,rm} from 'node:fs/promises';
++import {tmpdir} from 'node:os';
++import {join} from 'node:path';
++import {createLocationMonitor} from './location-monitor.mjs';
++
++const place={id:'fixture',lat:1,lon:2,source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']]};
++const request={country:'TH',url:'https://maps.app.goo.gl/test-fixture'};
++const missed={status:'pending',finalType:'google-maps-place',reason:'fixture-miss'};
++const located={status:'located',finalType:'google-maps-place',place};
++
++test('persist repair and reuse after restart with a provider down',async()=>{
++  const dir=await mkdtemp(join(tmpdir(),'voyage-qa-'));
++  try {
++    let clock=0;
++    const path=join(dir,'map.sqlite');
++    const monitor=createLocationMonitor(path,{initial:()=>missed,repair:()=>located,delays:[10,20,30],now:()=>clock});
++    assert.equal((await monitor.locate(request)).status,'pending');
++    assert.deepEqual(await monitor.run(),[]);
++    clock=10;
++    assert.equal((await monitor.run())[0].status,'located');
++    assert.deepEqual(monitor.alerts(),[]);
++    monitor.close();
++    const resumed=createLocationMonitor(path,{initial:()=>missed,repair:()=>missed});
++    assert.deepEqual((await resumed.locate({...request,name:'Changed',notes:'Changed',address:'Changed'})).place,place);
++    assert.equal((await resumed.locate({...request,url:request.url+'-changed'})).status,'pending');
++    assert.equal(resumed.verified(request).id,'fixture');
++    resumed.close();
++  }finally{await rm(dir,{recursive:true,force:true});}
++});
++
++test('exclude non-maps and unconfirmed redirects; alert once after retries; reject unlicensed sources',async()=>{
++  let clock=0,attempts=0;
++  const monitor=createLocationMonitor(':memory:',{
++    initial:r=>r.url===request.url?missed:{status:'unknown',reason:'unconfirmed'},
++    repair:()=>{attempts++;return {...located,place:{...place,licenses:[]}};},delays:[1,1,1],now:()=>clock});
++  await monitor.locate({country:'TH',url:'https://www.threads.com/'});
++  await monitor.locate(request);
++  assert.deepEqual(monitor.alerts(),[]);
++  for(clock=1;clock<=3;clock++){
++    const batch=await monitor.run();
++    assert.equal(batch.length,1);
++    assert.equal(batch[0].reason,'unlicensed-or-invalid');
++    assert.equal(monitor.alerts().length,clock===3?1:0);
++  }
++  assert.deepEqual(await monitor.run(),[]);
++  assert.equal(attempts,3);
++  assert.equal(monitor.verified(request),null);
++  monitor.close();
++});
++
++test('a new source release reopens exhausted verified-place jobs once and preserves confirmed results',async()=>{
++  let clock=0;
++  let available=false;
++  const next={...request,url:request.url+'-next'};
++  const monitor=createLocationMonitor(':memory:',{
++    initial:r=>r.url ? missed : {status:'missing'},
++    repair:()=>available?located:missed,delays:[1,1,1],now:()=>clock
++  });
++  monitor.seedVerified(request,place);
++  await monitor.locate(next);
++  await monitor.locate({country:'TH',url:''});
++  for(clock=1;clock<=3;clock++) await monitor.run();
++  assert.equal(monitor.alerts().length,1);
++  assert.equal(monitor.requeuePending('source-v2'),1);
++  assert.equal(monitor.requeuePending('source-v2'),0);
++  assert.deepEqual(monitor.alerts(),[]);
++  available=true;
++  clock++;
++  assert.deepEqual(monitor.verified(request),place);
++  assert.equal((await monitor.run())[0].status,'located');
++  assert.equal(monitor.alerts().length,0);
++  assert.equal(monitor.requeuePending('source-v3'),0);
++  assert.deepEqual(monitor.verified(next),place);
++  monitor.close();
++});
+diff --git a/ops/maps/overture-regional.py b/ops/maps/overture-regional.py
+new file mode 100644
+index 0000000..788ac1c
+--- /dev/null
++++ b/ops/maps/overture-regional.py
+@@ -0,0 +1,145 @@
++"""Stream the Overture Places release shards that intersect the regional index."""
++import argparse
++from concurrent.futures import ThreadPoolExecutor
++import io
++import json
++import struct
++from pathlib import Path
++
++import pyarrow.parquet as parquet
++import requests
++from requests.adapters import HTTPAdapter
++from urllib3.util.retry import Retry
++
++
++def intersects(left, right):
++    return all(left[i] <= right[i + 2] and right[i] <= left[i + 2] for i in (0, 1))
++
++
++def client():
++    session = requests.Session()
++    session.mount('https://', HTTPAdapter(max_retries=Retry(
++        total=3, backoff_factor=0.3, status_forcelist=(429, 500, 502, 503, 504))))
++    return session
++
++
++class RangeFile(io.RawIOBase):
++    def __init__(self, url, size):
++        self.url, self.size = url, size
++        self.position = 0
++        self.session = client()
++        trailer = self.fetch(size - 8, size)
++        length, signature = struct.unpack('<I4s', trailer)
++        if signature != b'PAR1' or length > min(size - 8, 64 * 1024 * 1024):
++            raise ValueError('Invalid Parquet footer')
++        self.footer_start = size - 8 - length
++        self.footer = self.fetch(self.footer_start, size - 8) + trailer
++
++    def fetch(self, start, end):
++        # Give each byte range a distinct cache key. Verify the response before reading.
++        with self.session.get(self.url, params={'voyage_range': f'{start}-{end}'},
++                              headers={'Range': f'bytes={start}-{end-1}'},
++                              stream=True, timeout=(12, 75)) as response:
++            expected = f'bytes {start}-{end-1}/{self.size}'
++            if response.status_code != 206 or response.headers.get('Content-Range') != expected:
++                raise IOError(f'Unexpected range response {response.status_code} for {start}:{end}')
++            payload = response.content
++            if len(payload) != end - start:
++                raise IOError('Truncated Parquet range')
++            return payload
++
++    def seekable(self):
++        return True
++
++    def readable(self):
++        return True
++
++    def tell(self):
++        return self.position
++
++    def seek(self, offset, whence=io.SEEK_SET):
++        origins = {io.SEEK_SET: 0, io.SEEK_CUR: self.position, io.SEEK_END: self.size}
++        self.position = origins[whence] + offset
++        return self.position
++
++    def read(self, size=-1):
++        start = self.position
++        end = self.size if size < 0 else min(self.size, start + size)
++        if start >= end:
++            return b''
++        self.position = end
++        if start >= self.footer_start:
++            return self.footer[start-self.footer_start:end-self.footer_start]
++        if end > self.footer_start:
++            return self.fetch(start, self.footer_start) + self.footer[:end-self.footer_start]
++        return self.fetch(start, end)
++
++    def close(self):
++        self.session.close()
++        super().close()
++
++
++def regional_groups(source, regions):
++    indices = {source.metadata.schema.column(i).path: i for i in range(source.metadata.num_columns)}
++    columns = [indices[f'bbox.{key}'] for key in ('xmin','ymin','xmax','ymax')]
++    for i in range(source.num_row_groups):
++        stats = [source.metadata.row_group(i).column(j).statistics for j in columns]
++        if not all(s and s.has_min_max for s in stats):
++            yield i
++            continue
++        extent = [stats[0].min, stats[1].min, stats[2].max, stats[3].max]
++        if any(intersects(extent, region) for region in regions):
++            yield i
++
++
++def extract(item, regions, directory):
++    if not any(intersects(item['bbox'], region) for region in regions):
++        return
++    asset = item['assets']['aws']
++    output = directory / (item['id'] + '.parquet')
++    staging = output.with_suffix('.building')
++    with RangeFile(asset['href'], asset['file:size']) as remote:
++        # Pre-buffering coalesces adjacent column ranges; one shard is read per worker.
++        source = parquet.ParquetFile(remote, pre_buffer=True)
++        groups = list(regional_groups(source, regions))
++        print(f"{item['id']}: {len(groups)}/{source.num_row_groups} row groups intersect", flush=True)
++        if not groups:
++            return
++        columns = ('id','names','addresses','bbox','basic_category','confidence','sources','operating_status')
++        # Row group bounding boxes are conservative. The index builder filters exact coordinates.
++        with parquet.ParquetWriter(staging, source.read_row_group(groups[0], columns=columns).schema) as writer:
++            for n, group in enumerate(groups):
++                writer.write_table(source.read_row_group(group, columns=columns))
++                print(f"{item['id']}: {n+1}/{len(groups)}", flush=True)
++    staging.rename(output)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--release', required=True)
++    parser.add_argument('--output', type=Path, required=True)
++    args = parser.parse_args()
++    if not args.release.replace('-', '').replace('.', '').isdigit():
++        parser.error('Invalid release')
++    from runpy import run_path
++    regions = run_path(str(Path(__file__).with_name('build-place-index.py')))['REGIONS']
++    boxes = [[c,a,d,b] for areas in regions.values() for a,b,c,d in areas]
++    session = client()
++    catalog_url = f'https://stac.overturemaps.org/{args.release}/places/place/collection.json'
++    response = session.get(catalog_url, timeout=30)
++    response.raise_for_status()
++    def item(link):
++        result = client().get(link['href'], timeout=30)
++        result.raise_for_status()
++        return result.json()
++    args.output.mkdir(parents=True, exist_ok=True)
++    with ThreadPoolExecutor(max_workers=8) as executor:
++        items = list(executor.map(item, [l for l in response.json()['links'] if l['rel']=='item']))
++    with ThreadPoolExecutor(max_workers=3) as executor:
++        tasks = [executor.submit(extract, i, boxes, args.output) for i in items]
++        for task in tasks:
++            task.result()
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/ops/maps/place-evidence.mjs b/ops/maps/place-evidence.mjs
+new file mode 100644
+index 0000000..563f095
+--- /dev/null
++++ b/ops/maps/place-evidence.mjs
+@@ -0,0 +1,96 @@
++// Local evidence matching. Romanized spellings generate candidates only.
++export const localKey=value=>String(value||'').normalize('NFKD').toLowerCase().replaceAll('臺','台')
++  .replace(/[^\p{L}\p{N}]/gu,'');
++const thaiLetters=Object.fromEntries([
++  ...Array.from('กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ').map((letter,i)=>[letter,
++    'k kh kh kh kh kh ng ch ch ch s ch y d t th th th n d t th th th n b p ph f ph f ph m y r l w s s s h l o h'.split(' ')[i]]),
++  ...Object.entries({'ะ':'a','า':'a','ั':'a','ำ':'am','ิ':'i','ี':'i','ึ':'ue','ื':'ue','ุ':'u','ู':'u','เ':'e','แ':'ae','โ':'o','ใ':'ai','ไ':'ai','ฤ':'rue'})
++]);
++const compactLatin=value=>value.toLowerCase().replace(/sh|ch/gu,'ch').replace(/[^a-z0-9]/gu,'');
++export function romanKey(value) {
++  const text=String(value||'').normalize('NFC');
++  if (/[\u0e00-\u0e7f]/u.test(text)) return compactLatin([...text].map(c=>thaiLetters[c]??c).join(''));
++  return compactLatin(text.normalize('NFKD'));
++}
++
++export function venueFromAddress(address) {
++  // The floor/unit token is never treated as a civic house number.
++  const parts=String(address||'').normalize('NFKC').match(
++    /(?:^|[, ])(\d{1,2})\s*F\s*([A-Z0-9-]{1,12})[, ]+(?:อาคาร|building|mall)\s+(.+?)(?=\s+[A-Za-z][A-Za-z '-]*\s+(?:Rd\.?|Road|St\.?|Street)\b)/iu);
++  if(!parts) return null;
++  const offset=parts.index+parts[0].length;
++  const street=address.slice(offset).split(',')[0].trim();
++  const postal=address.match(/\b\d{5}(?!\d)/u)?.[0];
++  return postal&&street ? {floor:parts[1]+'F',unit:parts[1]+'F'+parts[2],name:parts[3].trim(),street,postal} : null;
++}
++function streetKey(value) {
++  return localKey(String(value||'').replace(/^ถนน\s*/u,'').replace(/\s+(?:road|rd\.?|street|st\.?)$/iu,''));
++}
++function venueNameMatches(candidate,expected){
++  const number=expected.match(/\s+([0-9]{1,3})$/u)?.[1];
++  if(number && candidate.match(/\s+([0-9]{1,3})$/u)?.[1]!==number)return false;
++  const key=value=>romanKey(value.replace(/\s+[0-9]{1,3}$/u,''));
++  return key(expected).length>=5 && key(candidate)===key(expected);
++}
++export function createVenueLookup(places,streets){
++  const byPostal=new Map();
++  for (const place of places){
++    if(place.level!=='mall'||!place.postal||!place.street)continue;
++    const key=place.country+':'+place.postal;
++    if(!byPostal.has(key))byPostal.set(key,new Map());
++    byPostal.get(key).set(place.id,place);
++  }
++  const equivalents=new Map();
++  for(const street of streets){
++    const keys=street.names.map(streetKey).filter(Boolean);
++    for(const name of keys){
++      const key=street.country+':'+name;
++      if(!equivalents.has(key))equivalents.set(key,new Set());
++      keys.forEach(k=>equivalents.get(key).add(k));
++    }
++  }
++  return (target,country)=>{
++    const venue=venueFromAddress(target.address);
++    if(!venue)return [];
++    const key=streetKey(venue.street);
++    const accepted=equivalents.get(country+':'+key)||new Set([key]);
++    return [...(byPostal.get(country+':'+venue.postal)?.values()||[])].filter(place=>
++      accepted.has(streetKey(place.street)) && place.names.some(name=>
++        localKey(name)===localKey(venue.name) || venueNameMatches(name,venue.name))).map(place=>({
++        ...place, venueName:place.name, floor:venue.floor, unit:venue.unit, evidenceUrls:[place.sourceUrl],
++        evidenceType:'venue-name-street-postal'
++      }));
++  };
++}
++
++export function localizedKeys(names) {
++  return [...new Set(names.map(romanKey).filter(key=>key.length>=6))];
++}
++
++export function createBuildingLookup(places,streets) {
++  const civic=new Map();
++  for(const place of places){
++    if(place.level!=='building' || !place.postal || !place.street || !place.house)continue;
++    const key=[place.country,place.postal,place.house].join(':');
++    if(!civic.has(key))civic.set(key,new Map());
++    civic.get(key).set(place.id,place);
++  }
++  const streetPairs=new Map();
++  for(const row of streets){
++    const names=row.names.map(streetKey);
++    for(const name of names){
++      const key=row.country+':'+name;
++      if(!streetPairs.has(key))streetPairs.set(key,new Set([name]));
++      names.forEach(alias=>streetPairs.get(key).add(alias));
++    }
++  }
++  return (address,country)=>{
++    const parts=String(address||'').normalize('NFKC').match(/^(\d+(?:\/\d+)?)\s+([^,]+),.+?\b(\d{5})(?!\d)/u);
++    if(!parts)return [];
++    const key=streetKey(parts[2]);
++    const equivalents=streetPairs.get(country+':'+key)||new Set([key]);
++    return [...(civic.get([country,parts[3],parts[1]].join(':'))?.values()||[])]
++      .filter(place=>equivalents.has(streetKey(place.street)))
++      .map(place=>({...place,evidenceUrls:[place.sourceUrl],evidenceType:'civic-house-street-postal'}));
++  };
++}
+diff --git a/ops/maps/qa-new-places.json b/ops/maps/qa-new-places.json
+new file mode 100644
+index 0000000..4d6d5f5
+--- /dev/null
++++ b/ops/maps/qa-new-places.json
+@@ -0,0 +1,102 @@
++[
++  [
++    "TH",
++    "Chatuchak Weekend Market",
++    "https://www.google.com/maps/place/Chatuchak+Weekend+Market"
++  ],
++  [
++    "TH",
++    "Jim Thompson House Museum",
++    "https://www.google.com/maps/place/Jim+Thompson+House+Museum"
++  ],
++  [
++    "TH",
++    "Wat Pho",
++    "https://www.google.com/maps/place/Wat+Pho"
++  ],
++  [
++    "TH",
++    "Bangkok Art and Culture Centre",
++    "https://www.google.com/maps/place/Bangkok+Art+and+Culture+Centre"
++  ],
++  [
++    "TH",
++    "ICONSIAM",
++    "https://maps.app.goo.gl/FnkUAK3UhNJLCbn86"
++  ],
++  [
++    "KR",
++    "N Seoul Tower",
++    "https://www.google.com/maps/place/N+Seoul+Tower"
++  ],
++  [
++    "KR",
++    "National Museum of Korea",
++    "https://www.google.com/maps/place/National+Museum+of+Korea"
++  ],
++  [
++    "KR",
++    "COEX Mall",
++    "https://www.google.com/maps/place/Starfield+COEX+Mall"
++  ],
++  [
++    "KR",
++    "Cafe Onion Anguk",
++    "https://www.google.com/maps/place/Cafe+Onion+Anguk"
++  ],
++  [
++    "KR",
++    "Cafe Onion Seongsu",
++    "https://www.google.com/maps/place/Cafe+Onion+Seongsu"
++  ],
++  [
++    "JP",
++    "Tokyo Skytree",
++    "https://www.google.com/maps/place/Tokyo+Skytree"
++  ],
++  [
++    "JP",
++    "teamLab Planets",
++    "https://maps.app.goo.gl/CNXNNw2zvS6TMiHP8"
++  ],
++  [
++    "JP",
++    "UNIQLO Ginza",
++    "https://www.google.com/maps/place/UNIQLO+Ginza"
++  ],
++  [
++    "JP",
++    "Ichiran Shibuya",
++    "https://www.google.com/maps/place/Ichiran+Shibuya"
++  ],
++  [
++    "JP",
++    "Ichiran Shinjuku",
++    "https://www.google.com/maps/place/Ichiran+Shinjuku"
++  ],
++  [
++    "TW",
++    "國立故宮博物院",
++    "https://www.google.com/maps/place/國立故宮博物院"
++  ],
++  [
++    "TW",
++    "台北101購物中心",
++    "https://www.google.com/maps/place/台北101購物中心"
++  ],
++  [
++    "TW",
++    "阜杭豆漿",
++    "https://www.google.com/maps/place/阜杭豆漿"
++  ],
++  [
++    "TW",
++    "饒河街觀光夜市",
++    "https://www.google.com/maps/place/饒河街觀光夜市"
++  ],
++  [
++    "TW",
++    "鼎泰豐信義店",
++    "https://www.google.com/maps/place/鼎泰豐信義店"
++  ]
++]
+\ No newline at end of file
+diff --git a/ops/maps/road-route.mjs b/ops/maps/road-route.mjs
+new file mode 100644
+index 0000000..17e46ad
+--- /dev/null
++++ b/ops/maps/road-route.mjs
+@@ -0,0 +1,35 @@
++// Isolated, low-volume routing probe. Upstream is replaceable for private self-hosting later.
++export function createRoadRouter({fetcher=fetch}={}) {
++  let busy=false, lastStart=0;
++  return async function route(points) {
++    if(points.length<2||points.length>12||points.some(p=>!p||!Number.isFinite(p.lat)||!Number.isFinite(p.lon))){
++      return {status:'pending',reason:'unverified-waypoint'};
++    }
++    if(busy||Date.now()-lastStart<1000)return {status:'pending',reason:'routing-busy'};
++    busy=true;
++    lastStart=Date.now();
++    try {
++      const ordered=points.map(p=>p.lon.toFixed(6)+','+p.lat.toFixed(6)).join(';');
++      const url=new URL('https://routing.openstreetmap.de/routed-car/route/v1/driving/'+ordered);
++      url.search=new URLSearchParams({overview:'full',geometries:'geojson',steps:'false',radiuses:points.map(()=>'100').join(';')});
++      const response=await fetcher(url,{redirect:'error',signal:AbortSignal.timeout(12000),
++        headers:{'User-Agent':'VOYAGE-Isolated-Route/1.0 (https://github.com/6zny8sjvy7-spec/voyage-travel-app)'}});
++      if(!response.ok){
++        await response.body?.cancel();
++        return {status:'pending',reason:'upstream-http-'+response.status};
++      }
++      const result=await response.json();
++      const route=result.routes?.[0];
++      const vertices=route?.geometry?.coordinates;
++      if(result.code!=='Ok'||route?.geometry?.type!=='LineString'||route.legs?.length!==points.length-1||
++        !Array.isArray(vertices)||vertices.length<2||vertices.length>20000||
++        vertices.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>90)||
++        result.waypoints?.length!==points.length||!Number.isFinite(route.distance)){
++        return {status:'pending',reason:'no-road-route'};
++      }
++      return {status:'routed',geometry:route.geometry,distanceMeters:route.distance,legs:route.legs.length,
++        waypoints:result.waypoints.map(w=>w.location),source:'OSRM / FOSSGIS · © OpenStreetMap contributors'};
++    } catch {return {status:'pending',reason:'road-service-unavailable'};}
++    finally{busy=false;}
++  };
++}
+diff --git a/ops/maps/verify-mall-evidence.py b/ops/maps/verify-mall-evidence.py
+new file mode 100644
+index 0000000..9c80e7c
+--- /dev/null
++++ b/ops/maps/verify-mall-evidence.py
+@@ -0,0 +1,93 @@
++"""Build the optional isolated mall source from a merchant page and Wikidata."""
++
++import argparse
++import json
++from html.parser import HTMLParser
++from math import cos, hypot, radians
++from pathlib import Path
++from urllib.parse import urlsplit
++
++COUNTRIES = {"Q869": "TH", "Q884": "KR", "Q17": "JP", "Q865": "TW"}
++MALL_TYPES = {"Q11315", "Q1497364"}
++
++
++class StructuredData(HTMLParser):
++    def __init__(self):
++        super().__init__()
++        self.active = False
++        self.records = []
++
++    def handle_starttag(self, tag, attrs):
++        if tag == "script":
++            self.active = dict(attrs).get("type") == "application/ld+json"
++
++    def handle_endtag(self, tag):
++        if tag == "script":
++            self.active = False
++
++    def handle_data(self, data):
++        if self.active:
++            try:
++                record = json.loads(data)
++            except json.JSONDecodeError:
++                return
++            if isinstance(record, dict) and record.get("@type") == "ShoppingCenter":
++                self.records.append(record)
++
++
++def values(entity, property_id):
++    return [claim["mainsnak"]["datavalue"]["value"]
++            for claim in entity["claims"].get(property_id, [])
++            if claim.get("rank") != "deprecated" and "datavalue" in claim["mainsnak"]]
++
++
++def host(url):
++    return urlsplit(url).hostname.removeprefix("www.")
++
++
++def verify(page, entity):
++    official, = values(entity, "P856")
++    if host(official) != host(page["url"]):
++        raise ValueError("Wikidata and the merchant page identify different websites")
++    country, = values(entity, "P17")
++    address = page["address"]
++    if COUNTRIES.get(country["id"]) != address["addressCountry"]:
++        raise ValueError("Country conflict")
++    if not MALL_TYPES.intersection(row["id"] for row in values(entity, "P31")):
++        raise ValueError("Unconfirmed mall")
++    point, = values(entity, "P625")
++    lat, lon = point["latitude"], point["longitude"]
++    distance_m = 111195 * hypot(lat - page["geo"]["latitude"],
++                                (lon - page["geo"]["longitude"]) * cos(radians(lat)))
++    if point["globe"] != "http://www.wikidata.org/entity/Q2" or point["precision"] > 0.001 or distance_m > 100:
++        raise ValueError("Inconsistent or imprecise coordinates")
++    aliases = [page["name"], *(v["value"] for v in entity["labels"].values()),
++               *(v["value"] for group in entity["aliases"].values() for v in group)]
++    street, region, city, postal = (address[key] for key in (
++        "streetAddress", "addressLocality", "addressRegion", "postalCode"))
++    return {
++        "country": address["addressCountry"], "aliases": sorted(set(aliases)),
++        "street": street, "postal": postal, "official": official,
++        "place": {"id": entity["id"], "name": entity["labels"]["en"]["value"],
++                  "address": f"{street}, {region}, {city} {postal}", "region": region,
++                  "lat": lat, "lon": lon, "level": "mall", "source": "Wikidata",
++                  "release": str(entity["lastrevid"]), "licenses": [["Wikidata", "CC0-1.0"]]},
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("merchant_html", type=Path)
++    parser.add_argument("wikidata_entity_json", type=Path)
++    parser.add_argument("output", type=Path)
++    args = parser.parse_args()
++    page = StructuredData()
++    page.feed(args.merchant_html.read_text())
++    mall, = page.records
++    entity, = json.loads(args.wikidata_entity_json.read_text())["entities"].values()
++    result = verify(mall, entity)
++    args.output.write_text(json.dumps([result], ensure_ascii=False) + "\n")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/ops/maps/wikidata-landmark.mjs b/ops/maps/wikidata-landmark.mjs
+new file mode 100644
+index 0000000..80d3ceb
+--- /dev/null
++++ b/ops/maps/wikidata-landmark.mjs
+@@ -0,0 +1,51 @@
++const countries = {TH:'Q869',KR:'Q884',JP:'Q17',TW:'Q865'};
++const physical = new Map([
++  ['Q1497364','mall'], ['Q11315','mall'], ['Q33506','place'],
++  ['Q16560','place'], ['Q44539','place'], ['Q570116','place'],
++  ['Q15243209','place'], ['Q174782','place']
++]);
++const languages = {TH:'th',KR:'ko',JP:'ja',TW:'zh-tw'};
++const key = s => String(s||'').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
++const values = (entity,property) => (entity.claims?.[property]||[])
++  .filter(c=>c.rank!=='deprecated').map(c=>c.mainsnak?.datavalue?.value).filter(Boolean);
++
++export function createWikidataLookup(userAgent,fetcher) {
++  if (!userAgent) return async()=>null;
++  let nextRequest = 0;
++  async function call(params,signal) {
++    const url = new URL('https://www.wikidata.org/w/api.php');
++    url.search = new URLSearchParams({format:'json',...params});
++    const now = Date.now(), start = Math.max(now,nextRequest);
++    nextRequest=start+1250;
++    if (start-now>5000) return null;
++    await new Promise(r=>setTimeout(r,start-now));
++    const res = await fetcher(url,{signal,redirect:'error',credentials:'omit',headers:{'User-Agent':userAgent,Accept:'application/json'}});
++    if (!res.ok) return null;
++    return res.json();
++  }
++  return async (title,country) => {
++    if (!countries[country] || key(title).length<4 || title.length>150) return null;
++    const lang = /^[a-z\d\s'&.()/-]+$/i.test(title)?'en':languages[country];
++    const signal=AbortSignal.timeout(10500);
++    try {
++      const search=await call({action:'wbsearchentities',language:lang,search:title,limit:'5'},signal);
++      const ids=(search?.search||[]).filter(x=>/^Q\d+$/.test(x.id) &&
++        [x.label,x.match?.text,...(x.aliases||[])].some(label=>key(label)===key(title))).map(x=>x.id);
++      if(!ids.length) return null;
++      const data=await call({action:'wbgetentities',ids:ids.join('|'),languages:[lang,'en'].join('|'),props:'info|labels|aliases|claims'},signal);
++      const matches=Object.values(data?.entities||{}).flatMap(e=>{
++        const titleMatch=[...Object.values(e.labels||{}),...Object.values(e.aliases||{}).flat()].some(x=>key(x.value)===key(title));
++        if (!titleMatch || !values(e,'P17').some(x=>x.id===countries[country])) return [];
++        const coordinates=values(e,'P625').filter(x=>x.globe==='http://www.wikidata.org/entity/Q2'&&Number.isFinite(x.latitude)&&Number.isFinite(x.longitude)&&x.precision<=0.001);
++        const level=values(e,'P31').map(x=>physical.get(x.id)).find(Boolean);
++        if(coordinates.length!==1||!level) return [];
++        const p=coordinates[0];
++        const address=values(e,'P6375').find(x=>x.language===languages[country])?.text || values(e,'P6375').find(x=>x.language==='en')?.text || '';
++        return [{id:e.id,name:e.labels?.[lang]?.value||e.labels?.en?.value||title,address,
++          region:'',lat:p.latitude,lon:p.longitude,level,source:'Wikidata',release:String(e.lastrevid||'public-record'),
++          licenses:[['Wikidata','CC0-1.0']]}];
++      });
++      return matches.length===1?matches[0]:null;
++    } catch { return null; }
++  };
++}
+diff --git a/v2-review-20261112/voyage-collection-map.css b/v2-review-20261112/voyage-collection-map.css
+new file mode 100644
+index 0000000..e9735a0
+--- /dev/null
++++ b/v2-review-20261112/voyage-collection-map.css
+@@ -0,0 +1,17 @@
++.voyage-collection-map { min-width:0; width:100%; }
++.voyage-map-canvas { position:relative; width:100%; height:clamp(235px,43vw,360px); border-radius:12px; overflow:hidden; background:var(--soft); }
++.voyage-collection-map [hidden], .v3-food-row[hidden], .ideas-card[hidden], .v3-schedule-event[hidden] { display:none !important; }
++.voyage-location-detail { padding:12px 0 2px; overflow-wrap:anywhere; }
++.voyage-location-detail h4, .voyage-location-detail p { margin:4px 0; }
++.voyage-location-detail a { display:inline-block; margin:4px 14px 4px 0; }
++.voyage-location-notes { white-space:pre-wrap; }
++.voyage-location-pin { border-radius:999px; width:30px; height:30px; padding:0; display:grid; place-items:center; background:var(--blue); color:white; border:2px solid white; box-shadow:0 1px 4px #11243699; }
++.voyage-location-here { background:#12765e; }
++.voyage-location-leaflet { background:none; border:none; }
++.voyage-location-badge { margin:5px 0; align-self:start; }
++.voyage-location-badge:focus-visible, .voyage-location-pin:focus-visible { outline:3px solid #111; }
++.voyage-collection-map button[aria-pressed=true] { background:var(--blue); color:white; }
++
++.voyage-location-address-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 7px; margin:2px 0 4px; min-width:0; overflow-wrap:anywhere; }
++.voyage-location-address-line small { flex-basis:100%; }
++.voyage-location-address { text-decoration:underline; text-underline-offset:2px; }
+diff --git a/v2-review-20261112/voyage-collection-map.js b/v2-review-20261112/voyage-collection-map.js
+new file mode 100644
+index 0000000..f3fc463
+--- /dev/null
++++ b/v2-review-20261112/voyage-collection-map.js
+@@ -0,0 +1,464 @@
++(() => {
++  'use strict';
++  const endpoint = window.VOYAGE_LOCATION_ENDPOINT;
++  const U = window.VoyageUI;
++  if (!U || !/^\/(?!\/)[\w/-]+$/.test(endpoint || '')) return;
++
++  const origin = document.baseURI;
++  const style = Object.assign(document.createElement('link'), {rel:'stylesheet',href:new URL('voyage-collection-map.css',origin).href});
++  document.head.append(style);
++  const labels = {
++    loading:'定位中', pending:'待定位', 'non-map':'非 Google 地圖連結',
++    unknown:'連結類型待確認', missing:'未提供地圖連結'
++  };
++  const countryNames = {泰國:'TH',韓國:'KR',日本:'JP',台灣:'TW',臺灣:'TW',Thailand:'TH',Japan:'JP',Korea:'KR',Taiwan:'TW'};
++  const results = new Map();
++  const queue = [];
++  const panels = new Set();
++  let active = 0;
++  let mapAssets;
++  const link = item => item.mapUrl || item.url || '';
++  const country = trip => String(trip.countryCode || countryNames[trip.country] || '').toUpperCase();
++  const requestKey = (trip,item) => JSON.stringify([country(trip),link(item)]);
++  const storageKey=key=>'voyage-open-position-v1:'+key;
++  function storedResult(key){
++    try{
++      const value=JSON.parse(localStorage.getItem(storageKey(key)));
++      if(value?.status==='located'&&Number.isFinite(value.place?.lat)&&Number.isFinite(value.place?.lon))return value;
++    }catch{}
++    return null;
++  }
++  const make = (tag,text) => Object.assign(document.createElement(tag),{textContent:text||''});
++  function button(text,fn) {
++    const b = make('button',text);
++    b.type = 'button';
++    b.className = 'secondary';
++    b.onclick = fn;
++    return b;
++  }
++  const asset = () => mapAssets ||= new Promise((resolve,reject) => {
++    if (window.maplibregl) return resolve(window.maplibregl);
++    const css = Object.assign(document.createElement('link'),{rel:'stylesheet',href:new URL('maplibre-gl.css',origin).href});
++    const script = Object.assign(document.createElement('script'),{src:new URL('maplibre-gl.js',origin).href});
++    script.onload = () => resolve(window.maplibregl);
++    script.onerror = reject;
++    document.head.append(css,script);
++  });
++  const geo = (trip,item) => results.get(requestKey(trip,item))?.value || {status:link(item)?'loading':'missing'};
++  const safe = value => {
++    try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
++    catch { return ''; }
++  };
++  const anchor = (url,text) => Object.assign(make('a',text),{href:url,rel:'noopener noreferrer',target:'_blank'});
++  const levelLabel=level=>({mall:'商場位置',building:'建物位置',landmark:'景點位置',place:'店家位置'})[level]||'已定位';
++  function originalLinkLabel(original) {
++    const {hostname,pathname}=new URL(original);
++    return /^(?:maps\.app\.goo\.gl|maps\.google\.[a-z.]+)$/u.test(hostname) ||
++      /^(?:www\.)?google\.[a-z.]+$/u.test(hostname)&&pathname.startsWith('/maps')
++      ?'在 Google Maps 開啟原始收藏':'開啟原始連結';
++  }
++  function addressControl(item,place){
++    const original=safe(link(item));
++    const address=item.address || place?.address;
++    if (!address && !original) return null;
++    const control=original?anchor(original,address||originalLinkLabel(original)):make('span',address);
++    control.className='voyage-location-address';
++    if (original) control.setAttribute('aria-label',formatAddressLabel(address,original));
++    return control;
++  }
++  const formatAddressLabel=(address,original)=>[address,originalLinkLabel(original)].filter(Boolean).join('，');
++  function venueText(place){
++    return [place?.venueName,place?.floor,place?.unit ? '櫃位 '+place.unit : ''].filter(Boolean).join(' · ');
++  }
++
++  function clock() {
++    for (const panel of panels) {
++      if (!panel.node.isConnected) {panel.destroy();panels.delete(panel);}
++      else panel.redraw();
++    }
++  }
++  function schedule(trip,item) {
++    if (!link(item)) return;
++    const key = requestKey(trip,item);
++    if (results.has(key)) return;
++    const saved=storedResult(key);
++    if(saved){results.set(key,{value:saved});return;}
++    const request = {url:link(item),country:country(trip),address:item.address||''};
++    const entry = {value:{status:'loading'},request,tries:0,key};
++    results.set(key,entry);
++    queue.push(entry);
++    run();
++  }
++  function run() {
++    if (navigator.onLine === false) return;
++    while (active < 2 && queue.length) {
++      const entry = queue.shift();
++      active++;
++      entry.tries++;
++      fetch(endpoint,{
++        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entry.request),
++        signal:AbortSignal.timeout(21000),credentials:'same-origin'
++      }).then(r=>r.json()).then(value=>{
++        if(entry.value.status==='located')return;
++        entry.value=value;
++        if(value.status==='located'){
++          try{localStorage.setItem(storageKey(entry.key),JSON.stringify(value));}catch{}
++        }
++      })
++        .catch(()=>{if(entry.value.status!=='located')entry.value={...entry.value,status:'pending',reason:'network',retryable:true};})
++        .finally(()=>{
++          active--;
++          if (entry.value.final===false&&entry.value.finalType==='google-maps-place') {
++            setTimeout(()=>{queue.push(entry);run()},15000);
++          } else if (entry.value.retryable && entry.tries < 3) {
++            setTimeout(()=>{queue.push(entry);run()},entry.tries * 3500);
++          }
++          clock();
++          run();
++        });
++    }
++  }
++  window.addEventListener('online',run);
++  window.addEventListener('storage',event=>{
++    if(!event.key?.startsWith('voyage-open-position-v1:'))return;
++    const key=event.key.slice('voyage-open-position-v1:'.length);
++    const value=storedResult(key);
++    if(value){results.set(key,{value});clock();}
++  });
++
++  function km(a,b) {
++    const rad = x => x*Math.PI/180;
++    const h = Math.sin(rad(a.lat-b.lat)/2)**2 + Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(rad(a.lon-b.lon)/2)**2;
++    return 12742*Math.asin(Math.sqrt(Math.min(1,h)));
++  }
++
++  function makePanel(trip, getRows) {
++    const node = make('section');
++    node.className = 'voyage-collection-map v1-box';
++    node.setAttribute('aria-label','收藏地圖');
++    const toolbar = make('div'), canvas = make('div'), detail = make('section'), choices = make('div'), status = make('p');
++    toolbar.className='v1-actions';
++    canvas.className='voyage-map-canvas';
++    detail.className='voyage-location-detail';
++    choices.className='v1-actions voyage-location-choices';
++    status.className='v1-sub';
++    status.setAttribute('role','status');
++    detail.hidden=true;
++    choices.hidden=true;
++    let map, isBright = true, markers = [], center, radius = Infinity, selected, selectedUrl, movementError='', lastDraw='';
++    let visible = false, mapError = '', building = false;
++    let roadKey='';
++    const roadStatus=make('p');
++    roadStatus.className='v1-sub';
++    const roadButton=button('規劃道路路線',async()=>{
++      const rows=getRows().map(({item})=>({country:country(trip),url:link(item)}));
++      const requested=JSON.stringify(rows);
++      const renderer=map;
++      if(!renderer||!isBright||!renderer.isStyleLoaded()){
++        roadStatus.textContent='道路路線需先載入 Bright 底圖';return;
++      }
++      roadButton.disabled=true;
++      roadStatus.textContent='查詢道路中';
++      try{
++        const response=await fetch(window.VOYAGE_ROAD_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},
++          body:requested,signal:AbortSignal.timeout(15000)});
++        const result=await response.json();
++        if(!node.isConnected||map!==renderer||requested!==roadKey)return;
++        if(result.status!=='routed'){
++          roadStatus.textContent=result.reason==='unverified-waypoint'?'先確認所有行程地點的圖釘':'暫時無法取得道路路線';
++          return;
++        }
++        const feature={type:'Feature',properties:{},geometry:result.geometry};
++        const source=renderer.getSource('voyage-ordered-road');
++        if(source)source.setData(feature);
++        else{
++          renderer.addSource('voyage-ordered-road',{type:'geojson',data:feature});
++          renderer.addLayer({id:'voyage-ordered-road',type:'line',source:'voyage-ordered-road',
++            paint:{'line-color':'#2563eb','line-width':4}});
++        }
++        const bounds=result.geometry.coordinates.reduce((box,p)=>box.extend(p),new window.maplibregl.LngLatBounds());
++        renderer.fitBounds(bounds,{padding:28,maxZoom:16,duration:0});
++        roadStatus.textContent='道路順序已連線 · '+result.source;
++      }catch{
++        if(node.isConnected&&requested===roadKey)roadStatus.textContent='道路服務暫時無法連線';
++      }finally{roadButton.disabled=false;}
++    });
++    const location = button('⌖ 我的位置',()=>{
++      movementError='定位中';
++      lastDraw='';
++      redraw();
++      if (!navigator.geolocation) {
++        movementError='此瀏覽器無法取得位置';
++        lastDraw='';
++        return redraw();
++      }
++      navigator.geolocation.getCurrentPosition(p=>{
++        center={lat:p.coords.latitude,lon:p.coords.longitude};
++        movementError='';
++        focus(center);
++        lastDraw='';
++        redraw();
++      },e=>{
++        movementError=({1:'定位權限未開啟',2:'無法取得目前位置',3:'定位逾時'})[e.code] || '定位失敗';
++        lastDraw='';
++        redraw();
++      },{timeout:8000,maximumAge:0});
++    });
++    const ranges = [1,3,5,Infinity].map(n=>{
++      const b=button(Number.isFinite(n)?n+' 公里':'全部',()=>{
++        radius=n;lastDraw='';redraw();
++      });
++      b.dataset.radius=String(n);
++      return b;
++    });
++    toolbar.append(location,...ranges);
++    const attribution=make('small');
++    attribution.className='v1-sub';
++    attribution.append(
++      anchor('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors'),
++      document.createTextNode(' · '),
++      anchor('https://docs.overturemaps.org/attribution/','Overture Places'),
++      document.createTextNode(' · '),
++      anchor('https://www.wikidata.org/wiki/Wikidata:Licensing','Wikidata'),
++      document.createTextNode(' · '),
++      anchor('https://www.cga.gov.tw/GipOpen/wSite/ct?ctNode=3233&mp=999&xItem=28755','海洋委員會海巡署'),
++      document.createTextNode(' · '),
++      anchor('https://data.gov.tw/dataset/139251','內政部國土測繪中心')
++    );
++    node.append(toolbar,status,canvas,attribution,choices,detail);
++    if(/^\/(?!\/)[\w/-]+$/.test(window.VOYAGE_ROAD_ENDPOINT||'')){
++      node.append(roadButton,roadStatus);
++      roadButton.hidden=true;
++    }
++
++    const tripPoint = Number.isFinite(trip.lat)&&Number.isFinite(trip.lon) ? [trip.lon,trip.lat] : [0,0];
++    const focus = p => {
++      if (!map) return;
++      if (isBright) map.jumpTo({center:[p.lon,p.lat],zoom:Math.max(map.getZoom(),14)});
++      else map.setView([p.lat,p.lon],Math.max(map.getZoom(),14));
++    };
++    function show(item) {
++      const value = geo(trip,item);
++      selected=item.id;
++      selectedUrl=link(item);
++      const place = value.place;
++      const heading = make('h4',item.name);
++      const original=safe(link(item));
++      const close = button('收合',()=>{selected=null;detail.hidden=true;});
++      detail.replaceChildren(heading,close);
++      if (place) {
++        const line=[levelLabel(place.level),place.region,venueText(place),'來源 '+place.source].filter(Boolean);
++        detail.append(make('p',line.join(' · ')));
++      } else {
++        detail.append(make('p',labels[value.status] || '待定位'));
++      }
++      const address=addressControl(item,place);
++      if(address)detail.append(address);
++      if(original && (item.address||place?.address)) detail.append(anchor(original,originalLinkLabel(original)));
++      if (item.notes) {
++        const notes = make('details');
++        notes.open = true;
++        const body = make('p',item.notes);
++        body.className='voyage-location-notes';
++        notes.append(make('summary','備註'),body);
++        detail.append(notes);
++      }
++      detail.hidden=false;
++    }
++    function addPin(point,element) {
++      if (isBright) {
++        const label=element.getAttribute('aria-label');
++        const marker=new window.maplibregl.Marker({element}).setLngLat([point.lon,point.lat]).addTo(map);
++        if(label) element.setAttribute('aria-label',label);
++        return marker;
++      }
++      return window.L.marker([point.lat,point.lon],{icon:window.L.divIcon({html:element,className:'voyage-location-leaflet',iconSize:[30,30]})}).addTo(map);
++    }
++    function redraw() {
++      if (!node.isConnected || !visible) return;
++      if(node.closest('#itinerary')&&roadButton.isConnected){
++        const rows=getRows().map(({item})=>({country:country(trip),url:link(item)}));
++        const key=JSON.stringify(rows);
++        roadButton.hidden=rows.length<2;
++        if(key!==roadKey){
++          roadKey=key;
++          roadStatus.textContent='';
++          const source=isBright&&map?.getSource('voyage-ordered-road');
++          if(source)source.setData({type:'FeatureCollection',features:[]});
++        }
++      }
++      const sourceRows = getRows();
++      const currentRows = sourceRows.map(({item,row})=>{
++        schedule(trip,item);
++        const value = geo(trip,item);
++        return {item,row,value,dist:value.place&&center?km(value.place,center):null};
++      });
++      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.type,x.value.status,x.value.place?.id]),center,radius,map?.getZoom(),mapError,movementError]);
++      if (signature===lastDraw) return;
++      lastDraw=signature;
++      const filtered = currentRows.filter(x=>!Number.isFinite(radius)||!center||(x.dist!==null&&x.dist<=radius));
++      const sorted = [...filtered].sort((a,b)=>(a.dist??Infinity)-(b.dist??Infinity));
++      const positioned = currentRows.filter(x=>x.value.place).length;
++      status.textContent=[mapError,movementError,positioned+'／'+currentRows.length+' 筆有圖釘',center?'依直線距離排序':'',center&&Number.isFinite(radius)&&positioned<currentRows.length?'待定位收藏可在「全部」查看':''].filter(Boolean).join(' · ');
++      for (const b of ranges) b.setAttribute('aria-pressed',String(Number(b.dataset.radius)===radius));
++      for (const [i,{item,row,value,dist}] of currentRows.entries()) {
++        if (!row) continue;
++        let inline=row.querySelector('.voyage-location-badge');
++        if (!inline) {inline=make('span');inline.className='voyage-location-badge v1-chip';row.append(inline);}
++        inline.dataset.locationStatus=value.status;
++        inline.textContent=value.place?[levelLabel(value.place.level),dist==null?'':dist.toFixed(2)+' 公里'].filter(Boolean).join(' · '):labels[value.status]||'待定位';
++        let metadata=row.querySelector('.voyage-location-address-line');
++        if (!metadata) {
++          metadata=make('div');
++          metadata.className='voyage-location-address-line';
++          row.append(metadata);
++        }
++        metadata.replaceChildren();
++        const address=addressControl(item,value.place);
++        if (address) {
++          const category=row.classList.contains('v3-food-row')?'🍴':value.place?.level==='landmark'?'📍':
++            value.place?.level==='mall'?'🛍':'📍';
++          const icon=make('span',category);
++          icon.setAttribute('aria-hidden','true');
++          metadata.append(icon,address);
++          const venue=venueText(value.place);
++          if(venue)metadata.append(make('small',venue));
++        }
++        metadata.hidden=!address;
++        inline.tabIndex=value.place?0:-1;
++        inline.setAttribute('role','button');
++        inline.onclick=e=>{e.stopPropagation();if(value.place) focus(value.place);show(item);};
++        inline.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inline.click();}};
++        row.hidden=!filtered.includes(currentRows[i]);
++        if (!node.closest('#itinerary')) row.onclick=e=>{if(!value.place||e.target.closest('button,a,input,textarea,select,summary,[role=button]'))return;focus(value.place);show(item);};
++      }
++      if (center && sorted.length && !node.closest('#itinerary') && sourceRows.every(x=>x.row?.parentElement===sourceRows[0].row?.parentElement)) {
++        const parent=sourceRows[0].row?.parentElement;
++        if (parent) {
++          const collection = new Set(sourceRows.map(x=>x.row));
++          const tail = [...parent.children].findLast(x=>collection.has(x))?.nextSibling || null;
++          for(const x of sorted) parent.insertBefore(x.row,tail);
++        }
++      }
++      if (map) {
++        markers.forEach(m=>m.remove());
++        markers=[];
++        const groups=new Map();
++        for (const x of sorted.filter(x=>x.value.place)) {
++          const p=x.value.place, key=p.lat.toFixed(6)+','+p.lon.toFixed(6);
++          if(!groups.has(key)) groups.set(key,[]);
++          groups.get(key).push(x);
++        }
++        for (const group of groups.values()) {
++          const p=group[0].value.place;
++          const marker=button(group.length>1?String(group.length):'●',e=>{
++            e.stopPropagation();
++            choices.replaceChildren();
++            if(group.length===1){choices.hidden=true;show(group[0].item);}
++            else {
++              choices.hidden=false;
++              for(const x of group) choices.append(button(x.item.name,()=>show(x.item)));
++            }
++          });
++          marker.className='voyage-location-pin';
++          marker.dataset.pin=group.map(x=>x.item.id).join(' ');
++          marker.setAttribute('aria-label',group.length===1?group[0].item.name:'同位置 '+group.length+' 筆收藏');
++          markers.push(addPin(p,marker));
++        }
++        if(center){
++          const me=make('span','我');
++          me.className='voyage-location-pin voyage-location-here';
++          me.setAttribute('aria-label','目前位置');
++          markers.push(addPin(center,me));
++        }
++      }
++      if (selected) {
++        const row=filtered.find(x=>x.item.id===selected && link(x.item)===selectedUrl);
++        if(row) show(row.item);
++        else {selected=null;detail.hidden=true;choices.hidden=true;}
++      }
++    }
++    function adopt(m){map=m;lastDraw='';redraw();}
++    function fallback() {
++      map?.remove();
++      map=null;
++      markers=[];
++      if (!window.L) {mapError='底圖暫時無法載入';lastDraw='';return redraw();}
++      isBright=false;
++      mapError='備用底圖 · OpenStreetMap';
++      const m=window.L.map(canvas,{scrollWheelZoom:false}).setView([tripPoint[1],tripPoint[0]],tripPoint[0]===0?2:12);
++      window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(m);
++      adopt(m);
++    }
++    const observer=new IntersectionObserver(entries=>{
++      if(!entries.some(e=>e.isIntersecting)) return;
++      visible=true;
++      redraw();
++      if(building) return;
++      building=true;
++      asset().then(gl=>{
++        if(!node.isConnected) return;
++        const m=new gl.Map({container:canvas,style:'https://tiles.openfreemap.org/styles/bright',center:tripPoint,zoom:tripPoint[0]===0?2:12,scrollZoom:false});
++        m.addControl(new gl.NavigationControl({showCompass:false}));
++        let loaded=false;
++        m.once('load',()=>{loaded=true;canvas.dataset.basemap='bright';adopt(m);});
++        m.on('error',()=>{if(!loaded&&node.isConnected){fallback();}});
++        map=m;
++      }).catch(()=>{if(node.isConnected) fallback();});
++    });
++    observer.observe(node);
++    const controller={node,redraw,activate:id=>{
++      const entry=getRows().find(x=>x.item.id===id);
++      const point=entry&&geo(trip,entry.item).place;
++      if(!point || !map) return false;
++      focus(point);show(entry.item);node.scrollIntoView({block:'start'});return true;
++    },forceRedraw:()=>{lastDraw='';redraw();},destroy:()=>{observer.disconnect();map?.remove();}};
++    panels.add(controller);
++    return controller;
++  }
++
++  const pages = [['foods','foodWishlist','.v3-food-row'],['ideas','ideaPlaces','.ideas-card']];
++  for (const [page,key,selector] of pages) {
++    const original=U.pages[page];
++    if(!original) continue;
++    U.pages[page]=box=>{
++      original(box);
++      clock();
++      const trip=U.current();
++      const cards=[...box.querySelectorAll(selector)];
++      const items=trip[key]||[];
++      const get=()=>items.map((item,i)=>({item,row:cards[i]}));
++      const controller=makePanel(trip,get);
++      const collection=page==='ideas'?box.querySelector('.ideas-grid'):cards[0]||box.querySelector('.v1-notice');
++      if(collection) collection.before(controller.node);
++      else box.append(controller.node);
++      items.forEach(item=>schedule(trip,item));
++    };
++  }
++
++  let itineraryPanel,currentTrip,requestedDay;
++  function dailyItems(t) {
++    const events=t.days?.[typeof day==='number'?day:0]||[];
++    const cards=[...document.querySelectorAll('#itinerary .v3-schedule-event')].filter(x=>x.getClientRects().length);
++    return events.filter(item=>!['transport','flight'].includes(item.type)).map(item=>{
++      const original=t[item.sourceCollection]?.find?.(x=>x.id===item.sourceItemId && link(x)===link(item));
++      return {item:original?{...item,address:original.address}:item,row:cards.find(x=>x.dataset.eventId===item.id)};
++    });
++  }
++  function updateDaily() {
++    const timeline=document.getElementById('events');
++    if(!timeline) return;
++    const t=U.current();
++    const dayNow=typeof day==='number'?day:0;
++    if(itineraryPanel?.node.isConnected && t===currentTrip && requestedDay===dayNow){itineraryPanel.forceRedraw();return;}
++    itineraryPanel?.node.remove();
++    currentTrip=t;requestedDay=dayNow;
++    itineraryPanel=makePanel(t,()=>dailyItems(t));
++    timeline.before(itineraryPanel.node);
++  }
++  const renderBefore=render;
++  render=function(){renderBefore();updateDaily();clock();};
++  document.addEventListener('voyage-trip-changed',()=>{updateDaily();clock();});
++  window.VoyageCollectionMap={focusEvent:id=>itineraryPanel?.activate(id)===true};
++  updateDaily();
++})();
+diff --git a/v2-review-20261112/voyage-ideas-v1.js b/v2-review-20261112/voyage-ideas-v1.js
+index e94d048..065555b 100644
+--- a/v2-review-20261112/voyage-ideas-v1.js
++++ b/v2-review-20261112/voyage-ideas-v1.js
+@@ -24,6 +24,16 @@ document.head.append(style);
+ const safeUrl=v=>{try{const u=new URL(String(v||''));return u.protocol==='https:'&&u.hostname?u.href:''}catch{return''}};
+ const current=()=>U.current?.();
+ const list=()=>{const t=current();if(!t)return [];if(!Array.isArray(t.ideaPlaces))t.ideaPlaces=[];return t.ideaPlaces};
++function scheduledCount(t,item){
++ const identity=x=>[String(x?.name||'').normalize('NFC').trim(),safeUrl(x?.mapUrl||x?.url)||''];
++ const key=JSON.stringify(identity(item));
++ const unique=list().filter(x=>JSON.stringify(identity(x))===key).length===1;
++ return (t.days||[]).flat().filter(e=>{
++  if(!e||e.type==='transport')return false;
++  if(e.sourceCollection||e.sourceItemId)return e.sourceCollection==='ideaPlaces'&&!!item.id&&e.sourceItemId===item.id;
++  return e.type==='place'&&unique&&!!item.name&&JSON.stringify(identity(e))===key;
++ }).length;
++}
+ function sourceName(url){
+  try{const h=new URL(url).hostname.toLowerCase();if(h.includes('threads.'))return 'Threads';if(h.includes('instagram.com'))return 'Instagram';if(h==='maps.app.goo.gl'||h.includes('google.'))return 'Google Maps';return new URL(url).hostname}catch{return '原始連結'}
+ }
+@@ -37,8 +47,12 @@ function openNew(existing=null){
+   const name=get('vIdeaName'),raw=get('vIdeaUrl'),url=raw?safeUrl(raw):'';
+   if(!name)throw Error('請輸入名稱');
+   if(raw&&!url)throw Error('請輸入完整的 HTTPS 網址');
+-  if(editing){existing.name=name;existing.url=url;existing.notes=get('vIdeaNotes')}
+-  else list().push({id:D.uid(),name,url,notes:get('vIdeaNotes'),createdAt:new Date().toISOString()});
++  const notes=document.getElementById('vIdeaNotes').value;
++  if(editing){
++   const currentItem=list().find(x=>x.id===existing.id);
++   if(currentItem!==existing)throw Error('收藏已變更，請重新開啟編輯');
++   Object.assign(currentItem,{name,url,notes});
++  }else list().push({id:D.uid(),name,url,notes,createdAt:new Date().toISOString()});
+   return true;
+  });
+ }
+@@ -54,11 +68,9 @@ function arrange(item){
+   if(!Number.isInteger(index)||index<0||index>=t.days.length)throw Error('請選擇正確的旅行日期');
+   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw Error('時間格式不正確');
+   if(!Number.isFinite(duration)||duration<0)throw Error('停留分鐘數不正確');
+-  const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo')};
++  const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo'),sourceCollection:'ideaPlaces',sourceItemId:item.id};
+   if(safeUrl(item.url)){event.mapUrl=item.url;event.url=item.url}
+   t.days[index].push(event);
+-  item.scheduledCount=(Number(item.scheduledCount)||0)+1;
+-  item.lastScheduledDay=index;
+   U.toast('已加入第 '+(index+1)+' 天行程；收藏仍會保留');
+   return true;
+  });
+@@ -81,7 +93,8 @@ function renderIdeas(box){
+   if(item.notes)card.append(E('p',{class:'ideas-note',text:item.notes}));
+   const url=safeUrl(item.url);
+   if(url)card.append(E('a',{class:'ideas-source',href:url,target:'_blank',rel:'noopener noreferrer',text:'🔗 開啟 '+sourceName(url)+' 原始連結'}));
+-  if(item.scheduledCount)card.append(E('span',{class:'ideas-status',text:'已安排到行程 '+item.scheduledCount+' 次'}));
++  const count=scheduledCount(t,item);
++  if(count)card.append(E('span',{class:'ideas-status',text:'已安排到行程 '+count+' 次'}));
+   const actions=E('div',{class:'ideas-actions'});
+   actions.append(button('📅 加入每日行程',()=>arrange(item),'primary'),button('編輯',()=>openNew(item)),button('刪除收藏',()=>{
+    if(!confirm('確定刪除「'+item.name+'」的收藏嗎？已加入每日行程的活動不會刪除。'))return;
