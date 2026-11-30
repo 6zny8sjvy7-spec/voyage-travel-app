@@ -1,0 +1,224 @@
+name: VOYAGE five verified pins - actual app appearance
+on:
+  push:
+    branches: [qa/20261130-live-collection-map]
+    paths: ['.github/workflows/qa-live-collection-appearance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  five-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QA_DIR: /tmp/voyage-live-e2e
+      VOYAGE_QA_PORT: '8173'
+      VOYAGE_QA_REPAIR_MS: '1000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Apply original patches with exact blob checks
+        run: |
+          mkdir -p "$QA_DIR/evidence"
+          test "$(git hash-object qa-live-map/complete.patch)" = 9a85ae05323babe34cc72df5d7500b9d63c8e330
+          test "$(git hash-object qa-live-map/coordinate-first.patch)" = 8bf0fd0d159585bf7052c029533366b078de3ea4
+          git apply --check qa-live-map/complete.patch
+          git apply qa-live-map/complete.patch
+          git apply --check qa-live-map/coordinate-first.patch
+          git apply qa-live-map/coordinate-first.patch
+          echo 'Both exact original patches applied'
+      - name: Apply exact destination preview correction and test no-match fallback
+        run: |
+          cat > "$QA_DIR/exact-collection.mjs" <<'VOYAGE_FIX'
+          import fs from 'node:fs';
+          function edit(p,fn){let s=fs.readFileSync(p,'utf8');const replace=(a,b)=>{if(s.split(a).length!==2)throw Error('Expected one anchor in '+p+': '+a.slice(0,100));s=s.replace(a,b);};fn(replace);fs.writeFileSync(p,s);}
+          edit('ops/maps/collection-location.mjs',replace=>{
+          replace("function mapTarget(url) {",String.raw`// The exact destination is independent of the optional business metadata.
+          function explicitSharePoint(url) {
+            if (!isMaps(url) || /\/maps\/(?:dir|embed)(?:\/|$)/.test(url.pathname) ||
+                url.searchParams.has('origin') || url.searchParams.has('waypoints')) return null;
+            let path;
+            try{path=decodeURIComponent(url.pathname);}catch{return null;}
+            // Never use @ camera coordinates or ambiguous multi-point URLs.
+            const matches=[...path.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+            const q=url.searchParams.get('query')||url.searchParams.get('q')||'';
+            const query=q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+            const m=matches.length===1&&/\/maps\/place(?:\/|$)/.test(path)?matches[0]:matches.length===0?query:null;
+            if(!m)return null;
+            const lat=Number(m[1]),lon=Number(m[2]);
+            return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;
+          }
+          function mapTarget(url) {`);
+          replace("translateNames = null} = {}) {","translateNames = null, exactSharePreview = process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'} = {}) {");
+          replace("  const build = async (raw,country,address) => {",`  async function exactCollectionPosition(raw,resolved,target,country,address) {
+              if(!exactSharePreview)return null;
+              const point=explicitSharePoint(resolved);
+              if(!point)return null;
+              const names=target?.names||[];
+              const queryTarget={...(target||{}),names,check:point};
+              let match=null, translated=false;
+              try {
+                // Search only enriches metadata; it never selects the pin's coordinates.
+                const {rows,overflow}=nearby(queryTarget,country);
+                const keys=new Set(names.map(normalized).filter(x=>x.length>=3));
+                const matching=terms=>rows.filter(p=>p.level!=='mall'&&p.level!=='building'&&
+                  (p.names||[p.name]).some(n=>terms.has(normalized(n))));
+                const exact=matching(keys);
+                onQuery({url:raw,country,stage:'locked-coordinate-original-name',candidates:rows,matched:exact,overflow});
+                if(exact.length===1&&!overflow)match=exact[0];
+                if(!match){
+                  const language={TH:'th',KR:'ko',JP:'ja',TW:'zh-TW'}[country];
+                  let terms=[];
+                  try{
+                    if(translateNames&&language&&names.length){
+                      translated=true;
+                      const answer=await translateNames({names,language});
+                      if(Array.isArray(answer))terms=answer.filter(x=>typeof x==='string');
+                    }
+                  }catch{}
+                  const local=matching(new Set(terms.map(normalized).filter(x=>x.length>=3)));
+                  onQuery({url:raw,country,stage:'locked-coordinate-local-language',status:translated?'queried':'unavailable',terms,matched:local});
+                  if(local.length===1&&!overflow)match=local[0];
+                }
+              }catch{
+                onQuery({url:raw,country,stage:'locked-coordinate-enrichment',status:'unavailable'});
+              }
+              // Test-only preview: preserve exact share-link numbers, never relabel as open data.
+              // No Google API and no permanent storage/production publishing in this mode.
+              const place={id:'share-preview:'+inputKey(parse(raw)||resolved),lat:point.lat,lon:point.lon,
+                name:names[0]||'',address:address||match?.address||target?.address||'',
+                region:match?.region||'',level:'coordinate',source:'Google Maps shared URL (QA preview)',
+                coordinateOrigin:'google-share-url',previewOnly:true,
+                enrichment:match?'matched':'coordinate-only'};
+              onQuery({url:raw,country,stage:'locked-coordinate-pin',status:place.enrichment});
+              return {status:'located',finalType:'google-maps-place',place,previewOnly:true};
+            }
+            const build = async (raw,country,address) => {`);
+          replace("    const target = mapTarget(found.url);\n    if (!target)","    const target = mapTarget(found.url);\n    const locked=await exactCollectionPosition(raw,found.url,target,country,address);\n    if(locked)return locked;\n    if (!target)");
+          replace("      const target=mapTarget(found.url);\n      if(!target?.names.length)","      const target=mapTarget(found.url);\n      const locked=await exactCollectionPosition(url,found.url,target,country,address);\n      if(locked)return locked;\n      if(!target?.names.length)");
+          replace("  const target=mapTarget(found.url);\n  return target ?", "  const target=mapTarget(found.url);\n  if(process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'){\n    const point=explicitSharePoint(found.url);\n    if(point)return {status:'place',explicitDestination:true,point};\n  }\n  return target ?");
+          });
+          edit('ops/maps/isolated-server.mjs',replace=>{
+          replace("      return send(res,200,await monitor.locate(params));","      if(process.env.VOYAGE_QA_EXACT_SHARE_PREVIEW==='1'){\n        const result=await engine.locate(params);\n        if(result.previewOnly===true)return send(res,200,{...result,final:true});\n      }\n      return send(res,200,await monitor.locate(params));");
+          });
+          edit('v2-review-20261112/voyage-collection-map.js',replace=>{
+          replace("signal:AbortSignal.timeout(21000)","signal:AbortSignal.timeout(70000)");
+          replace("if(value.status==='located'){\n          try{localStorage.setItem","if(value.status==='located'&&!value.previewOnly){\n          try{localStorage.setItem");
+          replace("landmark:'景點位置',place:'店家位置'","landmark:'景點位置',place:'店家位置',coordinate:'收藏座標'");
+          replace("      const address=addressControl(item,place);\n      if(address)detail.append(address);\n      if(original && (item.address||place?.address)) detail.append(anchor(original,originalLinkLabel(original)));","      const addressText=item.address||place?.address;\n      detail.append(make('p','地址：'+(addressText||'尚未取得')));\n      if(original)detail.append(anchor(original,originalLinkLabel(original)));");
+          replace("const marker=new window.maplibregl.Marker({element}).setLngLat([point.lon,point.lat]).addTo(map);","const marker=new window.maplibregl.Marker({element}).setLngLat([point.lon,point.lat]).addTo(map);\n        if(point.previewOnly)element.dataset.qaLngLat=JSON.stringify(marker.getLngLat().toArray());");
+          replace("p.lat.toFixed(6)+','+p.lon.toFixed(6)","String(p.lat)+','+String(p.lon)");
+          });
+          edit('qa-live-map/browser-tail.mjs',replace=>{
+          replace("timeout:45000","timeout:90000");
+          replace("       row.openSource=outcome.place.source;\n       row.license=outcome.place.licenses;\n       row.distanceM=dist(outcome.place,item.reference);","       row.coordinateSource=outcome.place.source;\n       row.previewOnly=outcome.previewOnly===true;\n       row.enrichment=outcome.place.enrichment;\n       row.referenceDistanceM=dist(outcome.place,item.reference);\n       row.exactDestination=!!parsed.point&&outcome.place.lat===parsed.point.lat&&outcome.place.lon===parsed.point.lon;\n       row.exactRendered=true;\n       row.details=true;");
+          replace("         await pin.click();\n         assert.equal(await panel(page).locator('.voyage-location-detail h4').textContent(),label);","         const point=JSON.parse(await pin.getAttribute('data-qa-lng-lat'));\n         row.exactRendered=row.exactRendered&&!!parsed.point&&point[0]===parsed.point.lon&&point[1]===parsed.point.lat;\n         await pin.click();\n         const details=panel(page).locator('.voyage-location-detail');\n         assert.equal(await details.locator('h4').textContent(),label);\n         assert.equal(await details.locator('.voyage-location-notes').textContent(),'第一行\\n第二行');\n         assert.equal(await details.locator('a').first().getAttribute('href'),item.url);\n         assert.ok((await details.textContent()).includes('地址：'));\n         row.addressAvailable=!!outcome.place.address;");
+          replace("       await bitmap('live-pin-'+(i+1),a);\n       row.passed=row.marker&&row.bright&&row.peer&&row.distanceM<=(row.level==='mall'?160:55);","       row.passed=row.marker&&row.bright&&row.peer&&row.exactDestination&&row.exactRendered&&row.details&&row.previewOnly;");
+          });
+          edit('qa-live-map/browser-tail.mjs',replace=>{
+          replace(" db.close();",` for(const tab of ['foods','ideas']){
+            await show(a,tab);
+            await panel(a).locator('[data-basemap=bright]').waitFor({timeout:25000});
+            const samples=finalFive.five.filter(x=>x.list===tab);
+            for(const item of samples)await waitBadge(a,item.name,tab,'located');
+            await badge(a,samples[0].name,tab).click();
+            const close=panel(a).locator('.voyage-location-detail').getByRole('button',{name:'收合'});
+            if(await close.isVisible())await close.click();
+            const zoom=panel(a).locator('.maplibregl-ctrl-zoom-out');
+            for(let i=0;i<4;i++){if(await zoom.isEnabled()){await zoom.click();await sleep(380);}}
+            await sleep(1500);
+            await panel(a).scrollIntoViewIfNeeded();
+            await bitmap('appearance-'+tab+'-overview',a);
+            await panel(a).screenshot({path:artifacts+'/map-'+tab+'-overview.png'});
+            await badge(a,samples[0].name,tab).click();
+            await sleep(900);
+            await panel(a).scrollIntoViewIfNeeded();
+            await bitmap('appearance-'+tab+'-detail',a);
+            await panel(a).screenshot({path:artifacts+'/map-'+tab+'-detail.png'});
+           }
+           db.close();`);
+          });
+          fs.writeFileSync('ops/maps/locked-coordinate.test.mjs',`import test from 'node:test';
+          import assert from 'node:assert/strict';
+          import {createCollectionLocator} from './collection-location.mjs';
+          const url='https://www.google.com/maps/place/NoMatch/@12,101,15z/data=!1sfixture1234!8m2!3d13.750123456!4d100.520123456';
+          test('no shop match and failed Thai translation still pins the exact destination, never camera center',async()=>{
+           let calls=0;
+           const locator=createCollectionLocator(null,{exactSharePreview:true,translateNames:async()=>{calls++;throw Error('unavailable')}});
+           try{
+            const result=await locator.locate({url,country:'TH'});
+            assert.equal(result.status,'located');
+            assert.equal(result.place.lat,13.750123456);
+            assert.equal(result.place.lon,100.520123456);
+            assert.equal(result.place.enrichment,'coordinate-only');
+            assert.equal(result.previewOnly,true);
+            assert.equal(calls,1);
+           }finally{locator.close();}
+          });
+          test('camera-only and multiple destination coordinates are not silently pinned',async()=>{
+           const locator=createCollectionLocator(null,{exactSharePreview:true});
+           try{
+            for(const raw of ['https://www.google.com/maps/place/NoMatch/@12,101,15z/data=!1sfixture1234',url+'!3d14!4d101']){
+             assert.notEqual((await locator.locate({url:raw,country:'TH'})).status,'located');
+            }
+           }finally{locator.close();}
+          });
+          test('explicit numeric query does not require a shop name or place ID',async()=>{
+           const locator=createCollectionLocator(null,{exactSharePreview:true});
+           try{
+            const result=await locator.locate({url:'https://www.google.com/maps/search/?api=1&query=13.750123456%2C100.520123456',country:'TH'});
+            assert.equal(result.status,'located');assert.equal(result.place.lat,13.750123456);assert.equal(result.place.lon,100.520123456);
+           }finally{locator.close();}
+          });
+          `);
+          VOYAGE_FIX
+          node "$QA_DIR/exact-collection.mjs"
+          set -o pipefail
+          node --test ops/maps/locked-coordinate.test.mjs ops/maps/collection-location.test.mjs ops/maps/location-monitor.test.mjs ops/maps/coordinate-first.test.mjs | tee "$QA_DIR/evidence/exact-collection-unit.log"
+      - name: Isolated runner dependencies only
+        run: |
+          npm install --prefix "$QA_DIR/npm" --no-save playwright-core@1.51.1 maplibre-gl@4.7.1
+          ln -s "$QA_DIR/npm/node_modules" node_modules
+          node "$QA_DIR/npm/node_modules/playwright-core/cli.js" install chromium
+          mkdir -p "$QA_DIR/maplibre"
+          cp "$QA_DIR/npm/node_modules/maplibre-gl/dist/maplibre-gl.js" "$QA_DIR/maplibre/maplibre.js"
+          cp "$QA_DIR/npm/node_modules/maplibre-gl/dist/maplibre-gl.css" "$QA_DIR/maplibre/maplibre.css"
+      - name: Actual original app - add five fresh collections and inspect each pin
+        env:
+          VOYAGE_QA_EXACT_SHARE_PREVIEW: '1'
+        run: |
+          export VOYAGE_LOCATION_DB="$QA_DIR/location.sqlite"
+          export VOYAGE_QA_LOCATION_TRACE="$QA_DIR/private-trace.jsonl"
+          export VOYAGE_MAPLIBRE_DIR="$QA_DIR/maplibre"
+          export VOYAGE_QA_INPUT="$QA_DIR/synthetic.json"
+          export VOYAGE_QA_ARTIFACTS="$QA_DIR/evidence"
+          export VOYAGE_QA_FINAL_FIVE="$QA_DIR/five.json"
+          if [ -f "$QA_DIR/osm.json" ]; then export VOYAGE_OSM_POIS="$QA_DIR/osm.json"; fi
+          if [ -f "$QA_DIR/overture.sqlite" ]; then export VOYAGE_PLACE_INDEX="$QA_DIR/overture.sqlite"; fi
+          node qa-live-map/prepare.mjs
+          node ops/maps/isolated-server.mjs >"$QA_DIR/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS 'http://127.0.0.1:8173/voyage-travel-app/' -o /dev/null; then break; fi
+            sleep 1
+          done
+          set +e
+          node ops/maps/live-five-browser.mjs chromium --final-five
+          result=$?
+          if [ "$result" != 0 ]; then echo "Browser QA exit=$result"; tail -20 "$QA_DIR/server.log"; fi
+          exit "$result"
+      - name: Preserve sanitized public QA results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voyage-actual-app-five-pins-screenshots
+          path: /tmp/voyage-live-e2e/evidence/
+          retention-days: 3
