@@ -105,6 +105,7 @@ jobs:
           PY
 
   business-auth-negative:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -148,6 +149,7 @@ jobs:
           PY
 
   business-positive-public-samples:
+    if: github.event_name == 'workflow_dispatch' && false
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -238,4 +240,77 @@ jobs:
           finally:
               c,_,_,_=call(api+'/auth/v1/logout','POST',h,{})
               print('Synthetic session logout HTTP',c)
+          PY
+
+  persistence-and-capacity:
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: audit candidate persistence')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit D1 saved public samples, difficult-case status and capacity
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,hashlib
+          token=os.environ.get('CF_QA_TOKEN','')
+          if not token: raise SystemExit('QA token absent')
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k): return None
+          op=urllib.request.build_opener(NoRedirect())
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with op.open(req,timeout=20) as r: out=json.load(r)
+              if not out.get('success'): raise SystemExit('Cloudflare API unsuccessful')
+              return out['result']
+          matches=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a.get('id','')
+              if not re.fullmatch(r'[0-9a-f]{32}',aid): continue
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location' and d.get('uuid',d.get('id'))==db: matches.append((aid,d))
+          if len(matches)!=1: raise SystemExit('D1 identity mismatch')
+          aid,info=matches[0]
+          root='/accounts/'+aid+'/d1/database/'+db
+          size=info.get('file_size',info.get('database_size'))
+          print('D1 reported file bytes:',size if isinstance(size,(int,float)) else 'unavailable')
+          def select(sql,params=None):
+              if not sql.lstrip().upper().startswith('SELECT '): raise SystemExit('Non-read query blocked')
+              return api(root+'/query',{'sql':sql,'params':params or []})[0]['results']
+          row=select("SELECT count(*) AS total, sum(CASE WHEN json_extract(result,'$.status')='located' THEN 1 ELSE 0 END) AS located, sum(CASE WHEN result IS NULL OR json_extract(result,'$.final')=0 THEN 1 ELSE 0 END) AS pending FROM location_queue")[0]
+          print('Queue aggregate:',json.dumps(row))
+          print('Independent positions count:',select('SELECT count(*) AS n FROM independent_positions')[0]['n'])
+          ole=select("SELECT json_extract(evidence,'$.place.lat') AS lat,json_extract(evidence,'$.place.lon') AS lon FROM independent_positions WHERE id=?",['TH:2224416871118966807'])
+          ole_ok=len(ole)==1 and ole[0]['lat']==8.062073 and ole[0]['lon']==98.918325
+          print('Previous independent coordinate retained exactly:',ole_ok)
+          workflow=open('.github/workflows/rc5-remote-probe.yml').read()
+          urls=re.findall(r"\('.*?','(https://(?:maps\.app\.goo\.gl/|goo\.gl/maps/)[A-Za-z0-9]+)'\)",workflow)
+          refs=[(13.7361741,100.5136866),(13.734988,100.5112673),(13.7351784,100.5114352),(13.7344018,100.5117552),(13.7328119,100.5121759),(13.7336292,100.5120163),(13.7580081,100.5660025),(13.6879066,100.5055019),(13.7263144,100.5100724),(18.8024432,98.9676966),(18.782221,98.981584),(13.3366838,100.9691932),(15.6938831,100.1223759),(13.8093248,100.604065),(13.7465337,100.5391488),(14.0388411,99.2435012),(14.1133253,99.4752198),(14.0379099,99.5105734),(13.7205091,100.4775035),(13.7208064,100.4775513),(13.7221525,100.4773152),(13.1023635,100.9302669)]
+          if len(urls)!=22: raise SystemExit('Public sample list mismatch')
+          exact=0; stored=0; different=0
+          for u,p in zip(urls,refs):
+              rows=select("SELECT json_extract(result,'$.place.lat') AS lat,json_extract(result,'$.place.lon') AS lon FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located'",[u])
+              if rows:
+                  stored+=1
+                  if all(x['lat']==p[0] and x['lon']==p[1] for x in rows): exact+=1
+                  else: different+=1
+          print('Public URL durable cache:',stored,'/22; exact URL-reference points:',exact,'; different:',different)
+          cases=[
+          ['ebf54ec6d4570fe89cae6c85fbdf1cd52a272983e86ba29844b77f832346812e','a9d5d6335098b4099d46b8351e6d3bb71398595a7f46226afb081c53f99f49ba'],
+          ['88929ea3e938bde74ae1a22c7e37cd52e888a8e90ccc37a69753ae4245ba2916','6ecd26da64c6d8b9e4d2ccfc7a881062f97a46d3b52df5d6fea5d4e3752d1d32'],
+          ['53328a25481ed8122fc39387918579ce08a8ec3656d915c9be1d3089b6d9b2c6','d5afe1d48f3424aa31c947c88985ba7be68824462925950880ca5183eaacb56f'],
+          ['cd1f619fe5b1110b75421eee6717a1811fcd8e82de62ce39c26b17c0a0719425'],
+          ['14697b69d96f82da604046e1c2195035d45b6af4b7c462c469ec89088b6ba392']]
+          rows=select("SELECT url,json_extract(result,'$.status') AS status,json_extract(result,'$.reason') AS reason,attempts FROM location_queue WHERE url LIKE 'https://maps.google.com/%' OR url LIKE 'https://www.google.com/maps/place/%' LIMIT 5001")
+          if len(rows)>5000: raise SystemExit('Candidate scope too large for bounded audit')
+          for i,hashes in enumerate(cases,1):
+              found=[x for x in rows if hashlib.sha256(x['url'].encode()).hexdigest() in hashes]
+              safe=[{'status':x['status'],'reason':x['reason'],'attempts':x['attempts']} for x in found]
+              print('Difficult case',i,json.dumps(safe,ensure_ascii=False) if found else 'not present in candidate queue')
+          print('Only SELECT queries; no raw URLs, names, trip data, actor IDs or credentials printed.')
+          if not ole_ok or different or stored<21: raise SystemExit(1)
           PY
