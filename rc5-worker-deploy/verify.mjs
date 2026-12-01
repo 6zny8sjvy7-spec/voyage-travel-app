@@ -1,0 +1,13 @@
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+const path=new URL('./worker.mjs',import.meta.url);
+const bytes=readFileSync(path);
+assert.equal(createHash('sha256').update(bytes).digest('hex'),'52d8c1faea0881034d01685a42b4f00fdc04efef0a3598675fd8466752a0fb01','RC5 artifact missing or differs from the audited source');
+const c=JSON.parse(readFileSync(new URL('./wrangler.jsonc',import.meta.url),'utf8'));
+assert.equal(c.name,'voyage-location-candidate');
+assert.equal(c.main,'worker.mjs');
+assert.equal(c.keep_vars,true);
+assert.deepEqual(c.triggers.crons,['*/5 * * * *']);
+assert.deepEqual(c.d1_databases,[{binding:'LOCATIONS',database_name:'voyage-location',database_id:'99366358-c715-4ebb-bd0a-361367fc685b'}]);
+console.log('Candidate artifact and deployment configuration verified; no remote actions performed.');

@@ -1,0 +1,11 @@
+{
+  "name": "voyage-location-candidate",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "NEARBY_OSM": "1" },
+  "d1_databases": [{ "binding": "LOCATIONS", "database_name": "voyage-location", "database_id": "99366358-c715-4ebb-bd0a-361367fc685b" }]
+}
