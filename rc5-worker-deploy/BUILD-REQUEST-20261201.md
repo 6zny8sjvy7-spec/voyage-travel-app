@@ -1,0 +1,1 @@
+RC5 candidate version upload preflight requested after dashboard Git integration setup. Reconstruct and verify exact audited Worker. Upload an inactive version only; do not activate it, merge main, run migrations or modify production travel data.
