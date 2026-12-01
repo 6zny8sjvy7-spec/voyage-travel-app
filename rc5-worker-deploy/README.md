@@ -6,4 +6,6 @@ Work source commit: bd8b7db78581de24454fc38830fba2a649afef56.
 Audited complete source tree after keep_vars fix: 0aed56098205419510bf750fc335579335d45542.
 Expected generated worker.mjs SHA-256: 52d8c1faea0881034d01685a42b4f00fdc04efef0a3598675fd8466752a0fb01.
 
-The exact generated worker.mjs must be uploaded to this directory before preflight can pass. Run node verify.mjs. Do not connect automatic deployment or activate any version until the existing candidate's D1, environment variables, authorization and data-source rights are verified. Never target the backup Worker or main. Runtime credentials must stay in Cloudflare. Existing successful D1 rows must not be reset or overwritten.
+The seven binary artifact parts are lossless transport of the single generated worker.mjs from that complete source. They are not patches or separate source versions. Run node verify.mjs to reconstruct the exact 46220-byte worker and verify every Git blob hash and the full SHA-256, plus target configuration. Do not edit the generated output or the transport pieces.
+
+Cloudflare existing Worker connection is not yet authorized. Do not activate any version before verifying candidate isolation, existing D1, runtime variables, Cron, authorization and data-source rights. Use version upload, not automatic live deployment, during preflight. Never target the backup Worker or main. Runtime credentials must stay in Cloudflare. Existing successful D1 rows must not be reset or overwritten.
