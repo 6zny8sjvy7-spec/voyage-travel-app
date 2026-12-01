@@ -146,3 +146,96 @@ jobs:
                       bad+=not ok
           if bad: raise SystemExit(1)
           PY
+
+  business-positive-public-samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Authenticated candidate API and public location samples
+        run: |
+          python3 - <<'PY'
+          import subprocess, json, time, os, re, tempfile, pathlib, concurrent.futures, html, urllib.parse
+          api='https://jebxjyxpuxgnmowndhqb.supabase.co'
+          key='sb_publishable_u9TGFHu8-OG1UUL9TYAwFA_j9LgB8vZ'
+          host='https://voyage-location-candidate.kngb2sjjd7.workers.dev'
+          origin='https://6zny8sjvy7-spec.github.io'
+          def call(url, method='GET', headers=None, body=None, timeout=20):
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)
+                  args=['curl','--silent','--show-error','--max-time',str(timeout),'-X',method,'-D',str(p/'h'),'-o',str(p/'b'),'-w','%{http_code}']
+                  for k,v in (headers or {}).items(): args+=['-H',k+': '+v]
+                  if body is not None: args+=['--data-binary',json.dumps(body,ensure_ascii=False)]
+                  start=time.monotonic()
+                  res=subprocess.run(args+[url],capture_output=True,text=True)
+                  raw=(p/'b').read_bytes() if (p/'b').exists() else b''
+                  hdr={k.lower():v.strip() for ln in (p/'h').read_text(errors='replace').splitlines() if ':' in ln for k,v in [ln.split(':',1)]} if (p/'h').exists() else {}
+                  return (int(res.stdout) if res.stdout.isdigit() else 0, raw,hdr,round((time.monotonic()-start)*1000))
+          def decoded(raw):
+              try: return json.loads(raw)
+              except Exception: return {}
+          h={'apikey':key,'Content-Type':'application/json'}
+          status,raw,_,_=call(api+'/auth/v1/signup','POST',h,{'data':{'nickname':'QA RC5 '+os.environ['GITHUB_RUN_ID'][-10:]}})
+          account=decoded(raw)
+          token=account.get('access_token','')
+          if not token:
+              print('Synthetic anonymous session creation failed HTTP',status, 'code',account.get('error_code','unknown'))
+              raise SystemExit(1)
+          print('Synthetic auth-only account created; no travel or member creation')
+          print('::add-mask::'+token)
+          if account.get('refresh_token'): print('::add-mask::'+account['refresh_token'])
+          h['Authorization']='Bearer '+token
+          ah={'Origin':origin,'Content-Type':'application/json','Authorization':'Bearer '+token}
+          samples=[
+            ('Sunset Coffee Roaster Talat Noi','https://maps.app.goo.gl/qDAF3xtibLYrHBm4A'),
+            ('Talat Noi Museum','https://maps.app.goo.gl/TPsrVUwjfvkD2XJEA'),
+            ('Timo and Tintin','https://maps.app.goo.gl/42TwgGFGJCZwHi4J7'),
+            ('Chow Sue Kong Shrine','https://maps.app.goo.gl/DnJNSozKPpQ8H6Ka7'),
+            ('Hon Wong Shrine','https://maps.app.goo.gl/zXNQDY92MSWGd6z26'),
+            ('SOULS CAFE','https://maps.app.goo.gl/DCu5h3ktirccR7U9'),
+            ('HOLEN เซ็นทรัลพระราม 9','https://maps.app.goo.gl/PwJ4LKsxDwaV1ZNh8'),
+            ('HOLEN Terminal 21 Rama 3','https://maps.app.goo.gl/M1u7KTp5m1DWvP4C7'),
+            ('LOFT Siam Discovery','https://goo.gl/maps/2R6pL4NzYn7Vy1dG9'),
+            ('ร้านนายอินทร์ สาขา MAYA เชียงใหม่','https://goo.gl/maps/t5g3sdbdyLprpSMt6'),
+            ('Pingviman Hotel','https://goo.gl/maps/YTCWcdWH1r3h32V18'),
+            ('Central Chonburi','https://goo.gl/maps/4pEHKzYeG3p69VCBA'),
+            ('Naiin V Square','https://goo.gl/maps/zSsSTCSZPBdKwcQX9'),
+            ('Blue Penguin Cafe','https://maps.app.goo.gl/SMtGitgQYN6Ar59T6'),
+            ('Chan CentralWorld','https://maps.app.goo.gl/gdfYbTN8LUsRJ9LDA'),
+            ('ปราสาทเมืองสิงห์','https://maps.app.goo.gl/jRpnNstnVpwDYrNg6'),
+            ('นิลกาญจน์','https://maps.app.goo.gl/yZ3owtAW9ntFDRvJ9'),
+            ('Davenport Cafe','https://maps.app.goo.gl/d9BPKB5Zp2DYyvep8'),
+            ('I-Tim Kai Khaeng','https://goo.gl/maps/2bfU3Q2waLMenizH8'),
+            ('ตลาดพลู','https://goo.gl/maps/2cNsGn7ZgM3ieEr2A'),
+            ('Talat Phlu dessert shop','https://maps.app.goo.gl/g1GfCU61djK6at158'),
+            ('GISTDA Space Inspirium','https://goo.gl/maps/iR7YP8Hr2MJay75BA')]
+          def locate(item):
+              name,url=item
+              payload={'country':'TH','name':name,'url':url}
+              c,b,headers,ms=call(host+'/v1/locate','POST',ah,payload,timeout=20)
+              o=decoded(b); p=o.get('place') or {}
+              ok=c==200 and o.get('status')=='located' and not o.get('previewOnly') and not p.get('previewOnly') and isinstance(p.get('lat'),(int,float)) and isinstance(p.get('lon'),(int,float))
+              reason=o.get('reason','')
+              reason=reason if isinstance(reason,str) and re.fullmatch(r'[\w-]{0,80}',reason) else 'other'
+              print(json.dumps({'sample':name,'http':c,'ms':ms,'located':ok,'reason':reason,'source':p.get('source','') if ok else '', 'lat':p.get('lat') if ok else None,'lon':p.get('lon') if ok else None,'cors':headers.get('access-control-allow-origin')==origin},ensure_ascii=False),flush=True)
+              return ok
+          try:
+              c,b,_,_=call(api+'/auth/v1/user','GET',h)
+              if c!=200 or not decoded(b).get('id'): raise SystemExit('Synthetic session verification failed')
+              c,b,_,_=call(api+'/rest/v1/rpc/voyage_identity','POST',h,{})
+              if c!=200 or not decoded(b).get('id'): raise SystemExit('Canonical identity verification failed')
+              print('Both Supabase authentication and canonical identity confirmed')
+              for path,payload in [('/v1/locate',{'country':'QA'}),('/v1/activity',{'read':0,'seen':0})]:
+                  c,b,_,ms=call(host+path,'POST',ah,payload)
+                  o=decoded(b)
+                  ok=c==200 and (o.get('reason')=='unsupported-region' if path.endswith('locate') else o.get('read')==0 and o.get('seen')==0)
+                  print(path,'positive-auth',c,ms,'PASS' if ok else 'FAIL',o.get('reason',''))
+                  if not ok: raise SystemExit(1)
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                  results=list(ex.map(locate,samples))
+              print('KNOWN_PUBLIC_REMOTE_FIRST_PASS',sum(results),'/',len(results),'not new isolated samples; first authenticated remote run')
+              print('No travel or member table writes. Candidate queue and synthetic cursor may retain QA records.')
+              if sum(results)<21: raise SystemExit(1)
+          finally:
+              c,_,_,_=call(api+'/auth/v1/logout','POST',h,{})
+              print('Synthetic session logout HTTP',c)
+          PY
