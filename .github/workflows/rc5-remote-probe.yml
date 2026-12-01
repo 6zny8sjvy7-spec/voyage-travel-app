@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   probe:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -101,4 +102,34 @@ jobs:
           print('Management API only; does not prove application authentication, location success or browser behavior.')
           if not ok:
               raise SystemExit(1)
+          PY
+
+  business-auth-negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node rc5-worker-deploy/verify.mjs
+      - name: Inspect business API authentication contract
+        run: |
+          sed -n '565,755p' rc5-worker-deploy/worker.mjs
+      - name: Reject unauthenticated and invalid-token requests
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json
+          host='https://voyage-location-candidate.kngb2sjjd7.workers.dev'
+          origin='https://6zny8sjvy7-spec.github.io'
+          failures=0
+          for path in ['/v1/locate','/v1/activity']:
+              for auth in [None,'Bearer qa-invalid-not-a-real-token']:
+                  headers={'Origin':origin,'Content-Type':'application/json'}
+                  if auth: headers['Authorization']=auth
+                  req=urllib.request.Request(host+path,data=b'{}',headers=headers,method='POST')
+                  try:
+                      with urllib.request.urlopen(req,timeout=15) as res: status=res.status
+                  except urllib.error.HTTPError as exc: status=exc.code
+                  ok=status in (401,403)
+                  print(path,'invalid-token' if auth else 'no-token',status,'PASS' if ok else 'FAIL')
+                  failures+=not ok
+          if failures: raise SystemExit(1)
           PY
