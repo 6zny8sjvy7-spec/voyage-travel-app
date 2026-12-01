@@ -110,26 +110,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node rc5-worker-deploy/verify.mjs
-      - name: Inspect business API authentication contract
-        run: |
-          sed -n '565,755p' rc5-worker-deploy/worker.mjs
-      - name: Reject unauthenticated and invalid-token requests
+      - name: Differentiate Worker authentication from edge rejection
         run: |
           python3 - <<'PY'
-          import urllib.request, urllib.error, json
+          import subprocess, tempfile, pathlib, json
           host='https://voyage-location-candidate.kngb2sjjd7.workers.dev'
           origin='https://6zny8sjvy7-spec.github.io'
-          failures=0
+          bad=0
           for path in ['/v1/locate','/v1/activity']:
-              for auth in [None,'Bearer qa-invalid-not-a-real-token']:
-                  headers={'Origin':origin,'Content-Type':'application/json'}
-                  if auth: headers['Authorization']=auth
-                  req=urllib.request.Request(host+path,data=b'{}',headers=headers,method='POST')
-                  try:
-                      with urllib.request.urlopen(req,timeout=15) as res: status=res.status
-                  except urllib.error.HTTPError as exc: status=exc.code
-                  ok=status in (401,403)
-                  print(path,'invalid-token' if auth else 'no-token',status,'PASS' if ok else 'FAIL')
-                  failures+=not ok
-          if failures: raise SystemExit(1)
+              for mode,method,org,auth,expected in [
+                  ('preflight','OPTIONS',origin,None,204),
+                  ('method','GET',origin,None,405),
+                  ('wrong-origin','POST','https://qa.invalid',None,403),
+                  ('no-token','POST',origin,None,401),
+                  ('invalid-token','POST',origin,'Bearer qa-invalid-not-a-real-token',401)]:
+                  with tempfile.TemporaryDirectory() as d:
+                      h=pathlib.Path(d)/'headers'
+                      b=pathlib.Path(d)/'body'
+                      cmd=['curl','--max-time','15','-sS','-D',str(h),'-o',str(b),'-w','%{http_code}','-X',method,'-H','Origin: '+org,'-H','Content-Type: application/json']
+                      if method=='OPTIONS': cmd+=['-H','Access-Control-Request-Method: POST','-H','Access-Control-Request-Headers: authorization,content-type']
+                      if method=='POST': cmd+=['--data','{}']
+                      if auth: cmd+=['-H','Authorization: '+auth]
+                      p=subprocess.run(cmd+[host+path],capture_output=True,text=True)
+                      code=p.stdout.strip()
+                      hdr={k.lower():v.strip() for line in h.read_text(errors='replace').splitlines() if ':' in line for k,v in [line.split(':',1)]} if h.exists() else {}
+                      raw=b.read_bytes() if b.exists() else b''
+                      try:
+                          obj=json.loads(raw)
+                          reason=obj.get('reason',obj.get('error',obj.get('status',''))) if isinstance(obj,dict) else ''
+                      except Exception: reason='non-json' if raw else 'empty'
+                      reason=reason if isinstance(reason,str) and len(reason)<80 and all(c.isalnum() or c in '-_ ' for c in reason) else 'other'
+                      cors=hdr.get('access-control-allow-origin')==org
+                      ok=p.returncode==0 and code==str(expected) and (mode=='wrong-origin' or cors)
+                      print(path,mode,'HTTP',code,'expected',expected,'CORS',cors,'body',reason,'challenge',hdr.get('cf-mitigated')=='challenge','PASS' if ok else 'FAIL')
+                      bad+=not ok
+          if bad: raise SystemExit(1)
           PY
