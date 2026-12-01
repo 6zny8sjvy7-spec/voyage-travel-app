@@ -22,3 +22,83 @@ jobs:
             echo "Path: $path"
             curl --max-time 20 -sS -o /dev/null -w 'HTTP %{http_code} time %{time_total}s\n' -X OPTIONS -H 'Origin: https://6zny8sjvy7-spec.github.io' -H 'Access-Control-Request-Method: POST' "https://$host$path"
           done
+
+      - name: Cloudflare scoped read-only verification
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, re
+          token = os.environ.get('CF_QA_TOKEN', '')
+          if not token:
+              raise SystemExit('FAIL: QA secret unavailable')
+          base = 'https://api.cloudflare.com/client/v4'
+          db = '99366358-c715-4ebb-bd0a-361367fc685b'
+          version = 'c2aa8c32-aa03-41c5-bceb-19393ab3ccc4'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def api(label, path, sql=None, optional=False):
+              headers = {'Authorization': 'Bearer '+token, 'Content-Type': 'application/json'}
+              data = None if sql is None else json.dumps({'sql':sql}).encode()
+              req = urllib.request.Request(base+path, data=data, headers=headers)
+              try:
+                  with opener.open(req, timeout=20) as res:
+                      obj = json.load(res)
+              except urllib.error.HTTPError as exc:
+                  print(label, 'HTTP', exc.code)
+                  if optional:
+                      return None
+                  raise SystemExit(1)
+              except Exception as exc:
+                  print(label, 'network or response failure:', type(exc).__name__)
+                  if optional:
+                      return None
+                  raise SystemExit(1)
+              if not obj.get('success'):
+                  print(label, 'API unsuccessful; codes:', [e.get('code') for e in obj.get('errors',[])])
+                  if optional:
+                      return None
+                  raise SystemExit(1)
+              print(label, 'API success')
+              return obj['result']
+          def check(label, ok):
+              print(label, 'PASS' if ok else 'FAIL')
+              return bool(ok)
+          verified = api('Token verification','/user/tokens/verify')
+          if not check('Token active',verified.get('status')=='active'):
+              raise SystemExit(1)
+          accounts = api('Account listing','/accounts?per_page=50')
+          matches=[]
+          for account in accounts:
+              aid=account.get('id','')
+              if not re.fullmatch(r'[0-9a-f]{32}', aid):
+                  continue
+              obj=api('Target D1 lookup',f'/accounts/{aid}/d1/database/{db}',optional=True)
+              if obj and obj.get('name')=='voyage-location' and obj.get('uuid',obj.get('id'))==db:
+                  matches.append(aid)
+          if not check('Unique intended account and database',len(matches)==1):
+              raise SystemExit(1)
+          root=f'/accounts/{matches[0]}'
+          script=root+'/workers/scripts/voyage-location-candidate'
+          dep=api('Deployment list',script+'/deployments')
+          ds=dep.get('deployments',[]) if isinstance(dep,dict) else dep
+          newest=max(ds,key=lambda d:d.get('created_on',''),default={})
+          vs=newest.get('versions',[])
+          ok=check('Expected active version at 100 percent',len(vs)==1 and vs[0].get('version_id')==version and vs[0].get('percentage')==100)
+          ver=api('Expected version metadata',script+'/versions/'+version)
+          resources=ver.get('resources',{})
+          bindings=resources.get('bindings',[])
+          ok=check('Expected D1 binding LOCATIONS',any(b.get('name')=='LOCATIONS' and b.get('type')=='d1' and b.get('id',b.get('database_id'))==db for b in bindings)) and ok
+          cron=api('Cron settings',script+'/schedules')
+          ok=check('Five-minute schedule configured',any(s.get('cron')=='*/5 * * * *' for s in cron.get('schedules',[]))) and ok
+          rows=api('D1 schema SELECT',root+'/d1/database/'+db+'/query',"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_migrations' ORDER BY name")
+          names=[r['name'] for r in rows[0].get('results',[])]
+          print('Application table count:',len(names))
+          ok=check('Five application tables',len(names)==5) and ok
+          print('No application rows, credentials, account identifiers or secret binding values printed.')
+          print('Management API only; does not prove application authentication, location success or browser behavior.')
+          if not ok:
+              raise SystemExit(1)
+          PY
