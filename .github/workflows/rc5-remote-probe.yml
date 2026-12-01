@@ -1,0 +1,24 @@
+name: RC5 read-only remote probe
+on:
+  push:
+    branches: [qa/rc5-remote-probe-20261201]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node rc5-worker-deploy/verify.mjs
+      - name: Inspect API route declarations
+        run: grep -nE 'pathname|/v1/|Access-Control-Allow-Origin' rc5-worker-deploy/worker.mjs | cut -c1-240
+      - name: Read-only network probe
+        run: |
+          host=voyage-location-candidate.kngb2sjjd7.workers.dev
+          getent ahosts "$host"
+          for path in / /v1/locate /v1/activity; do
+            echo "Path: $path"
+            curl --max-time 20 -sS -o /dev/null -w 'HTTP %{http_code} time %{time_total}s\n' -X OPTIONS -H 'Origin: https://6zny8sjvy7-spec.github.io' -H 'Access-Control-Request-Method: POST' "https://$host$path"
+          done
