@@ -2,7 +2,7 @@ name: RC5 isolated browser cold restart
 on:
   push:
     branches: ['qa/rc5-front-20261202']
-    paths: ['rc5-front-qa/**']
+    paths: ['rc5-front-qa/**', '.github/workflows/rc5-isolated-front.yml']
 permissions:
   contents: read
 jobs:
