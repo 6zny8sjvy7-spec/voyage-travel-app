@@ -417,7 +417,19 @@ body:not(.dark) #v2Home .v2-quick-grid > .v2-link > small{
 #top .brand{color:var(--ink)!important;font-size:21px!important;letter-spacing:2px}
 #top .brand span{color:var(--blue)!important}
 #voyageActivityBell{top:calc(env(safe-area-inset-top,0px) + 8px)!important}
-</style><style>#voyageActivityPanel{overscroll-behavior:contain;max-height:65dvh}#voyageActivityPanel .va-head{position:sticky;top:-14px;z-index:2;background:var(--card,#fff);padding:8px 0;border-bottom:1px solid var(--line,#ddd)}</style></head><body><script id="voyage-official-upgrade-protection">
+</style><style>#voyageActivityPanel{overscroll-behavior:contain;max-height:65dvh}#voyageActivityPanel .va-head{position:sticky;top:-14px;z-index:2;background:var(--card,#fff);padding:8px 0;border-bottom:1px solid var(--line,#ddd)}</style><style id="voyage-readable-timeline">
+#itinerary #events .v3-grid-viewport{display:flex;overflow-x:auto}
+#itinerary #events .v3-ruler{display:block!important}
+#itinerary #events .v3-time-track{display:block!important;height:var(--voyage-track-height,380px)!important;min-height:0!important;padding:0!important;background:transparent!important}
+#itinerary #events .v3-grid-line{display:block!important}
+#itinerary #events .v3-free-gap{display:flex!important}
+#itinerary #events .v3-schedule-event{position:absolute!important;top:var(--voyage-card-top,0px)!important;left:var(--voyage-card-left,9px)!important;right:var(--voyage-card-right,9px)!important;width:var(--voyage-card-width,auto)!important;height:var(--voyage-card-height,auto)!important;min-height:27px!important;padding:5px 7px!important;overflow:hidden!important}
+#itinerary #events .v3-time-column.v3-wide-lanes{width:var(--voyage-lane-width)!important;min-width:var(--voyage-lane-width)!important;max-width:none!important;flex:0 0 var(--voyage-lane-width)!important}
+#itinerary #week .v3-event-title,#itinerary #events .v3-event-title{justify-content:flex-start;align-items:baseline;gap:2px 7px}
+#itinerary .v3-event-title .v3-event-name{display:inline!important;margin:0}
+#itinerary .v3-event-title .voyage-location-badge{display:inline-flex!important;width:auto!important;margin:0!important;padding:0!important;font-size:10px!important;align-self:baseline}
+#itinerary #events .v3-event-detail,#itinerary #week .v3-event-detail{display:block!important;white-space:pre-wrap!important;overflow-wrap:anywhere!important;max-height:none!important;-webkit-line-clamp:unset!important}
+</style></head><body><script id="voyage-official-upgrade-protection">
 /* Before starting the new official shell, preserve an immutable local snapshot of prior formal data. */
 (()=>{'use strict';
 try{
@@ -1131,8 +1143,8 @@ function drawGrid(indices,single){
    const item={x,info,lane,card};cards.push(item);group.cards.push(item);allCards.push(item);track.append(card);
   }
   const maxLanes=Math.max(1,...groups.map(g=>g.lanes.length));
-  if(maxLanes>1){col.classList.add("v3-wide-lanes");col.style.minWidth=(maxLanes*145+12)+"px"}
-  for(const g of groups)if(g.lanes.length>1){for(const item of g.cards){const count=g.lanes.length;item.card.style.left=(item.lane*100/count+0.5)+"%";item.card.style.right="auto";item.card.style.width=(99/count)+"%";item.card.title="時間有重疊，請核對行程；點一下定位，點兩下編輯"}}
+  if(single&&maxLanes>1){col.classList.add("v3-wide-lanes");col.style.setProperty("--voyage-lane-width",(maxLanes*145+12)+"px")}
+  for(const g of groups)if(single&&g.lanes.length>1){for(const item of g.cards){const count=g.lanes.length;item.card.style.left=(item.lane*100/count+0.5)+"%";item.card.style.right="auto";item.card.style.width=(99/count)+"%";item.card.style.setProperty("--voyage-card-left",item.card.style.left);item.card.style.setProperty("--voyage-card-right","auto");item.card.style.setProperty("--voyage-card-width",item.card.style.width);item.card.title="時間有重疊，請核對行程；點一下定位，點兩下編輯"}}
   if(single){let prev=null;for(const e of scheduled){if(prev){const gap=gapRender(prev,e,b,true);if(gap){track.append(gap);const from=timeInfo(prev),to=timeInfo(e);allGaps.push({gap,start:from.start+from.duration,end:to.start})}}const end=timeInfo(e).start+timeInfo(e).duration;if(!prev||end>timeInfo(prev).start+timeInfo(prev).duration)prev=e}}
   col.append(track);inner.append(col);tracks.push({track,lines});
  }
@@ -1140,14 +1152,15 @@ function drawGrid(indices,single){
  const layout=()=>{
   frame=0;if(disposed||!container.isConnected||!container.getClientRects().length||container.clientWidth===0)return;
   lastWidth=container.clientWidth;
-  for(const {card} of allCards)card.style.height="auto";
+  if(!single)return; // week keeps its established full-content stacked cards
+  for(const {card} of allCards){card.style.height="auto";card.style.setProperty("--voyage-card-height","auto")}
   const requirements=allCards.map(({card,info})=>({start:info.start,end:info.start+info.duration,height:Math.ceil(card.getBoundingClientRect().height)+4}));
   for(const g of allGaps)requirements.push({start:g.start,end:g.end,height:24});
   const last=Math.max(b.last,...requirements.map(r=>r.end)),positions=readableTimeline(b.first,last,requirements);
   const at=t=>positions.get(t)??(t-b.first)*pxPerMin;
-  for(const {card,info} of allCards){card.style.top=at(info.start)+"px";card.style.height=Math.max(27,at(info.start+info.duration)-at(info.start)-3)+"px"}
+  for(const {card,info} of allCards){card.style.top=at(info.start)+"px";card.style.height=Math.max(27,at(info.start+info.duration)-at(info.start)-3)+"px";card.style.setProperty("--voyage-card-top",card.style.top);card.style.setProperty("--voyage-card-height",card.style.height)}
   for(const {gap,start,end} of allGaps){gap.style.top=(at(start)+3)+"px";gap.style.height=Math.max(16,Math.min(at(end)-at(start)-6,25))+"px"}
-  for(const {track,lines} of tracks){track.style.height=at(last)+"px";for(const {tick,line} of lines)line.style.top=at(tick)+"px"}
+  for(const {track,lines} of tracks){track.style.height=at(last)+"px";track.style.setProperty("--voyage-track-height",track.style.height);for(const {tick,line} of lines)line.style.top=at(tick)+"px"}
   [...ruler.children].forEach((node,i)=>{const t=b.first+i*60;node.style.height=(t+60<=last?at(t+60)-at(t):0)+"px"});
  };
  const requestLayout=()=>{if(!frame&&!disposed)frame=requestAnimationFrame(layout)};
