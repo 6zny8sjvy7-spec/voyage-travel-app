@@ -71,7 +71,9 @@
   function verifiedRecovery(value){
     if(value?.recoveredFrom==='v83-20261130')return true;
     const p=value?.place,ref=value?.reference;
-    if(value?.recoveredFrom!=='verified-public-reference-v1'||p?.bookmarkOrigin!=='prior-verified-same-identity'||!ref||ref.identity!==p.destinationIdentity||p.id!==ref.identity||!/^cid:\d{1,20}$/.test(ref.identity))return false;
+    if(p?.bookmarkOrigin!=='prior-verified-same-identity'||!ref||ref.identity!==p.destinationIdentity||p.id!==ref.identity||!/^(?:cid:\d{1,20}|place:[A-Za-z0-9_-]{8,300})$/.test(ref.identity))return false;
+    if(value?.recoveredFrom==='verified-bookmark-cache-v1')return ref.kind==='cached-bookmark'&&Number.isFinite(Date.parse(ref.verifiedAt));
+    if(value?.recoveredFrom!=='verified-public-reference-v1')return false;
     try{const u=new URL(ref.publisherUrl);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname&&Number.isFinite(Date.parse(ref.verifiedAt));}catch{return false;}
   }
   function savable(value){

@@ -5,6 +5,7 @@ import {createWikidataIdentityLookup} from '../wikidata-identity.mjs';
 import {nearbySearch} from './nearby.mjs';
 import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
+import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -166,12 +167,26 @@ async function locate(url,env,name='',country='TH'){
     bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:bookmarkOrigin,name:typeof name==='string'?name.trim().slice(0,300):''});
   if(lockedResult?.status==='located')return !lockedResult.previewOnly&&typeof name==='string'&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
   if(!id)return lockedResult||failure(resolved.lookupReason||'no-explicit-destination-coordinate',['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason));
-  let result=await independentLookup(env)(id,country);
+  const retained=await retainedIdentity(env.LOCATIONS,id,country);
+  if(retained?.status==='verified-cache'&&withinRegion(retained.place,country)&&env.BOOKMARK_URL_POINTS!=='0'){
+    const value=referencePosition(id,retained.place,{kind:'cached-bookmark',identity:id},name);
+    if(value)return value;
+  }
+  let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
   if(!result.place&&result.status!=='identity-conflict'){
     const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
     if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable'&&!result.place)result={...result,fallbackStatus:'named-provider-unavailable'};
   }
-  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable'].includes(result.fallbackStatus);
+  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'){
+    const ref=await publicReference({identity:id,name,country,language:regions[country].language,languageOf:termLanguage,
+      translate:thaiTranslator(env,regions[country].language),userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
+    if(ref?.status==='verified-reference'&&withinRegion(ref.point,country)){
+      const value=referencePosition(id,ref.point,ref.reference,name);
+      if(value)return value;
+    }
+    if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
+  }
+  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
