@@ -6,13 +6,15 @@ on:
       - 'index.html'
       - 'v2-review-20261112/voyage-collection-map.js'
       - 'ops/maps/itinerary-single-map.test.mjs'
+      - 'ops/maps/itinerary-single-map-browser.mjs'
       - '.github/workflows/qa-itinerary-only.yml'
 permissions:
   contents: read
 jobs:
   regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,11 +25,10 @@ jobs:
       - name: Isolated itinerary and map regression (no production credentials)
         run: |
           node --check v2-review-20261112/voyage-collection-map.js
-          node --test ops/maps/itinerary-single-map.test.mjs ops/maps/collection-ui.test.mjs
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
 
       - name: Install isolated browser runtimes
         run: |
-          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
       - name: Test mobile DOM using synthetic trips and map doubles
         run: node ops/maps/itinerary-single-map-browser.mjs
