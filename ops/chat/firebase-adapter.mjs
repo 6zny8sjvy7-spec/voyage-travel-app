@@ -8,9 +8,9 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
  let cursor=null,started=false,closed=false,stop=null,loading=false,exhausted=false;
  const ready=async()=>{if(closed||!isOnline())throw Error("CHAT_OFFLINE");await assertAuthorized({roomId,uid});if(closed)throw Error("CHAT_CLOSED")};
  const decode=d=>{
-  const x=d.data(),ts=x?.serverTime,at=ts&&Number.isInteger(ts.seconds)&&Number.isInteger(ts.nanoseconds)?ts.seconds*1000000+Math.floor(ts.nanoseconds/1000):NaN,serverTime=Math.floor(at/1000);
-  if(!x||x.roomId!==roomId||!idOk(d.id)||x.id!==d.id||!idOk(x.senderId)||typeof x.displayName!=="string"||x.displayName.length<1||x.displayName.length>30||typeof x.text!=="string"||!x.text.trim()||Array.from(x.text).length>2000||!(x.replyTo===null||idOk(x.replyTo))||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(serverTime)||serverTime<0)throw Error("CHAT_FIREBASE_RESPONSE");
-  return {id:d.id,roomId,senderId:x.senderId,displayName:x.displayName,text:x.text,replyTo:x.replyTo,serverTime,at};
+  const x=d.data(),revision=x?.revision??0,retracted=x?.retracted??false,ts=x?.serverTime,at=ts&&Number.isInteger(ts.seconds)&&Number.isInteger(ts.nanoseconds)?ts.seconds*1000000+Math.floor(ts.nanoseconds/1000):NaN,serverTime=Math.floor(at/1000);
+  if(!x||x.roomId!==roomId||!idOk(d.id)||x.id!==d.id||!idOk(x.senderId)||typeof x.displayName!=="string"||x.displayName.length<1||x.displayName.length>30||typeof x.text!=="string"||(retracted?x.text!=="":!x.text.trim())||typeof retracted!=="boolean"||!Number.isSafeInteger(revision)||revision<0||(!revision&&retracted)||Array.from(x.text).length>2000||!(x.replyTo===null||idOk(x.replyTo))||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(serverTime)||serverTime<0)throw Error("CHAT_FIREBASE_RESPONSE");
+  return {id:d.id,roomId,senderId:x.senderId,displayName:x.displayName,text:x.text,replyTo:x.replyTo,serverTime,at,...(revision?{revision,retracted}:{} )};
  };
  const same=(x,m)=>x.id===m.id&&x.roomId===roomId&&x.senderId===uid&&x.displayName===nickname&&x.text===m.text&&x.replyTo===m.replyTo;
  const base=()=>[sdk.orderBy("serverTime","desc"),sdk.orderBy(sdk.documentId(),"desc")];
@@ -26,6 +26,26 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
    await ready();const verified=await sdk.getDocFromServer(ref);
    if(!verified.exists()||verified.metadata?.hasPendingWrites||verified.metadata?.fromCache)throw Error("CHAT_SERVER_ACK_REQUIRED");
    const ack=decode(verified);if(!same(ack,m))throw Error("CHAT_DOCUMENT_CONFLICT");return ack;
+  },
+  async mutate(operation){
+   const {id,kind,expectedRevision}=operation??{}, text=kind==="retract"?"":operation?.text?.trim();
+   if(!idOk(id)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0||
+      !["edit","retract"].includes(kind)||(kind==="edit"&&(!text||Array.from(text).length>2000)))throw Error("CHAT_EDIT_INVALID");
+   await ready();
+   const ref=sdk.doc(col,id);
+   await sdk.runTransaction(db,async tx=>{
+    const current=await tx.get(ref);
+    if(!current.exists())throw Error("CHAT_EDIT_DENIED");
+    const row=decode(current), revision=row.revision??0;
+    if(row.senderId!==uid)throw Error("CHAT_EDIT_DENIED");
+    if(revision===expectedRevision+1&&row.text===text&&Boolean(row.retracted)===(kind==="retract"))return;
+    if(row.retracted||revision!==expectedRevision)throw Error("CHAT_EDIT_CONFLICT");
+    tx.update(ref,{text,revision:revision+1,retracted:kind==="retract",changedAt:sdk.serverTimestamp()});
+   });
+   await ready();
+   const doc=await sdk.getDocFromServer(ref);
+   if(!doc.exists()||doc.metadata?.fromCache||doc.metadata?.hasPendingWrites)throw Error("CHAT_SERVER_ACK_REQUIRED");
+   return decode(doc);
   },
   async listen(onRows,onError){
    if(started||closed||typeof onRows!=="function"||typeof onError!=="function")throw Error("CHAT_LISTENER_INVALID");
@@ -48,7 +68,7 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
     // No forward movement or exhausted flag on an inconsistent server response.
     const rows=snap.docs.map(decode),boundary=decode(cursor);
     const first=rows[0];
-    if(!first||rows.length>pageSize||new Set(rows.map(m=>m.id)).size!==rows.length||first.id!==boundary.id||first.at!==boundary.at||first.senderId!==boundary.senderId||first.text!==boundary.text||first.replyTo!==boundary.replyTo||first.displayName!==boundary.displayName)throw Error("CHAT_PAGE_BOUNDARY_MISMATCH");
+    if(!first||rows.length>pageSize||new Set(rows.map(m=>m.id)).size!==rows.length||first.id!==boundary.id||first.at!==boundary.at||first.senderId!==boundary.senderId||first.replyTo!==boundary.replyTo||first.displayName!==boundary.displayName)throw Error("CHAT_PAGE_BOUNDARY_MISMATCH");
     const cmp=(a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0);
     if(rows.some((m,i)=>i>0&&cmp(rows[i-1],m)<=0))throw Error("CHAT_PAGE_ORDER_INVALID");
     cursor=snap.docs.at(-1);exhausted=rows.length<pageSize;

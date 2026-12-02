@@ -2,7 +2,7 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {chromium,webkit} from "playwright";
-const allowed=new Set(["chat-panel.mjs","chat-entry.mjs","read-state.mjs"]);
+const allowed=new Set(["chat-panel.mjs","chat-entry.mjs","read-state.mjs","message-gestures.mjs"]);
 const origin="http://127.0.0.1:8765";
 for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  const browser=await engine.launch({headless:true});
@@ -109,6 +109,36 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await page.setViewportSize({width:390,height:420});await page.waitForTimeout(400);
  const bounds=await page.locator(".vc-send").boundingBox();assert.ok(bounds&&bounds.y>=0&&bounds.y+bounds.height<=421);cases++;
  await page.getByRole("button",{name:"載入更早訊息"}).click();assert.equal(await page.evaluate(()=>qa.stats().older),1);assert.equal(await page.locator(".vc-older").isVisible(),false);cases++;
+ const beforeGesture=await page.url();
+ const deliver=async(id,x,dx,dy,hold=0)=>{
+  await page.evaluate(async({id,x,dx,dy,hold})=>{
+   const n=document.querySelector('[data-vc-message-id="'+id+'"]');
+   const emit=(name,X,Y)=>n.dispatchEvent(new PointerEvent(name,{bubbles:true,pointerId:3,pointerType:"touch",isPrimary:true,button:0,clientX:X,clientY:Y}));
+   emit("pointerdown",x,120);
+   if(hold)await new Promise(r=>setTimeout(r,hold));
+   else emit("pointermove",x+dx,120+dy);
+   emit("pointerup",x+dx,120+dy);
+  },{id,x,dx,dy,hold});
+ };
+ for(const [dx,dy,x] of [[-12,2,210],[-65,60,210],[-6,85,210],[-65,0,383]]){
+  await deliver("mine",x,dx,dy);
+  assert.equal(await page.locator(".vc-replybar").isVisible(),false);
+ }
+ cases++;
+ await deliver("mine",220,-66,3);
+ assert.match(await page.locator(".vc-replybar").textContent(),/我發送的訊息/);
+ await input.fill("草稿保留");
+ await deliver("first",220,-70,1);
+ assert.match(await page.locator(".vc-replybar").textContent(),/前面的訊息/);
+ assert.equal(await input.inputValue(),"草稿保留");
+ assert.equal(await page.url(),beforeGesture);
+ await page.getByRole("button",{name:"取消回覆",exact:true}).click();
+ cases++;
+ await deliver("first",180,0,0,520);
+ assert.equal(await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"複製"}).count(),1);
+ assert.equal(await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"編輯"}).count(),0);
+ await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"關閉"}).click();
+ cases++;
  await page.getByRole("button",{name:"‹ 返回",exact:true}).click();assert.equal(await page.locator(".vc-panel").count(),0);assert.equal(await page.evaluate(()=>document.body.style.overflow),"");assert.equal(await page.evaluate(()=>qa.stats().closed),1);cases++;
  assert.deepEqual(errors,[]);console.log(name+": "+cases+" chat DOM cases passed");
  }finally{await browser.close()}

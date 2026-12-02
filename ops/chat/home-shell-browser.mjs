@@ -12,7 +12,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await ctx.route('**/*',route=>{
    const u=new URL(route.request().url());
    if(u.origin!==origin)return route.abort();
-   const module=u.pathname.match(/^\/voyage-travel-app\/ops\/chat\/(home-chat-integration|chat-entry|chat-panel|read-state)\.mjs$/);
+   const module=u.pathname.match(/^\/voyage-travel-app\/ops\/chat\/(home-chat-integration|chat-entry|chat-panel|read-state|message-gestures)\.mjs$/);
    if(module)return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('./'+module[1]+'.mjs',import.meta.url),'utf8')});
    // Trigger the actual app notification bell without a live account or cloud writes.
    if(u.searchParams.has('_release'))return route.fulfill({contentType:'text/html',body:'<meta name="voyage-release" content="synthetic-qa-release">'});

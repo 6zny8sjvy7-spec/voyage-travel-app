@@ -67,7 +67,8 @@ export async function startHomeChat({win=window,doc=document,fetcher=fetch,loadS
  const setup=async ()=>{
   const sdk=await (sdkFlight??=loadSdk().catch(e=>{sdkFlight=null;throw e}));
   const app=sdk.initializeApp(config,"voyage-chat-"+win.crypto.randomUUID());
-  return {sdk,app,auth:sdk.getAuth(app),db:sdk.getFirestore(app)};
+  const auth=typeof sdk.initializeAuth==="function"?sdk.initializeAuth(app,{persistence:sdk.inMemoryPersistence}):sdk.getAuth(app);
+  return {sdk,app,auth,db:sdk.getFirestore(app)};
  };
  let badgeSession,generation=0,panelOpen=false;
  const online=()=>win.navigator.onLine!==false;
@@ -85,9 +86,9 @@ export async function startHomeChat({win=window,doc=document,fetcher=fetch,loadS
    try {await badgeSession.session?.ensure()}catch{await clearBadge()}
    return;
   }
-  const end=clearBadge(), gen=generation, stops=[];
+  void clearBadge().catch(()=>{});
+  const gen=generation, stops=[];
   const active={scope,stops,room};badgeSession=active;
-  await end;
   if(gen!==generation)return;
   try {
    const {sdk,app,auth,db}=await setup();
@@ -102,7 +103,7 @@ export async function startHomeChat({win=window,doc=document,fetcher=fetch,loadS
  }
  const home=mountHomeChat({doc,getRoom,onError:message=>win.VoyageUI?.toast?.(message),
   async openRoom(room,onClose){
-   panelOpen=true; await clearBadge();
+   panelOpen=true; void clearBadge().catch(()=>{});
    const host=doc.createElement("div");doc.body.append(host);
    let cleanup;
    try {

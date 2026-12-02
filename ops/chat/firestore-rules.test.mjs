@@ -26,6 +26,26 @@ test("VOYAGE isolated rules acceptance matrix",async t=>{
  await t.test("maximum valid text allowed",()=>assertSucceeds(setDoc(msg(A,"max-text"),payload("max-text",{text:"x".repeat(2000)}))));
  await t.test("cross-room create denied",()=>assertFails(setDoc(msg(A,"m2",other),payload("m2",{roomId:other}))));
  await t.test("overwrite denied",()=>assertFails(updateDoc(msg(A),{text:"changed"})));
+ const edit=(revision,text="已編輯",retracted=false)=>({revision,text,retracted,changedAt:serverTimestamp()});
+ await t.test("other member cannot edit or retract",async()=>{
+  await assertFails(updateDoc(msg(B),edit(1)));
+  await assertFails(updateDoc(msg(B),edit(1,"",true)));
+ });
+ await t.test("owner can edit without moving timeline or changing sender",async()=>{
+  const old=(await getDoc(msg(A))).data();
+  await assertFails(updateDoc(msg(A),{...edit(1),senderId:b}));
+  await assertSucceeds(updateDoc(msg(A),edit(1)));
+  const after=(await getDoc(msg(B))).data();
+  if(after.text!=="已編輯"||!after.serverTime.isEqual(old.serverTime)||after.senderId!==old.senderId)throw Error("message identity changed");
+  await assertFails(updateDoc(msg(A),edit(1,"stale")));
+ });
+ await t.test("retract blanks text and forbids resurrection",async()=>{
+  await assertFails(updateDoc(msg(A),edit(2,"not empty",true)));
+  await assertSucceeds(updateDoc(msg(A),edit(2,"",true)));
+  const after=(await getDoc(msg(B))).data();
+  if(after.text!==""||after.retracted!==true)throw Error("not retracted");
+  await assertFails(updateDoc(msg(A),edit(3,"old content")));
+ });
  await t.test("delete denied",()=>assertFails(deleteDoc(msg(A))));
  await t.test("bounded history allowed",()=>assertSucceeds(getDocs(query(collection(A,"rooms",room,"messages"),limit(30)))));
  await t.test("unbounded history denied",()=>assertFails(getDocs(collection(A,"rooms",room,"messages"))));

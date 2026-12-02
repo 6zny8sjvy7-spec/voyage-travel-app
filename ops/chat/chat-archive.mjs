@@ -63,7 +63,13 @@ export async function createChatArchive({encryptionKey,addressKey,store}){
   if(previous){
    const old=await restore({roomId,checkpoint:previous});
    const m=new Map(snapshot.messages.map(x=>[x.id,x])),r=new Map(snapshot.readers.map(x=>[x.uid,x]));
-   for(const row of old.messages)if(!same(m.get(row.id),row))fail('CHAT_ARCHIVE_HISTORY_LOSS');
+   for(const row of old.messages){
+    const next=m.get(row.id);
+    if(same(row,next))continue;
+    if(!next||row.retracted||(next.revision??0)<=(row.revision??0)||
+       !same([row.roomId,row.id,row.displayName,row.senderId,row.serverTime,row.replyTo],
+             [next.roomId,next.id,next.displayName,next.senderId,next.serverTime,next.replyTo]))fail('CHAT_ARCHIVE_HISTORY_LOSS');
+   }
    for(const row of old.readers)if(!r.has(row.uid)||compareReader(r.get(row.uid),row)<0)fail('CHAT_ARCHIVE_READER_ROLLBACK');
   }
   const messageKeys=[],readerKeys=[];

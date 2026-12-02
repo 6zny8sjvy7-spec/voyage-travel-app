@@ -26,7 +26,11 @@ export function createIndependentBackupStore({ projectUrl, serverKey, fetcher = 
   async read(key){
    const result=await send(key,"GET");
    if(result.status===404)return null;
-   if(!result.ok)throw Error("CHAT_BACKUP_READ");
+   if(!result.ok){
+    const error=await result.json().catch(()=>null);
+    if(result.status===400&&(String(error?.statusCode)==="404"||error?.code==="NoSuchKey"||error?.error==="not_found"))return null;
+    throw Error("CHAT_BACKUP_READ_"+result.status+"_"+String(error?.code??error?.statusCode??"UNKNOWN").replace(/[^A-Za-z0-9_]/g,""));
+   }
    return result.text();
   },
   async create(key,body){

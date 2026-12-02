@@ -13,10 +13,22 @@ export function createChatCore({scope,uid,storage,transport,makeId,clock=()=>Dat
  const validId=id=>typeof id==="string"&&keyPattern.test(id);
  const validReply=id=>id===null||validId(id);
  const validPending=m=>m&&validId(m.id)&&m.roomId===scope&&m.senderId===uid&&validText(m.text)&&validReply(m.replyTo)&&Number.isSafeInteger(m.clientTime)&&m.clientTime>=0;
- const validRemote=m=>m&&validId(m.id)&&m.roomId===scope&&validId(m.senderId)&&validText(m.text)&&validReply(m.replyTo)&&Number.isSafeInteger(m.serverTime)&&m.serverTime>=0&&(m.at===undefined||(Number.isSafeInteger(m.at)&&m.at>=0&&Math.floor(m.at/1000)===m.serverTime));
+ const validRemote=m=>m&&validId(m.id)&&m.roomId===scope&&validId(m.senderId)&&(m.retracted===true?m.text===""&&m.revision>0:validText(m.text))&&Number.isSafeInteger(m.revision??0)&&(m.revision??0)>=0&&validReply(m.replyTo)&&Number.isSafeInteger(m.serverTime)&&m.serverTime>=0&&(m.at===undefined||(Number.isSafeInteger(m.at)&&m.at>=0&&Math.floor(m.at/1000)===m.serverTime));
  const copy=m=>({...m});
  const persist=async next=>{await storage.save(key,next.map(copy));if(active)pending=next};
- const merge=list=>{ensure();if(!Array.isArray(list)||list.length>50||!list.every(validRemote)||new Set(list.map(m=>m.id)).size!==list.length)throw Error("CHAT_RESPONSE_INVALID");for(const m of list){const old=messages.get(m.id);if(old&&(old.senderId!==m.senderId||old.text!==m.text||old.replyTo!==m.replyTo||old.serverTime!==m.serverTime||old.at!==m.at))throw Error("CHAT_IMMUTABLE_CONFLICT")}for(const m of list)messages.set(m.id,copy(m));};
+ const merge=list=>{
+  ensure();
+  if(!Array.isArray(list)||list.length>50||!list.every(validRemote)||new Set(list.map(m=>m.id)).size!==list.length)throw Error("CHAT_RESPONSE_INVALID");
+  for(const m of list){
+   const old=messages.get(m.id);
+   if(!old)continue;
+   const rev=m.revision??0,previous=old.revision??0;
+   if(old.senderId!==m.senderId||old.displayName!==m.displayName||old.replyTo!==m.replyTo||old.serverTime!==m.serverTime||old.at!==m.at||
+      (rev===previous&&(old.text!==m.text||Boolean(old.retracted)!==Boolean(m.retracted)))||
+      (rev>previous&&old.retracted))throw Error("CHAT_IMMUTABLE_CONFLICT");
+  }
+  for(const m of list)if((m.revision??0)>=(messages.get(m.id)?.revision??0))messages.set(m.id,copy(m));
+ };
  const snapshot=()=>{ensure();return {messages:[...messages.values()].sort((a,b)=>(a.at??a.serverTime*1000)-(b.at??b.serverTime*1000)||(a.id<b.id?-1:a.id>b.id?1:0)).map(copy),pending:pending.map(copy)}};
  return {
   async load(){ensure();if(busy)throw Error("CHAT_BUSY");busy=true;try{const rows=await storage.load(key);if(!active)return;if(!Array.isArray(rows)||rows.length>100||!rows.every(validPending)||new Set(rows.map(m=>m.id)).size!==rows.length)throw Error("CHAT_OUTBOX_INVALID");pending=rows.map(copy);loaded=true}finally{busy=false}},
