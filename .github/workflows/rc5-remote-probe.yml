@@ -986,3 +986,43 @@ jobs:
           print('RECENT_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,count(*) n FROM location_queue WHERE next_at>? OR lease_until>? GROUP BY 1,2",[int(time.time()*1000)-180000,int(time.time()*1000)-180000])))
           print('NO_URLS_OR_NAMES_PRINTED')
           PY
+
+  collection-specific-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: match collection queue hashes')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing location queue and group recent failure reasons without exposing user URLs
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          print('ALL_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.resolverRevision') revision,count(*) n FROM location_queue GROUP BY 1,2,3")))
+          print('RECENT_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,count(*) n FROM location_queue WHERE next_at>? OR lease_until>? GROUP BY 1,2",[int(time.time()*1000)-180000,int(time.time()*1000)-180000])))
+          targets=['7d8c9ea0e4f4f40b324de7dd2515d27c746658c909521cc5a15b581eb6587fc4','5cdbbb2f847ea1145b25900ed9335b4eabdfe155a9a21fb725384de1839a224d','49e46d235ffbe11b2d95ff0b5656fcce5c73867be20d76eb52cabaf12eb07a8d','61604da86855be5796f6038d16fa1e69f7f808651bb967890d0050e8cf2b4541','6900728773a55df3fa0c49ef2fd2fb99fcf6f414a06b425781280e49adb29175','37367535f08433f1cbe42d2aa244e1732674b2934bd002cb5d6c376bf2d1149c','8c20154a89465864e37b5267082410206feecc35020684461fc10440ebeb49dd','c2575f73e0c234dd94eae9e4b50165a1d454b087398d7cd9875b22eeb9942738','ab9ea697637f480f45211761b4b311f517b6ea3271be2609bd6ec78516f86c3e','bbe14c17959ee46586cff8fb04f586d76627ab64ac830155ea102c5f3a5e240d','34f4baa9fb9e36e375e1c17e525d1586a5557bcc996e6cf5f18941174899ff1f','c7fd577f2a1793a6b549e377b8d81c879f2176c60f02253015c9c0bab6eae944','16441d4ed16b16032b7535a097ef70d5a372bf5b05d761bd7e489b37d9c05f0d','ab9e868524ab4f69e8fb57b1321cf6c97a47331a99be0ababa00d736e24fc1a5','f51046aca6452d4f41601a1a106f9f702a0d0c5a2281fb0a60e1c9d116449f39','6640b84cf4f43378b26d9f995070443147826564b6deec98080da975dca21b3e','d0f2064d6e134b99754dc6be2414269dbcb2699944a6091a1cfabead0ee1ca72','522b47a8f7dc96be87e5a3dfdef911c0425385d859eb076f9bce5063c61321ed','c9f76c45388a8fb7c7b5ec94589b31203938db9f35ade251ba70316815d2d57e']
+          import hashlib
+          rows=select("SELECT url,json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.final') final,attempts FROM location_queue LIMIT 5000")
+          for i,h in enumerate(targets):
+              matches=[{k:v for k,v in row.items() if k!='url'} for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==h]
+              print('COLLECTION',i+1,json.dumps(matches))
+          print('NO_URLS_OR_NAMES_PRINTED')
+          PY
