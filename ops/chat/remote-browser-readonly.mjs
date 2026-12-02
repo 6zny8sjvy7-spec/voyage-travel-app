@@ -8,9 +8,9 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  const browser=await engine.launch();
  try{
   const context=await browser.newContext();
-  await context.route('https://voyage-qa.invalid/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><title>Isolated remote smoke</title>'}));
+  await context.route('https://6zny8sjvy7-spec.github.io/voyage-travel-app/__qa_remote_smoke__',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><title>Isolated remote smoke</title>'}));
   const page=await context.newPage();
-  await page.goto('https://voyage-qa.invalid/');
+  await page.goto('https://6zny8sjvy7-spec.github.io/voyage-travel-app/__qa_remote_smoke__');
   const data=await page.evaluate(async({issuer,sdk,firestore})=>{
    const readiness=await fetch(issuer,{cache:'no-store',signal:AbortSignal.timeout(20000)});
    const value=await readiness.json();
