@@ -1064,12 +1064,14 @@ const E=(tag,attrs={},children=[])=>{const n=document.createElement(tag);for(con
 const button=(label,fn,cls="secondary")=>{const b=E("button",{text:label,class:cls});b.type="button";b.onclick=fn;return b};
 const typeNames={place:"景點",food:"餐飲",transport:"交通／航班",shop:"購物",hotel:"住宿",flight:"航班",other:"其他"};
 const types=[["place","景點"],["food","餐飲"],["transport","交通"],["shop","購物"],["hotel","住宿"],["other","其他"]];
-const pxPerMin=.93,selected={event:null,day:0},cache=new WeakMap();let movingDate=false,inlineMap=null,inlineLayers=null,lastMapTrip="",overview=false;
+const pxPerMin=.93,selected={event:null,day:0},cache=new WeakMap();let movingDate=false,inlineMap=null,inlineLayers=null,lastMapTrip="",overview=false,legacyMapDisabled=false;
 const wrap=E("div",{class:"v3-date-wrap"}),marker=E("span",{id:"v3MovingDateIcon",role:"img","aria-label":"日期選取標記",text:"✈"});
 const dateRow=$("dates");dateRow.parentNode.insertBefore(wrap,dateRow);wrap.append(dateRow,marker);
 const preview=E("section",{id:"v3InlineMap",class:"v3-inline-map"}),mapHead=E("div",{class:"v3-map-head"}),mapDiv=E("div",{id:"v3LeafletMap"}),mapSummary=E("div",{id:"v3MapSummary",class:"v1-notice"});
 preview.append(mapHead,mapDiv,mapSummary);
 $("events").after(preview);
+const mapHint=E("p",{class:"hint",text:"點一下行程：定位地圖　｜　點兩下：編輯行程"});
+$("itinerary").querySelector(".view-switch")?.after(mapHint);
 const form=$("itinerary").querySelector(".formrow"),composer=E("section",{id:"v3Composer",class:"v3-composer"}),composerDetails=E("details",{id:"v3ComposerDetails",class:"v3-compose-shell"}),composerToggle=E("summary",{class:"v3-compose-toggle",text:"＋ 安排活動 · 景點／餐飲／交通／購物"});composerDetails.append(composerToggle,composer);
 if(form){const switcher=$("itinerary").querySelector(".view-switch");if(switcher)switcher.before(composerDetails);else form.before(composerDetails)}
 function timeInfo(x){const original=Number(x.duration),has=Number.isFinite(original)&&original>0&&original<=2880;const mins=has?Math.round(original):35;const start=D.minutes(x.time);return{start:start===null?9*60:start,duration:mins,actual:has,hasStart:start!==null};}
@@ -1079,7 +1081,7 @@ function routeText(x){if(x.type==="flight")return [x.ticketFromPlace||x.from||"�
 function visibleDays(){const total=trip().days.length,start=Math.floor(day/7)*7;return Array.from({length:Math.min(7,total-start)},(_,i)=>start+i)}
 function bounds(indices){let earliest=7*60,latest=21*60;for(const i of indices)for(const x of trip().days[i]||[]){const time=timeInfo(x);earliest=Math.min(earliest,time.start);latest=Math.max(latest,time.start+time.duration)}earliest=Math.max(0,Math.floor((earliest-30)/60)*60);latest=Math.min(2880,Math.ceil((latest+40)/60)*60);return{first:earliest,last:Math.max(latest,earliest+360),height:(Math.max(latest,earliest+360)-earliest)*pxPerMin}}
 function makeRuler(b){const r=E("div",{class:"v3-ruler"});for(let t=b.first;t<=b.last;t+=60){r.append(E("span",{class:"v3-hour",text:formatMinutes(t).replace("（隔日）","")}));}return r}
-function createEvent(x,dayIndex,b,single=false){const t=timeInfo(x),kind=category(x),y=Math.max(0,(t.start-b.first)*pxPerMin),h=Math.max(28,t.duration*pxPerMin-3),card=E("article",{class:"v3-schedule-event v3-kind-"+kind+(selected.event===x&&selected.day===dayIndex?" is-selected":""),tabindex:"0",role:"button","aria-label":x.name+"，"+formatMinutes(t.start)+" 至 "+(t.actual?formatMinutes(t.start+t.duration):"未設定結束時間")+"，點選在下方地圖顯示"});
+function createEvent(x,dayIndex,b,single=false){const t=timeInfo(x),kind=category(x),y=Math.max(0,(t.start-b.first)*pxPerMin),h=Math.max(28,t.duration*pxPerMin-3),card=E("article",{class:"v3-schedule-event v3-kind-"+kind+(selected.event===x&&selected.day===dayIndex?" is-selected":""),tabindex:"0",role:"button","aria-label":x.name+"，"+formatMinutes(t.start)+" 至 "+(t.actual?formatMinutes(t.start+t.duration):"未設定結束時間")+"，點一下定位地圖，點兩下編輯"});
 if(x.id)card.dataset.eventId=x.id;
 card.style.top=y+"px";card.style.height=h+"px";
 const ticketText=x.type==="flight"&&x.ticketDepartTime&&x.ticketArriveTime?((x.ticketDepartDate||"")+" "+x.ticketDepartTime+"（出發地） → "+(x.ticketArriveDate||"")+" "+x.ticketArriveTime+"（抵達地） · "+(x.flightMinutes||t.duration)+" 分鐘"):"";
@@ -1088,7 +1090,7 @@ card.append(time,E("strong",{class:"v3-event-name",text:x.name}));
 if(kind==="transport"){card.append(E("small",{class:"v3-event-detail",text:routeText(x)||"交通時間"}));}
 else if(x.notes&&h>80){card.append(E("small",{class:"v3-event-detail",text:x.notes.slice(0,90)}))}
 if(!t.actual)card.append(E("small",{class:"v3-duration-warning",text:"請設定停留分鐘（目前僅為排版占位）"}));
-let timer=null;const locate=()=>{selected.event=x;selected.day=dayIndex;if(day!==dayIndex){day=dayIndex;render()}if(!window.VoyageCollectionMap?.focusEvent(x.id))focusPlace(x,{scroll:true})};const edit=()=>{if(timer){clearTimeout(timer);timer=null}day=dayIndex;const index=trip().days[dayIndex].indexOf(x);if(index>=0){const flight=x.type==="flight"&&x.linkedDocumentId?trip().documents?.find(d=>d.id===x.linkedDocumentId):null;if(flight&&window.VoyageBookingV4?.editFlight)window.VoyageBookingV4.editFlight(flight);else U.eventEditor(index,false)}};let lastTap=0;card.onclick=ev=>{const now=Date.now();if(ev.detail>1||(lastTap&&now-lastTap<380)){ev.preventDefault();lastTap=0;edit();return}lastTap=now;if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;lastTap=0;locate()},390)};card.ondblclick=ev=>{ev.preventDefault();ev.stopPropagation();if(lastTap)edit()};card.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();if(ev.shiftKey)edit();else locate()}};card.title="點一下定位下方地圖，點兩下編輯";return card}
+let timer=null;const locate=()=>{selected.event=x;selected.day=dayIndex;if(day!==dayIndex){day=dayIndex;render()}if(!window.VoyageCollectionMap?.focusEvent(x.id))focusPlace(x,{scroll:true})};const edit=()=>{if(timer){clearTimeout(timer);timer=null}day=dayIndex;const index=trip().days[dayIndex].indexOf(x);if(index>=0){const flight=x.type==="flight"&&x.linkedDocumentId?trip().documents?.find(d=>d.id===x.linkedDocumentId):null;if(flight&&window.VoyageBookingV4?.editFlight)window.VoyageBookingV4.editFlight(flight);else U.eventEditor(index,false)}};let lastTap=0;card.onclick=ev=>{const now=Date.now();if(ev.detail>1||(lastTap&&now-lastTap<380)){ev.preventDefault();lastTap=0;edit();return}lastTap=now;if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;lastTap=0;locate()},390)};card.ondblclick=ev=>{ev.preventDefault();ev.stopPropagation();if(lastTap)edit()};card.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();if(ev.shiftKey)edit();else locate()}};card.title="點一下定位地圖，點兩下編輯";return card}
 function drawGrid(indices,single){const b=bounds(indices),container=E("div",{class:"v3-grid-viewport"}),inner=E("div",{class:"v3-calendar-grid"}),ruler=makeRuler(b);
 container.append(ruler,inner);
 for(const i of indices){const col=E("section",{class:"v3-time-column"+(i===day?" active-day":""),"data-day":String(i)}),header=E("button",{class:"v3-column-heading",text:"第 "+(i+1)+" 天"+(trip().startDate?" · "+D.dayISO(trip().startDate,i).slice(5)+" "+new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(D.dayISO(trip().startDate,i)+"T12:00:00Z")):"")});header.onclick=()=>{day=i;selected.day=i;render();syncView()};col.append(header);
@@ -1144,14 +1146,14 @@ marker.animate([{transform:"translate("+(oldX-targetX)+"px,0)",opacity:.8},{tran
 }}
 function weekday(i){const start=trip().startDate,date=start?D.dayISO(start,i):"";return date?new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(date+"T12:00:00Z")):""}
 function decorateDates(){const dates=[...dateRow.querySelectorAll(".date")];dates.forEach((b,i)=>{const wd=weekday(i);if(wd)b.prepend(E("small",{class:"v3-weekday",text:wd}));const old=b.onclick;b.onclick=event=>{const previous=day;old(event);focusMarker(previous,day)};});focusMarker(day,day)}
-function ensureMap(){if(inlineMap||!window.L)return;inlineMap=L.map("v3LeafletMap",{zoomControl:true,scrollWheelZoom:false}).setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],12);
+function ensureMap(){if(legacyMapDisabled||inlineMap||!window.L)return;inlineMap=L.map("v3LeafletMap",{zoomControl:true,scrollWheelZoom:false}).setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],12);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(inlineMap);
 inlineLayers=L.layerGroup().addTo(inlineMap)}
 function pinPoints(){return (trip().days[day]||[]).filter(x=>x.type!=="transport"&&Number.isFinite(x.lat)&&Number.isFinite(x.lon))}
 function fitMap(){if(!inlineMap)return;const points=pinPoints();if(!points.length){inlineMap.setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],11);return}
 if(points.length===1)inlineMap.setView([points[0].lat,points[0].lon],14);
 else inlineMap.fitBounds(L.latLngBounds(points.map(x=>[x.lat,x.lon])).pad(.22),{maxZoom:14})}
-function refreshMap(){mapHead.replaceChildren(E("div",{},[E("h3",{text:"🗺 行程下方地圖"}),E("p",{class:"v1-sub",text:"點上方景點，就在這張地圖定位。不需切換到其他分頁。"})]),E("div",{class:"v3-map-toolbar"},[button("今天全部景點",()=>{overview=true;selected.event=null;refreshMap();fitMap()}),button("Google 地圖：步行順序",openDayDirections),button("NAVER 查看地點",()=>{const x=selected.event||pinPoints()[0];if(x)nav(x,"naver");else U.toast("尚無已確認的景點可導航")})]));
+function refreshMap(){if(legacyMapDisabled)return;mapHead.replaceChildren(E("div",{},[E("h3",{text:"🗺 行程下方地圖"}),E("p",{class:"v1-sub",text:"點上方景點，就在這張地圖定位。不需切換到其他分頁。"})]),E("div",{class:"v3-map-toolbar"},[button("今天全部景點",()=>{overview=true;selected.event=null;refreshMap();fitMap()}),button("Google 地圖：步行順序",openDayDirections),button("NAVER 查看地點",()=>{const x=selected.event||pinPoints()[0];if(x)nav(x,"naver");else U.toast("尚無已確認的景點可導航")})]));
 ensureMap();if(!inlineMap)return;inlineLayers.clearLayers();
 const points=pinPoints();/* Real street/transit routing is not available in this inline map: show numbered pins only. */for(const [i,x] of points.entries()){const icon=L.divIcon({html:'<div class="pin">'+(i+1)+"</div>",className:"",iconSize:[30,30],iconAnchor:[15,15]});const marker=L.marker([x.lat,x.lon],{icon}).bindPopup(E("span",{text:x.name})).addTo(inlineLayers);if(selected.event===x&&selected.day===day&&typeof marker.openPopup==="function")marker.openPopup();if(typeof marker.on==="function")marker.on("click",()=>focusPlace(x,{scroll:false}))}
 mapSummary.replaceChildren();
@@ -1159,9 +1161,9 @@ if(!points.length){mapSummary.append(E("span",{text:"本日還沒有確認位置
 else {const name=selected.event&&selected.day===day?selected.event.name:"全日 "+points.length+" 個已定位地點";mapSummary.append(E("strong",{text:name}),E("span",{text:" · 已定位的地點以編號顯示；尚未取得實際道路路線時不繪製連線，也不推算交通分鐘。"}));if(selected.event&&selected.day===day){const x=selected.event;const row=E("div",{class:"v1-actions"}),idx=trip().days[day].indexOf(x);if(idx>=0){row.append(button("行程詳情",()=>window.VoyageV2?.showDetails(x,idx,day)));if(x.type!=="transport")row.append(button("Google 地圖",()=>nav(x,"google")),button("NAVER 地圖",()=>nav(x,"naver")))}mapSummary.append(row)}}
 if(selected.event&&selected.day===day&&Number.isFinite(selected.event.lat)&&Number.isFinite(selected.event.lon)&&!overview){
 inlineMap.setView([selected.event.lat,selected.event.lon],16)}else fitMap();
-setTimeout(()=>inlineMap.invalidateSize(),130);
+setTimeout(()=>inlineMap?.invalidateSize(),130);
 }
-function focusPlace(x,opts={}){if(x.type==="transport"){selected.event=x;selected.day=day;mapSummary.replaceChildren(E("span",{text:"🚆 "+routeText(x)+"。交通路線尚不能在內嵌地圖以官方軌跡顯示；請使用外部路線服務。"}));if(opts.scroll)preview.scrollIntoView({behavior:"smooth",block:"center"});return}
+function focusPlace(x,opts={}){if(legacyMapDisabled){if(!window.VoyageCollectionMap?.focusEvent(x.id))U.toast(x.type==="transport"||x.type==="flight"?"交通／航班請點兩下查看或編輯詳情":"此行程尚無地圖位置，請點兩下編輯。");return;}if(x.type==="transport"){selected.event=x;selected.day=day;mapSummary.replaceChildren(E("span",{text:"🚆 "+routeText(x)+"。交通路線尚不能在內嵌地圖以官方軌跡顯示；請使用外部路線服務。"}));if(opts.scroll)preview.scrollIntoView({behavior:"smooth",block:"center"});return}
 selected.event=x;selected.day=day;overview=false;
 if(!Number.isFinite(x.lat)||!Number.isFinite(x.lon)){mapSummary.replaceChildren(E("span",{text:"「"+x.name+"」尚未確認座標；請先核對地點，才會移動地圖。"}),button("搜尋並確認此地點",()=>geocode(x)));if(opts.scroll)preview.scrollIntoView({behavior:"smooth",block:"center"});return}
 refreshMap();
@@ -1185,7 +1187,7 @@ function onRender(){drawDaily();decorateDates();refreshMap();$("itinerary").quer
 const oldQuick=$("itinerary").querySelector(".formrow");if(oldQuick)oldQuick.classList.add("v3-legacy-quick");}
 const before=render;render=function(){before();try{onRender()}catch(e){console.error("VOYAGE calendar+map view:",e)}};
 const beforeTab=setTab;setTab=function(tab){beforeTab(tab);if(tab==="itinerary"){setTimeout(()=>{ensureMap();inlineMap?.invalidateSize()},130)}};
-window.VoyageCalendar={timeInfo,formatMinutes,bounds,focusPlace,openDayDirections,drawWeek};
+window.VoyageCalendar={timeInfo,formatMinutes,bounds,focusPlace,openDayDirections,drawWeek,disableLegacyMap(){legacyMapDisabled=true;inlineMap?.remove();inlineMap=null;inlineLayers=null;preview.remove();}};
 render();syncView();
 })();
 
