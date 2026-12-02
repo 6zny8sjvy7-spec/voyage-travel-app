@@ -43,17 +43,19 @@ function openNew(existing=null){
  openDialog(editing?'編輯行程名單':'＋ 新增想去的地點',[
  field('vIdeaName','景點／店家／活動名稱','text',existing?.name||'',{full:true}),
  field('vIdeaUrl','Google Maps／IG／Threads 網址（可選填）','url',existing?.url||'',{full:true}),
+ field('vIdeaAddress','地址（可選填，自動取得時仍可手動更正）','text',existing?.address||'',{full:true}),
+ field('vIdeaRegion','區域（可選填）','text',existing?.region||'',{full:true}),
  field('vIdeaNotes','備註','textarea',existing?.notes||'',{full:true})
  ],()=>{
   const name=get('vIdeaName'),raw=get('vIdeaUrl'),url=raw?safeUrl(raw):'';
   if(!name)throw Error('請輸入名稱');
   if(raw&&!url)throw Error('請輸入完整的 HTTPS 網址');
-  const notes=document.getElementById('vIdeaNotes').value;
+  const notes=document.getElementById('vIdeaNotes').value,address=get('vIdeaAddress'),region=get('vIdeaRegion');
   if(editing){
    const currentItem=list().find(x=>x.id===existing.id);
    if(currentItem!==existing)throw Error('收藏已變更，請重新開啟編輯');
-   Object.assign(currentItem,{name,url,notes});
-  }else list().push({id:D.uid(),name,url,notes,createdAt:new Date().toISOString()});
+   Object.assign(currentItem,{name,url,notes,address,region});
+  }else list().push({id:D.uid(),name,url,notes,address,region,createdAt:new Date().toISOString()});
   return true;
  });
 }
@@ -69,7 +71,7 @@ function arrange(item){
   if(!Number.isInteger(index)||index<0||index>=t.days.length)throw Error('請選擇正確的旅行日期');
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw Error('時間格式不正確');
   if(!Number.isFinite(duration)||duration<0)throw Error('停留分鐘數不正確');
-  const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo'),sourceCollection:'ideaPlaces',sourceItemId:item.id};
+  const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo'),sourceCollection:'ideaPlaces',sourceItemId:item.id,...(item.address?{address:item.address}:{}),...(item.region?{region:item.region}:{})};
   if(safeUrl(item.url)){event.mapUrl=item.url;event.url=item.url}
   t.days[index].push(event);
   U.toast('已加入第 '+(index+1)+' 天行程；收藏仍會保留');
