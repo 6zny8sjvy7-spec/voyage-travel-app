@@ -30,17 +30,18 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
   async listen(onRows,onError){
    if(started||closed||typeof onRows!=="function"||typeof onError!=="function")throw Error("CHAT_LISTENER_INVALID");
    started=true;try{await ready();stop=sdk.onSnapshot(sdk.query(col,...base(),sdk.limit(pageSize)),{includeMetadataChanges:true},snap=>{
-    if(closed||snap.metadata?.fromCache)return;
+    if(closed||snap.metadata?.fromCache||snap.metadata?.hasPendingWrites||snap.docs.some(d=>d.metadata?.hasPendingWrites))return;
     try{
-     const docs=snap.docs.filter(d=>!d.metadata?.hasPendingWrites);
-     if(!cursor&&docs.length){cursor=docs.at(-1);exhausted=docs.length<pageSize}
-     else if(!cursor&&!docs.length)exhausted=true;
-     const rows=docs.map(decode);onRows(rows,{hasOlder:!exhausted});
+     const docs=snap.docs;let historyEnd=false;
+     // Only the first confirmed nonempty page can prove the start of history.
+     if(!cursor&&docs.length){cursor=docs.at(-1);exhausted=docs.length<pageSize;historyEnd=exhausted}
+     else if(!cursor&&!docs.length){exhausted=true;historyEnd=true}
+     const rows=docs.map(decode);onRows(rows,{hasOlder:!exhausted,historyEnd});
     }catch{onError("CHAT_FIREBASE_RESPONSE")}
    },()=>{if(!closed)onError("CHAT_LISTENER_FAILED")});}catch(e){started=false;throw e}
   },
   async loadOlder(){
-   if(closed||loading||exhausted||!cursor)return {rows:[],hasOlder:false};
+   if(closed||loading||exhausted||!cursor)return {rows:[],hasOlder:false,historyEnd:false};
    loading=true;try{await ready();const snap=await sdk.getDocsFromServer(sdk.query(col,...base(),sdk.startAt(cursor),sdk.limit(pageSize)));
     if(closed||snap.metadata?.fromCache||snap.docs.some(d=>d.metadata?.hasPendingWrites))throw Error("CHAT_SERVER_ACK_REQUIRED");
     // Include the previously confirmed boundary so coverage can prove page adjacency.
@@ -51,7 +52,7 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
     const cmp=(a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0);
     if(rows.some((m,i)=>i>0&&cmp(rows[i-1],m)<=0))throw Error("CHAT_PAGE_ORDER_INVALID");
     cursor=snap.docs.at(-1);exhausted=rows.length<pageSize;
-    return {rows,hasOlder:!exhausted};
+    return {rows,hasOlder:!exhausted,historyEnd:exhausted};
    }finally{loading=false}
   },
   close(){closed=true;if(stop)stop();stop=null}
