@@ -19,5 +19,28 @@ assert.equal(c.main,'worker.mjs');
 assert.equal(c.keep_vars,true);
 assert.deepEqual(c.triggers.crons,['*/5 * * * *']);
 assert.deepEqual(c.d1_databases,[{binding:'LOCATIONS',database_name:'voyage-location',database_id:'99366358-c715-4ebb-bd0a-361367fc685b'}]);
-writeFileSync(new URL('./worker.mjs',import.meta.url),bytes);
-console.log('Exact audited worker.mjs reconstructed and verified. No remote action performed.');
+// Reconstruct the exact audited bookmark-3 artifact from the verified bookmark-2 transport.
+let revised=bytes.toString('utf8');
+const changes=[
+  [
+    "const temporary = [429,500,502,503,504].includes(response.status);",
+    "const temporary = [429,500,502,503,504].includes(response.status) || (response.status>=200&&response.status<300) || (redirects.has(response.status)&&!next);"
+  ],
+  [
+    "const resolverRevision=\"20261201-bookmark-2\";",
+    "const resolverRevision=\"20261201-bookmark-3\";"
+  ],
+  [
+    "  const retry=['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate'].includes(result.reason));",
+    "  const bounded=['no-redirect','share-destination-unconfirmed'].includes(result.reason);\n  const retry=(!bounded||job.attempts<3)&&['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate'].includes(result.reason));"
+  ]
+];
+for(const [before,after] of changes){
+  assert.equal(revised.split(before).length,2,'Unexpected base source');
+  revised=revised.replace(before,after);
+}
+const output=Buffer.from(revised,'utf8');
+assert.equal(output.length,46427);
+assert.equal(createHash('sha256').update(output).digest('hex'),'662ad5c902faa369478380557bd90474441c7cfc0bc30a69813898a6a40d41db','bookmark-3 artifact mismatch');
+writeFileSync(new URL('./worker.mjs',import.meta.url),output);
+console.log('Exact audited bookmark-3 artifact reconstructed and verified; inactive version upload only through existing Builds settings.');
