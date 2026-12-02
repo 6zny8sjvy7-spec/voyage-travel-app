@@ -518,3 +518,58 @@ jobs:
           print('No private data or credentials logged; no D1 mutation.')
           if exact!=len(manifest): raise SystemExit(1)
           PY
+
+  account-usage-readonly:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: audit account analytics')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read account-wide daily Workers and D1 analytics without permission changes
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,datetime
+          token=os.environ.get('CF_QA_TOKEN','')
+          assert token
+          base='https://api.cloudflare.com/client/v4'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          op=urllib.request.build_opener(NoRedirect())
+          def req(path,body=None):
+              r=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              try:
+                  with op.open(r,timeout=20) as x: return x.status,json.load(x)
+              except urllib.error.HTTPError as e: return e.code,{}
+          code,obj=req('/accounts?per_page=50')
+          assert code==200 and obj.get('success')
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          accounts=[]
+          for a in obj['result']:
+              aid=a.get('id','')
+              if not re.fullmatch('[0-9a-f]{32}',aid): continue
+              code,v=req('/accounts/'+aid+'/d1/database/'+db)
+              if code==200 and v.get('result',{}).get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          aid=accounts[0]
+          now=datetime.datetime.now(datetime.timezone.utc)
+          start=now.replace(hour=0,minute=0,second=0,microsecond=0)
+          dates=(start.strftime('%Y-%m-%dT%H:%M:%SZ'),now.strftime('%Y-%m-%dT%H:%M:%SZ'))
+          print('UTC usage window',*dates)
+          for label,field in [('Workers','workersInvocationsAdaptive(limit:10000,filter:{datetime_geq:"START",datetime_leq:"END"}){sum{requests}}'),('D1','d1AnalyticsAdaptiveGroups(limit:10000,filter:{datetime_geq:"START",datetime_leq:"END"}){sum{rowsRead rowsWritten}}')]:
+              q='{viewer{accounts(filter:{accountTag:"'+aid+'"}){'+field.replace('START',dates[0]).replace('END',dates[1])+'}}}'
+              status,result=req('/graphql',{'query':q})
+              data=result.get('data') or {}
+              errors=result.get('errors') or []
+              rows=((data.get('viewer') or {}).get('accounts') or [{}])[0]
+              records=next(iter(rows.values()),None)
+              if status!=200 or errors or not isinstance(records,list):
+                  print(label,'UNAVAILABLE',status,'errors:',[str(e.get('message',''))[:200].replace(aid,'[account]') for e in errors])
+                  continue
+              totals={}
+              for record in records:
+                  for k,v in (record.get('sum') or {}).items():
+                      if isinstance(v,(int,float)): totals[k]=totals.get(k,0)+v
+              print(label,'daily aggregate',json.dumps(totals),'records',len(records),'truncated',len(records)>=10000)
+          print('Only read operations; unavailable metrics are not treated as zero.')
+          PY
