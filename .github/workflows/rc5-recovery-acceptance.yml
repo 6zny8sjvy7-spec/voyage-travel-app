@@ -30,7 +30,7 @@ jobs:
         working-directory: app
         run: |
           set -eu
-          test "$(git rev-parse HEAD^{tree})" = 8efa56368701ca52c1a70c9c1112f848ecfbaa12
+          test "$(git rev-parse HEAD^{tree})" = 4a96082165605ff9396a7bbc34c2b8e26241fba3
           node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
           mkdir -p rc5-front-qa
           cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
@@ -63,11 +63,11 @@ jobs:
           const recordsByUrl=new Map();
           const recoverFixture=(id,name,lat,slug=id)=>{
             const u='https://maps.app.goo.gl/synthetic'+slug;
-            const place={id:'qa:'+slug,lat,lon:100.52,level:slug==='Mall'?'mall':'coordinate',destinationIdentity:'qa:'+slug,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'};
+            const place={id:'qa:'+slug,lat,lon:100.52,level:slug==='Mall'?'mall':'coordinate',destinationIdentity:slug.startsWith('Mall')?'qa:Mall':'qa:'+slug,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'};
             recordsByUrl.set(u,{url_hash:createHash('sha256').update(u).digest('hex'),result:{status:'located',final:true,recoveredFrom:'v83-20261130',place}});
             return {id,name,url:u+'?g_st=ic',notes:'保留原始備註'};
           };
-          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j===8?14.4942742:j>=1&&j<=4?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':'I'+(j+1)))];
+          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j===8?14.4942742:j<=6?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':j<=6?'Mall'+j:'I'+(j+1)))];
           trip.foodWishlist=[...Array.from({length:12},(_,i)=>recoverFixture('F'+i,'QA 美食 '+i,13.7345+i/1000)),{id:'NoMap',name:'非地圖收藏',url:'https://example.org/shared',notes:'保留'},{id:'Missing',name:'未提供網址',url:'',notes:'保留'}];
           const recoveryRecords=[...recordsByUrl.values()];assert.equal(recoveryRecords.length,19);
           const expectedPoint=item=>{const r=recordsByUrl.get(item.url.split('?')[0]);return [r.result.place.lon,r.result.place.lat];};
@@ -92,7 +92,7 @@ jobs:
            await test('24 item recovery, 22 exact pins on both devices, same mall group, no false pins',async()=>{
             for(const page of [p,q]){
              await show(page,'ideas');await Promise.all(trip.ideaPlaces.map(item=>checkPin(page,item.id,expectedPoint(item))));
-             const group=await marker(page,'I2').getAttribute('data-pin');assert.equal(group.split(' ').length,4);
+             const group=await marker(page,'I2').getAttribute('data-pin');assert.equal(group.split(' ').length,7);
              await show(page,'foods');await Promise.all(trip.foodWishlist.slice(0,12).map(item=>checkPin(page,item.id,expectedPoint(item))));
              assert.equal(await marker(page,'NoMap').count(),0);assert.equal(await marker(page,'Missing').count(),0);
              assert.equal(await page.evaluate(()=>window.__recoveryReadCount),1);
@@ -100,7 +100,7 @@ jobs:
              assert.equal(await page.evaluate(()=>VoyageUI.current().ideaPlaces.length),10);
             }
             await show(p,'ideas');await image(p,'recovered-ideas');await show(p,'foods');await image(p,'recovered-foods');
-            return {exactPerDevice:22,nonMapOrMissing:2,devices:2,groupSize:4,records:19};
+            return {exactPerDevice:22,nonMapOrMissing:2,devices:2,groupSize:7,records:19};
            });
 
            await test('all collections reset focus and include distant day-trip pins; empty address and region hidden',async()=>{
@@ -119,9 +119,9 @@ jobs:
             await p.waitForFunction(()=>{const c=document.querySelector('#v1Content .voyage-map-canvas');const b=c.getBoundingClientRect();return [...c.querySelectorAll('[data-pin]')].every(e=>{const r=e.getBoundingClientRect();return r.left>=b.left-2&&r.right<=b.right+2&&r.top>=b.top-2&&r.bottom<=b.bottom+2;});},{},{timeout:15000});
             await marker(p,'I2').dispatchEvent('click');
             const choices=panel(p).locator('.voyage-location-choices');
-            await choices.waitFor({state:'visible'});assert.equal(await choices.locator('button').count(),4);
+            await choices.waitFor({state:'visible'});assert.equal(await choices.locator('button').count(),7);
             await image(p,'all-collection-group');
-            return {initial,reset:await visible(),group:4,unknownFieldsHidden:true};
+            return {initial,reset:await visible(),group:7,unknownFieldsHidden:true};
            });
            await test('new explicit URL still takes the normal resolver path',async()=>{
             await show(p,'ideas');
