@@ -396,8 +396,15 @@
     }
     return groups;
   }
+  // Preserve explicitly saved legacy event coordinates without writing them back or treating a changed URL as verified.
+  function itineraryPosition(trip,item){
+    const value=geo(trip,item);
+    if(value.place||link(item)||!Number.isFinite(item.lat)||!Number.isFinite(item.lon)||Math.abs(item.lat)>90||Math.abs(item.lon)>180)return value;
+    return {status:'located',place:{id:'legacy-event:'+String(item.id||''),lat:item.lat,lon:item.lon,level:'coordinate',source:'既有行程已保存座標'}};
+  }
   function makePanel(trip, getRows, collection) {
     const daily=!collection;
+    const position=item=>daily?itineraryPosition(trip,item):geo(trip,item);
     const weekly=()=>daily&&typeof weekMode==='boolean'&&weekMode;
     const node = make('section');
     node.className = 'voyage-collection-map v1-box';
@@ -474,7 +481,7 @@
       const b=button(Number.isFinite(n)?n+' 公里':daily?'全部行程地標':'全部收藏',()=>{
         radius=n;
         fitOnLoad=!Number.isFinite(n);
-        if(fitOnLoad){selected=null;selectedUrl=null;detail.hidden=true;choices.hidden=true;updateSelection();}
+        if(fitOnLoad){pendingId=null;selected=null;selectedUrl=null;detail.hidden=true;choices.hidden=true;updateSelection();}
         redraw();
         fit(Number.isFinite(n)&&center?[center,...latestPoints]:latestPoints);
       });
@@ -522,14 +529,14 @@
       });
     };
     function show(item) {
-      const value = geo(trip,item);
+      const value = position(item);
       selected=item.id;
       selectedUrl=link(item);
       const place = value.place;
       const heading = make('h4',item.name);
       const original=safe(link(item));
       const close = button('收合',()=>{
-        selected=null;
+        pendingId=null;selected=null;
         detail.hidden=true;
         choices.hidden=true;
         updateSelection();
@@ -595,7 +602,7 @@
       const sourceRows = getRows();
       const currentRows = sourceRows.map(({item,row})=>{
         schedule(trip,item);
-        const value = geo(trip,item);
+        const value = position(item);
         return {item,row,value,dist:value.place&&center?km(value.place,center):null};
       });
       const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
@@ -786,8 +793,9 @@
     observer.observe(node);
     const controller={node,redraw,activate:id=>{
       const entry=getRows().find(x=>x.item.id===id);
-      const point=entry&&geo(trip,entry.item).place;
+      const point=entry&&position(entry.item).place;
       if(!entry)return false;
+      if(Number.isFinite(radius)){radius=Infinity;lastDraw='';redraw();}
       pendingId=point&&map?null:id;
       if(point&&map)focus(point);
       show(entry.item);node.scrollIntoView({block:'start'});return true;
