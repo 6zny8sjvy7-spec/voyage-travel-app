@@ -1,0 +1,26 @@
+name: VOYAGE itinerary-only QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'v2-review-20261112/voyage-collection-map.js'
+      - 'ops/maps/itinerary-single-map.test.mjs'
+      - '.github/workflows/qa-itinerary-only.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Isolated itinerary and map regression (no production credentials)
+        run: |
+          node --check v2-review-20261112/voyage-collection-map.js
+          node --test ops/maps/itinerary-single-map.test.mjs ops/maps/collection-ui.test.mjs
