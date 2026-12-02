@@ -1,0 +1,49 @@
+name: RC5 isolated browser cold restart
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['rc5-front-qa/**']
+permissions:
+  contents: read
+jobs:
+  cold-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore the exact reviewed candidate
+        run: |
+          cat rc5-front-qa/patch64-* | base64 -d | gzip -d > "$RUNNER_TEMP/complete-next.diff"
+          git apply --cached --check "$RUNNER_TEMP/complete-next.diff"
+          git apply --index "$RUNNER_TEMP/complete-next.diff"
+          node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+      - name: Install isolated browser and runtime
+        working-directory: rc5-front-qa
+        run: |
+          npm install --no-audit --no-fund playwright-core@1.57.0 miniflare@4.20251125.0 leaflet@1.9.4
+          ./node_modules/.bin/playwright-core install --with-deps chromium
+      - name: Cold restart with app shell, retained pin and peer synchronization
+        run: |
+          export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
+          export QA_OUT="$RUNNER_TEMP/rc5-cold-output"
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/front.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/rc5-front-qa/node_modules/leaflet/dist" VOYAGE_QA_RELEASE_CANDIDATE=1 VOYAGE_QA_WORKER_URL=http://127.0.0.1:8466/v1/locate node ops/maps/isolated-server.mjs &
+          srv=$!
+          node rc5-front-qa/worker-harness.mjs > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$srv" "$worker" 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do if grep -q '^ready$' "$RUNNER_TEMP/worker.log"; then break; fi; sleep 1; done
+          grep -q '^ready$' "$RUNNER_TEMP/worker.log" || { cat "$RUNNER_TEMP/worker.log"; exit 1; }
+          node rc5-front-qa/cold.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc5-cold-isolated-evidence
+          path: |
+            ${{ runner.temp }}/rc5-cold-output/*.png
+            ${{ runner.temp }}/rc5-cold-output/results.json
+          if-no-files-found: warn
