@@ -27,7 +27,9 @@ export async function createChatArchive({encryptionKey,addressKey,store}){
   return body;
  }
  async function put(body){
-  const key=await keyFor(body),iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await keyFor(body);
+  if(await store.read(key)!=null){if(await read(key)!==body)fail('CHAT_ARCHIVE_READBACK');return key;}
+  const iv=crypto.getRandomValues(new Uint8Array(12));
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(key)},aes,encoder.encode(body));
   await store.create(key,JSON.stringify({v:1,iv:b64(iv),data:b64(data)}));
   if(await read(key)!==body)fail('CHAT_ARCHIVE_READBACK');
@@ -38,6 +40,7 @@ export async function createChatArchive({encryptionKey,addressKey,store}){
   const m=new Map(),r=new Map();
   for(const item of messages){const data=canonicalMessage(roomId,item.id,item);if(m.has(data.id))fail('CHAT_ARCHIVE_DUPLICATE');m.set(data.id,data)}
   for(const item of readers){
+   if(item.roomId!==roomId)fail('CHAT_ARCHIVE_SCOPE');
    const data=canonicalReader(roomId,item.uid,{lastId:item.lastId,lastAt:item.lastAt});
    if(r.has(data.uid))fail('CHAT_ARCHIVE_DUPLICATE');
    if(!m.has(data.lastId))fail('CHAT_ARCHIVE_READER_TARGET');
