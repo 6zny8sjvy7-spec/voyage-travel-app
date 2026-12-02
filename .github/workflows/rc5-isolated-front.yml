@@ -21,6 +21,25 @@ jobs:
           cat rc5-front-qa/patch64-* | base64 -d | gzip -d > "$RUNNER_TEMP/complete-next.diff"
           git apply --cached --check "$RUNNER_TEMP/complete-next.diff"
           git apply --index "$RUNNER_TEMP/complete-next.diff"
+          # Minimal offline hero asset fix, exact reviewed source hashes verified.
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path('voyage-sw.js')
+          s=p.read_bytes()
+          assert hashlib.sha256(s).hexdigest()=='b01623a0c98b02e0e8d36b1e8d24a6a84591c0e05e719a0fd0973b18b0cca9a0'
+          old=b'...CDN,...["v2-review-20261112/assets/voyage-thai-approved-fourface-still-v4.webp"'
+          new=b'...CDN,...["v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp","v2-review-20261112/assets/voyage-thai-approved-fourface-still-v4.webp"'
+          assert s.count(old)==1
+          p.write_bytes(s.replace(old,new))
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='68e5597cbea56dd9dc247189a05ae3e4aee389539a89b7f895408a7ce9c19c9d'
+          p=Path('ops/maps/offline-shell.test.mjs')
+          p.write_text(p.read_text()+"""
+          test('approved Thailand hero animation and still remain available after offline preparation',async()=>{const h=harness();await h.lifecycle('install');await h.lifecycle('activate');h.offline();for(const asset of ['voyage-thai-approved-fourface-v4.webp','voyage-thai-approved-fourface-still-v4.webp']){const url=base+'v2-review-20261112/assets/'+asset;const r=await h.request(url);assert.equal(r.status,200);assert.equal(Buffer.compare(Buffer.from(await r.arrayBuffer()),readFileSync(resolve(root,'v2-review-20261112/assets/'+asset))),0);}});
+          """)
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='94f8948a29f96bd1cee6d0ad96c504760c36f4943aeb0c5981a039352344cde6'
+          PY
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
           node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
       - name: Install isolated browser and runtime
         working-directory: rc5-front-qa
@@ -50,13 +69,16 @@ jobs:
           start=s.index(" await test('online Bright style loaded with real tile data'")
           end=s.index('\n}catch(e)',start)
           s=s[:start]+s[end:]
+          anchor="  await show(p,'ideas');assert.deepEqual(await checkPin(p,'I0',original),original);"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+"\n  const asset=await p.evaluate(async()=>{const r=await fetch(location.origin+'/voyage-travel-app/v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp');return {ok:r.ok,bytes:(await r.arrayBuffer()).byteLength};});assert.deepEqual(asset,{ok:true,bytes:296054});console.log('PASS approved Thailand animated hero cached offline');")
           p.with_name('cold-webkit.mjs').write_text(s)
           PY
           node rc5-front-qa/cold-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-webkit-1651-cold-evidence
+          name: rc5-webkit-final-offline-hero-evidence
           path: |
             ${{ runner.temp }}/rc5-cold-output/*.png
             ${{ runner.temp }}/rc5-cold-output/results.json
