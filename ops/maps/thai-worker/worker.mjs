@@ -6,6 +6,7 @@ import {nearbySearch} from './nearby.mjs';
 import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
+import {destinationAddress,lookupAddressIndex} from './address-evidence.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -185,6 +186,10 @@ async function locate(url,env,name='',country='TH'){
       if(value)return value;
     }
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
+  }
+  if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
+    const indexed=await lookupAddressIndex(env,destinationAddress(resolved.url,country),name);
+    if(indexed?.place&&withinRegion(indexed.place,country))result=indexed;
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
