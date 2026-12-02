@@ -80,3 +80,23 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
           node ops/chat/remote-browser-readonly.mjs
+
+  remote-browser-authenticated:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 30 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/chat-safe-20261202' && github.actor_id == '344333036' }}
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Scoped real Firestore browser revision QA
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          node ops/chat/remote-browser-authenticated.mjs
