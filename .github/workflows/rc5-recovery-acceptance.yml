@@ -1,4 +1,4 @@
-name: RC5 recovery browser acceptance
+name: RC5 all-collection viewport and detail acceptance
 on:
   push:
     branches: ['qa/rc5-front-20261202']
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/release/20261202-rc5-recovery1
+          ref: refs/heads/release/20261202-rc5-mapview1
           path: app
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -30,7 +30,7 @@ jobs:
         working-directory: app
         run: |
           set -eu
-          test "$(git rev-parse HEAD^{tree})" = 22a355ab32882c5ad13eb9e66674b71a043d8d24
+          test "$(git rev-parse HEAD^{tree})" = 8efa56368701ca52c1a70c9c1112f848ecfbaa12
           node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
           mkdir -p rc5-front-qa
           cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
@@ -67,7 +67,7 @@ jobs:
             recordsByUrl.set(u,{url_hash:createHash('sha256').update(u).digest('hex'),result:{status:'located',final:true,recoveredFrom:'v83-20261130',place}});
             return {id,name,url:u+'?g_st=ic',notes:'保留原始備註'};
           };
-          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j>=1&&j<=4?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':'I'+(j+1)))];
+          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j===8?14.4942742:j>=1&&j<=4?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':'I'+(j+1)))];
           trip.foodWishlist=[...Array.from({length:12},(_,i)=>recoverFixture('F'+i,'QA 美食 '+i,13.7345+i/1000)),{id:'NoMap',name:'非地圖收藏',url:'https://example.org/shared',notes:'保留'},{id:'Missing',name:'未提供網址',url:'',notes:'保留'}];
           const recoveryRecords=[...recordsByUrl.values()];assert.equal(recoveryRecords.length,19);
           const expectedPoint=item=>{const r=recordsByUrl.get(item.url.split('?')[0]);return [r.result.place.lon,r.result.place.lat];};
@@ -102,6 +102,27 @@ jobs:
             await show(p,'ideas');await image(p,'recovered-ideas');await show(p,'foods');await image(p,'recovered-foods');
             return {exactPerDevice:22,nonMapOrMissing:2,devices:2,groupSize:4,records:19};
            });
+
+           await test('all collections reset focus and include distant day-trip pins; empty address and region hidden',async()=>{
+            await show(p,'ideas');
+            const visible=()=>p.evaluate(()=>{const canvas=document.querySelector('#v1Content .voyage-map-canvas');const bounds=canvas.getBoundingClientRect();return [...canvas.querySelectorAll('[data-pin]')].map(el=>{const b=el.getBoundingClientRect();return {ids:el.dataset.pin,inside:b.left>=bounds.left-2&&b.right<=bounds.right+2&&b.top>=bounds.top-2&&b.bottom<=bounds.bottom+2};});});
+            await p.waitForFunction(()=>{const c=document.querySelector('#v1Content .voyage-map-canvas');const b=c.getBoundingClientRect();const els=[...c.querySelectorAll('[data-pin]')];return els.some(e=>e.dataset.pin.split(' ').includes('I9'))&&els.every(e=>{const r=e.getBoundingClientRect();return r.left>=b.left-2&&r.right<=b.right+2&&r.top>=b.top-2&&r.bottom<=b.bottom+2;});},{},{timeout:15000});
+            const initial=await visible();assert.ok(initial.every(x=>x.inside));
+            await card(p,'QA 初始行程').locator('.voyage-location-badge').click();
+            const detail=panel(p).locator('.voyage-location-detail');
+            await detail.waitFor({state:'visible'});
+            assert.doesNotMatch(await detail.innerText(),/區域：|地址：|尚未取得/);
+            assert.match(await detail.innerText(),/保留原始備註/);
+            assert.equal(await detail.locator('.voyage-original-link a').getAttribute('href'),trip.ideaPlaces[0].url);
+            await panel(p).getByRole('button',{name:'全部收藏',exact:true}).click();
+            await detail.waitFor({state:'hidden'});
+            await p.waitForFunction(()=>{const c=document.querySelector('#v1Content .voyage-map-canvas');const b=c.getBoundingClientRect();return [...c.querySelectorAll('[data-pin]')].every(e=>{const r=e.getBoundingClientRect();return r.left>=b.left-2&&r.right<=b.right+2&&r.top>=b.top-2&&r.bottom<=b.bottom+2;});},{},{timeout:15000});
+            await marker(p,'I2').dispatchEvent('click');
+            const choices=panel(p).locator('.voyage-location-choices');
+            await choices.waitFor({state:'visible'});assert.equal(await choices.locator('button').count(),4);
+            await image(p,'all-collection-group');
+            return {initial,reset:await visible(),group:4,unknownFieldsHidden:true};
+           });
            await test('new explicit URL still takes the normal resolver path',async()=>{
             await show(p,'ideas');
             await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
@@ -123,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-recovery1-browser-evidence
+          name: rc5-mapview1-browser-evidence
           path: |
             ${{ runner.temp }}/rc5-recovery-output/*.png
             ${{ runner.temp }}/rc5-recovery-output/results.json
