@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chooseChatIdentity,loadAuthorizedContext,issueChatLease,firebaseChatUid,signFirebaseCustomToken} from './auth-bridge.mjs';
 const roomId='12345678-1234-1234-1234-123456789abc',other='12345678-1234-1234-1234-123456789abd';
-const trip={id:roomId,owner:'owner',ownerNickname:'Owner',people:['Owner','A','B']};
+const owner='12345678-1234-1234-1234-123456789abb', member='12345678-1234-1234-1234-123456789aba';
+const trip={id:roomId,owner,ownerNickname:'Owner',people:['Owner','A','B']};
 const bearer='synthetic-test-bearer-not-a-real-token';
 test('server profile wins over untrusted metadata; room scope and exact canonical names',async()=>{
- assert.equal(chooseChatIdentity({roomId,trip,profile:'A',identity:{id:'member',nickname:'B'},membership:true}).nickname,'A');
- assert.equal(chooseChatIdentity({roomId,trip,identity:{id:'owner',nickname:'B'},membership:true}).nickname,'Owner');
- assert.throws(()=>chooseChatIdentity({roomId,trip,identity:{id:'member',nickname:'B'},membership:true}),/CHAT_ACCESS_DENIED/);
+ assert.equal(chooseChatIdentity({roomId,trip,profile:'A',identity:{id:member,nickname:'B'},membership:true}).nickname,'A');
+ assert.equal(chooseChatIdentity({roomId,trip,identity:{id:owner,nickname:'B'},membership:true}).nickname,'Owner');
+ assert.equal(chooseChatIdentity({roomId,trip,identity:{id:member,nickname:'B'},membership:true}).nickname,'B');
+ assert.throws(()=>chooseChatIdentity({roomId,trip,identity:{id:member,nickname:'B'},membership:false}),/CHAT_ACCESS_DENIED/);
  assert.throws(()=>chooseChatIdentity({roomId:other,trip,profile:'A'}),/CHAT_ACCESS_DENIED/);
  assert.throws(()=>chooseChatIdentity({roomId,trip,profile:'Unknown'}),/CHAT_ACCESS_DENIED/);
  assert.throws(()=>chooseChatIdentity({roomId,trip:{...trip,people:['A','Ａ']},profile:'A'}),/CHAT_ACCESS_DENIED/);
@@ -32,12 +34,30 @@ test('existing authenticated profile only reads travel metadata and returns cano
  assert.deepEqual(signed.claims,{chat_room:roomId,chat_name:'A',chat_until:1800000600});
  assert.equal(calls.length,3);assert.ok(calls.every(([url])=>!url.includes('voyage_save')));
 });
-test('unauthorized trip, missing profile, or mismatched context never invokes signer',async()=>{
+test('unauthorized trip, missing membership, or mismatched context never invokes signer',async()=>{
  let signed=0;
- for(const context of [{trip:{...trip,id:other},profile:'A'},{trip,profile:null,identity:{id:'member',nickname:'A'},membership:true},{trip,profile:'Missing'}]){
+ for(const context of [{trip:{...trip,id:other},profile:'A'},{trip,profile:null,identity:{id:member,nickname:'A'},membership:false},{trip,profile:'Missing'}]){
   await assert.rejects(issueChatLease({roomId,bearer,loadContext:async()=>context,uidFor:firebaseChatUid,sign:async()=>{signed++;return 'bad'}}),/CHAT_ACCESS_DENIED/);
  }
  assert.equal(signed,0);
+});
+test('legacy travel login reuses nickname only after exact membership and trip checks',async()=>{
+ const fetcher=async(url)=>{
+  if(url.endsWith('/auth/v1/user'))return Response.json({id:member});
+  if(url.includes('/rest/v1/voyage_trips?'))return Response.json([trip]);
+  if(url.endsWith('/voyage_trip_password_profiles'))return Response.json({});
+  if(url.endsWith('/voyage_identity'))return Response.json({id:member,nickname:'A'});
+  if(url.includes('/voyage_members?')){
+   const filters=new URL(url).searchParams;
+   assert.equal(filters.get('trip_id'),'eq.'+roomId);
+   assert.equal(filters.get('user_id'),'eq.'+member);
+   return Response.json([{trip_id:roomId,user_id:member}]);
+  }
+  throw Error('Unexpected endpoint');
+ };
+ const context=await loadAuthorizedContext({fetcher,base:'https://jebxjyxpuxgnmowndhqb.supabase.co',publicKey:'synthetic',bearer,roomId});
+ assert.equal(chooseChatIdentity({roomId,...context}).nickname,'A');
+ assert.throws(()=>chooseChatIdentity({roomId,...context,identity:{id:member,nickname:'Not in roster'}}),/CHAT_ACCESS_DENIED/);
 });
 test('local RSA signing and claims format, using only generated throwaway key',async()=>{
  const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);

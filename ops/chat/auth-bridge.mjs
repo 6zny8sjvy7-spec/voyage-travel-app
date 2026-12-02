@@ -1,19 +1,22 @@
-// Server-side draft only. Never import into browser; no service account key in source.
+// Server-side only. The authorized travel session supplies the existing display name.
 // Existing RLS and password-profile/identity functions remain unchanged. Shared travel password permits same-room nickname impersonation by design.
 // Firebase UID is room-scoped canonical nickname; no extra user registration. A nickname rename needs migration policy.
 // Integration must validate real REST projections, actual signing, session expiry, origin checks, rate limiting and Firebase rules before release.
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function chooseChatIdentity({roomId,trip,profile,identity,membership}){
- const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  if(!uuid.test(roomId)||!trip||trip.id!==roomId||!Array.isArray(trip.people))throw Error("CHAT_ACCESS_DENIED");
  const valid=n=>typeof n==="string"&&n===n.trim()&&n.length>=1&&n.length<=30&&!["我","裝置恢復","裝置配對"].includes(n);
  const canonical=trip.people.filter(valid),fold=n=>n.normalize("NFKC").toLowerCase();
- // Do not use mutable auth user_metadata nickname as a chat authorization proof.
- const nickname=profile??(membership===true&&trip.owner===identity?.id?trip.ownerNickname:null);
+ // For existing members without a password profile, the login nickname is only a display name.
+ // Room access must already have been proven by the server.
+ const memberName=membership===true&&uuid.test(identity?.id)?
+  (trip.owner===identity.id?trip.ownerNickname:identity.nickname):null;
+ const nickname=profile??memberName;
  if(!valid(nickname)||!canonical.includes(nickname)||canonical.filter(n=>fold(n)===fold(nickname)).length!==1)throw Error("CHAT_ACCESS_DENIED");
  return {roomId,nickname,members:[...new Set(canonical)].filter(n=>canonical.filter(x=>fold(x)===fold(n)).length===1)};
 }
 export async function loadAuthorizedContext({fetcher,base,publicKey,bearer,roomId,signal}){
- if(base!=="https://jebxjyxpuxgnmowndhqb.supabase.co"||typeof publicKey!=="string"||!publicKey||typeof bearer!=="string"||!bearer||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(roomId))throw Error("CHAT_ACCESS_DENIED");
+ if(base!=="https://jebxjyxpuxgnmowndhqb.supabase.co"||typeof publicKey!=="string"||!publicKey||typeof bearer!=="string"||!bearer||!uuid.test(roomId))throw Error("CHAT_ACCESS_DENIED");
  const call=async(path,method="GET")=>{
   const res=await fetcher(base+path,{method,headers:{apikey:publicKey,Authorization:"Bearer "+bearer,Accept:"application/json",...(method==="POST"?{"Content-Type":"application/json"}:{})},...(method==="POST"?{body:"{}"}:{}),redirect:"error",signal});
   if(!res.ok)throw Error("CHAT_ACCESS_DENIED");return res.json();
@@ -26,16 +29,16 @@ export async function loadAuthorizedContext({fetcher,base,publicKey,bearer,roomI
  if(!profiles||typeof profiles!=="object"||Array.isArray(profiles))throw Error("CHAT_ACCESS_DENIED");
  if(Object.prototype.hasOwnProperty.call(profiles,roomId))return {trip:rows[0],profile:profiles[roomId],identity:null,membership:false};
  const identity=await call("/rest/v1/rpc/voyage_identity","POST");
- if(!identity?.id)throw Error("CHAT_ACCESS_DENIED");
+ if(!uuid.test(identity?.id))throw Error("CHAT_ACCESS_DENIED");
  let membership=rows[0].owner===identity.id;
  if(!membership){
-  const m=await call("/rest/v1/voyage_members?trip_id=eq."+roomId+"&select=trip_id");
-  membership=Array.isArray(m)&&m.length===1&&m[0].trip_id===roomId;
+  const m=await call("/rest/v1/voyage_members?trip_id=eq."+roomId+"&user_id=eq."+identity.id+"&select=trip_id,user_id");
+  membership=Array.isArray(m)&&m.length===1&&m[0].trip_id===roomId&&m[0].user_id===identity.id;
  }
  return {trip:rows[0],profile:null,identity,membership};
 }
 export async function issueChatLease({roomId,bearer,loadContext,uidFor,sign,now=()=>Math.floor(Date.now()/1000)}){
- if(typeof bearer!=="string"||bearer.length<20||bearer.length>8192||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(roomId))throw Error("CHAT_ACCESS_DENIED");
+ if(typeof bearer!=="string"||bearer.length<20||bearer.length>8192||!uuid.test(roomId))throw Error("CHAT_ACCESS_DENIED");
  const context=await loadContext({roomId,bearer}),identity=chooseChatIdentity({roomId,...context});
  const uid=await uidFor(identity.roomId,identity.nickname);
  if(typeof uid!=="string"||!/^vc_[0-9a-f]{64}$/.test(uid))throw Error("CHAT_UID_INVALID");
