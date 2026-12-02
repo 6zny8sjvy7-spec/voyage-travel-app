@@ -1,0 +1,39 @@
+name: VOYAGE official Pages release verification
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-public-release-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  public-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bc1f79e515c9e452bc84499699955392cf44982e
+          persist-credentials: false
+      - name: Verify publicly served release and exact assets
+        run: |
+          python3 - <<'PY'
+          import hashlib,pathlib,subprocess,time,urllib.parse,re
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          release='20261202-map-activity-rc5-local2'
+          def get(path):
+              u=root+path+'?qa_release='+release
+              return subprocess.check_output(['curl','--fail','--silent','--show-error','--max-time','20','-H','Cache-Control: no-cache',u])
+          for attempt in range(12):
+              data=get('')
+              if b'<meta name="voyage-release" content="20261202-map-activity-rc5-local2">' in data: break
+              if attempt<11: time.sleep(5)
+          assert release.encode() in data,'Public site still serving previous release'
+          print('PUBLIC_RELEASE',release)
+          for path in ['index.html','voyage-sw.js','v2-review-20261112/voyage-collection-map.js','v2-review-20261112/voyage-collection-map.css','v2-review-20261112/voyage-ideas-v1.js','v2-review-20261112/voyage-friends-v1.js','v2-review-20261112/voyage-location-config.js','v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp','v2-review-20261112/maplibre-gl.js']:
+              local=pathlib.Path(path).read_bytes()
+              actual=get('' if path=='index.html' else path)
+              ok=hashlib.sha256(local).digest()==hashlib.sha256(actual).digest()
+              print('PUBLIC_ASSET',path,'bytes',len(actual),'exact',ok)
+              assert ok,path
+          print('No public trip, member, notification or chat writes.')
+          PY
