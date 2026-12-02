@@ -54,7 +54,8 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  assert.match(await page.locator(".vc-read-detail").textContent(),/已讀：B/);assert.match(await page.locator(".vc-read-detail").textContent(),/尚未確認已讀：C/);cases++;
  await page.evaluate(()=>qa.markRead());assert.equal(await page.locator(".vc-unread").count(),0);cases++;
  const url=page.locator('[data-vc-message-id="url"]');assert.equal(await url.locator("a").count(),1);assert.equal(await url.locator("a").getAttribute("href"),"https://example.com/path");assert.equal(await url.locator("img").count(),0);assert.match(await url.textContent(),/javascript:alert/);cases++;
- await page.locator(".vc-msg").filter({has:url}).getByRole("button",{name:"回覆",exact:true}).click();assert.match(await page.locator(".vc-replybar").textContent(),/回覆：B/);
+ assert.equal(await page.locator(".vc-reply").count(),0);assert.equal(await page.getByRole("button",{name:"訊息操作",exact:true}).count(),0);
+ await url.focus();await url.press("Enter");await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"回覆",exact:true}).click();assert.match(await page.locator(".vc-replybar").textContent(),/回覆：B/);
  await page.getByRole("textbox",{name:"訊息"}).fill("測試 😊");await page.getByRole("button",{name:"送出"}).click();assert.equal(await page.evaluate(()=>qa.sends[0].replyTo),"url");assert.equal(await page.evaluate(()=>qa.pending[0].text),"測試 😊");assert.match(await page.locator(".vc-msg").last().textContent(),/待傳送/);cases++;
  // Simulate keyboard-height changes; actual iOS IME remains a separate device gate.
  const input=page.getByRole("textbox",{name:"訊息"});
@@ -118,7 +119,7 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
    const emit=(name,X,Y)=>n.dispatchEvent(new PointerEvent(name,{bubbles:true,pointerId:3,pointerType:"touch",isPrimary:true,button:0,clientX:X,clientY:Y}));
    emit("pointerdown",x,120);
    if(hold)await new Promise(r=>setTimeout(r,hold));
-   else emit("pointermove",x+dx,120+dy);
+   if(dx||dy)emit("pointermove",x+dx,120+dy);
    emit("pointerup",x+dx,120+dy);
   },{id,x,dx,dy,hold});
  };
@@ -146,13 +147,18 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  assert.equal(await page.url(),beforeGesture);
  await page.getByRole("button",{name:"取消回覆",exact:true}).click();
  cases++;
+ await deliver("first",180,-65,1,520);
+ assert.match(await page.locator(".vc-replybar").textContent(),/前面的訊息/);
+ assert.equal(await page.locator(".vc-menu").count(),0);
+ assert.equal(page.url(),beforeGesture);
+ await page.getByRole("button",{name:"取消回覆",exact:true}).click();cases++;
  await deliver("first",180,0,0,520);
  assert.equal(await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"複製"}).count(),1);
  assert.equal(await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"編輯"}).count(),0);
  await page.getByRole("group",{name:"訊息選單"}).getByRole("button",{name:"關閉"}).click();
  cases++;
  const own=page.locator('[data-vc-row-id="mine"]');
- await own.getByRole("button",{name:"訊息操作",exact:true}).click();
+ await own.locator(".vc-bubble").focus();await own.locator(".vc-bubble").press("Enter");
  const menu=page.getByRole("group",{name:"訊息選單"});
  await menu.getByRole("button",{name:"編輯",exact:true}).click();
  assert.equal(await input.inputValue(),"我發送的訊息");
@@ -165,12 +171,12 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await quote.click();
  assert.equal(await own.evaluate(n=>n.classList.contains("vc-highlight")),true);
  cases++;
- await own.getByRole("button",{name:"訊息操作",exact:true}).click();
+ await own.locator(".vc-bubble").focus();await own.locator(".vc-bubble").press("Enter");
  await menu.getByRole("button",{name:"收回",exact:true}).click();
  assert.match(await own.textContent(),/收回一則訊息/);
  assert.doesNotMatch(await own.textContent(),/已編輯測試訊息/);
  assert.equal(await quote.textContent(),"訊息已收回");
- assert.equal(await own.getByRole("button",{name:"訊息操作",exact:true}).count(),0);
+ assert.equal(await own.locator(".vc-bubble").getAttribute("tabindex"),null);
  cases++;
  await page.getByRole("button",{name:"‹ 返回",exact:true}).click();assert.equal(await page.locator(".vc-panel").count(),0);assert.equal(await page.evaluate(()=>document.body.style.overflow),"");assert.equal(await page.evaluate(()=>qa.stats().closed),1);cases++;
  assert.deepEqual(errors,[]);console.log(name+": "+cases+" chat DOM cases passed");
