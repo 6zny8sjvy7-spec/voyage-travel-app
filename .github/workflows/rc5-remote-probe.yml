@@ -1066,3 +1066,62 @@ jobs:
               print('COLLECTION',i+1,json.dumps(matches))
           print('NO_URLS_OR_NAMES_PRINTED')
           PY
+
+  new-link-public-reference-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify public reference for new link')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing location queue and group recent failure reasons without exposing user URLs
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          import hashlib,urllib.parse,subprocess,tempfile,pathlib
+          target='b70f168218cb8d857fdddc7c24e8706b260b6a4a5d6975a561b94b25c1ef0036'
+          rows=select("SELECT url FROM location_queue LIMIT 5000")
+          matches={r['url'] for r in rows if hashlib.sha256(r['url'].split('?')[0].encode()).hexdigest()==target}
+          assert len(matches)==1
+          def first_redirect(url):
+              with tempfile.TemporaryDirectory() as td:
+                  header=pathlib.Path(td)/'h'
+                  p=subprocess.run(['curl','--silent','--show-error','--max-time','10','-D',str(header),'-o','/dev/null','-w','%{http_code}',url],capture_output=True,text=True)
+                  headers=header.read_text(errors='replace') if header.exists() else ''
+                  loc=next((x.split(':',1)[1].strip() for x in headers.splitlines() if x.lower().startswith('location:')),None)
+                  return p.stdout,urllib.parse.urljoin(url,loc) if loc else None
+          def identity(url):
+              if not url:return None
+              u=urllib.parse.urlsplit(url)
+              q=urllib.parse.parse_qs(u.query)
+              raw=next((q[k][0] for k in ['ftid','query_place_id','place_id','cid'] if q.get(k)),None)
+              if not raw:
+                  m=re.search(r'!1s([\w:-]+)(?:!|$)',urllib.parse.unquote(u.path))
+                  raw=m.group(1) if m else None
+              if not raw:return None
+              if re.fullmatch(r'0x[\da-f]+:0x[\da-f]+',raw,re.I):return 'cid:'+str(int(raw.split(':')[1],16))
+              if raw.isdigit():return 'cid:'+raw
+              return 'place:'+raw
+          # Ordinary public redirects only; do not circumvent any verification.
+          for label,u in [('submitted',next(iter(matches))),('tourism-authority','https://goo.gl/maps/GLrFr3h8iJK2')]:
+              code,loc=first_redirect(u)
+              print(label,'HTTP',code,'identity',identity(loc),'has_destination_point',bool(loc and re.search(r'!3d-?\d+(?:\.\d+)?!4d-?\d+(?:\.\d+)?',urllib.parse.unquote(loc))))
+          PY
