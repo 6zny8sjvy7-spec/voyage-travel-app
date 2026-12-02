@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><link rel="canonical" href="https://6zny8sjvy7-spec.github.io/voyage-travel-app/"><meta name="voyage-release" content="20261202-itinerary-single1"><meta name="voyage-release-notes" content="行程地圖整合、單日與整趟旅程切換及操作提示。"><base href="/voyage-travel-app/v2-review-20261112/"><meta name="voyage-location-endpoint" content="https://voyage-location-candidate.kngb2sjjd7.workers.dev/v1/locate"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eaf3fc"><title>VOYAGE｜智慧旅行</title>
+<html lang="zh-Hant"><head><meta charset="utf-8"><link rel="canonical" href="https://6zny8sjvy7-spec.github.io/voyage-travel-app/"><meta name="voyage-release" content="20261202-itinerary-readable1"><meta name="voyage-release-notes" content="行程卡片依內容展開、名稱旁定位狀態及收藏安排標示統一。"><base href="/voyage-travel-app/v2-review-20261112/"><meta name="voyage-location-endpoint" content="https://voyage-location-candidate.kngb2sjjd7.workers.dev/v1/locate"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eaf3fc"><title>VOYAGE｜智慧旅行</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#edf4fc;--ink:#183453;--muted:#7087a2;--card:#ffffffed;--line:#dce7f3;--blue:#2878d4;--soft:#e7f1ff;--shadow:0 16px 45px #1b527319}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;transition:background .3s,color .3s}body.dark{--bg:#dbe7f5;--ink:#243953;--muted:#607e9d;--card:#f7fafff4;--line:#bfd1e7;--blue:#2a6bbb;--soft:#e3edf9;--shadow:0 16px 45px #294f8a24}button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #68adff}button{border:0}input,select{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:11px 12px;border-radius:13px;min-width:0}input[type=checkbox]{accent-color:#2878d4;width:19px;height:19px}.shell{max-width:1120px;margin:auto;padding:0 18px 100px}.hero{position:relative;isolation:isolate;overflow:hidden;min-height:300px;border-radius:0 0 32px 32px;color:#fff;background:linear-gradient(110deg,#2c79b9a8,#0b386f55),url('https://images.unsplash.com/photo-1538485399081-7c8975b2b60b?auto=format&fit=crop&w=1800&q=80') center/cover}.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0a264bbd,transparent 70%);z-index:-1}.hero-inner{max-width:1120px;margin:auto;padding:24px 24px 30px}.brand{font-weight:800;letter-spacing:5px;font-size:23px}.hero-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.hero h1{font-size:clamp(28px,6vw,46px);line-height:1.2;margin:42px 0 6px}.hero p{margin:0;opacity:.9}.hero .overline{letter-spacing:2px;font-size:12px;opacity:.85}.theme{background:#ffffff26;border:1px solid #ffffff60;color:white;border-radius:100px;padding:9px 13px}.glass{background:#ffffff26;backdrop-filter:blur(15px);border:1px solid #ffffff55;border-radius:20px;padding:13px 16px;margin-top:22px;display:flex;align-items:center;gap:15px;max-width:430px}.temp{font-size:28px;font-weight:750}.sub{font-size:12px;opacity:.8}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,.8fr);gap:20px;margin-top:22px}.card{background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:22px;margin-bottom:18px}.card h2{font-size:20px;margin:0 0 14px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:2px;color:var(--muted);text-transform:uppercase}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.toolbar>*{flex-shrink:0}.primary{background:#2878d4;color:#fff;border-radius:13px;padding:11px 15px;font-weight:700}.secondary{background:var(--soft);color:var(--ink);border-radius:12px;padding:9px 12px}.ghost{background:transparent;color:var(--muted);padding:7px 9px}.tripbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.tripbar select{max-width:100%;flex:1}.dates{display:flex;gap:8px;overflow:auto;padding:3px 0 13px}.date{min-width:68px;padding:9px 12px;border-radius:13px;background:var(--soft);color:var(--ink);text-align:center}.date.active{background:#2878d4;color:#fff}.date b{display:block;font-size:19px}.date span{font-size:11px}.timeline{border-left:2px solid var(--line);margin-left:14px;padding-left:22px}.event{position:relative;padding:3px 0 20px}.event:before{content:"";position:absolute;left:-31px;top:15px;background:#2878d4;width:14px;height:14px;border:4px solid var(--card);border-radius:50%;box-shadow:0 0 0 1px var(--line)}.event.done{opacity:.55}.event.done .event-title{text-decoration:line-through}.event-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.event-time{font-size:12px;font-weight:800;color:var(--blue)}.event-title{font-size:17px;font-weight:750;flex:1}.event-detail{font-size:12px;color:var(--muted);margin:4px 0 10px}.event-actions{display:flex;flex-wrap:wrap;gap:5px}.event-actions button{font-size:12px;padding:7px 9px;border-radius:9px;background:var(--soft);color:var(--ink)}#map{height:370px;border-radius:17px;z-index:0}.mapnote{font-size:12px;color:var(--muted);margin-top:9px}.formrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.formrow input{flex:1;min-width:130px}.formrow input[type=time]{flex:0 0 115px}.footnav{position:fixed;z-index:1000;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:5px;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom));backdrop-filter:blur(20px)}.footnav a{color:var(--muted);font-size:12px;text-decoration:none;text-align:center;min-width:70px}.footnav strong{display:block;font-size:20px;color:var(--blue)}.pin{background:#2878d4;color:white;border:3px solid white;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;box-shadow:0 3px 10px #123a6980;font-weight:800}.hint{font-size:12px;color:var(--muted)}.status{border-radius:12px;background:var(--soft);padding:10px 12px;color:var(--ink);font-size:12px;margin-top:12px}.statrow{display:flex;justify-content:space-between;gap:10px}.statrow b{font-size:20px}.hidden{display:none!important}body[data-tab] #trips,body[data-tab] #itinerary,body[data-tab] #mapSection,body[data-tab] #recommend{display:none}body[data-tab='trips'] #trips,body[data-tab='itinerary'] #itinerary,body[data-tab='discover'] #recommend{display:block}body[data-tab] .layout{display:block}body[data-tab] .layout>div{display:contents}body[data-tab] #dataSection{display:none}body[data-tab='trips'] #dataSection[style*='block']{display:block}body[data-tab] .hero{display:none}body[data-tab='trips'] .hero{display:block}body[data-tab='trips'] #itinerary{display:block}body[data-tab='trips'] #recommend{display:block}body[data-tab] .shell{padding-top:20px}.hidden{display:none!important}.weatherfx{position:absolute;inset:0;pointer-events:none;overflow:hidden}.weatherfx i{position:absolute;top:-30px;animation:fall 3s linear infinite;color:white;font-style:normal;opacity:.75}@keyframes fall{to{transform:translateY(390px)}}@media(max-width:760px){.layout{grid-template-columns:1fr}.hero{min-height:290px}.hero h1{margin-top:36px}.card{padding:18px}.shell{padding:0 12px 95px}#map{height:320px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;scroll-behavior:auto!important}}
@@ -234,6 +234,16 @@ body.dark .v3-time-track{background:repeating-linear-gradient(to bottom,transpar
 .v3-event-name{font-size:12px;line-height:1.28;display:block;word-break:break-word;margin-top:2px;color:#26364e}
 .v3-event-detail,.v3-duration-warning{display:block;font-size:10px;line-height:1.35;margin-top:3px;color:#627184;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .v3-duration-warning{color:#a35d41}
+.v3-event-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 7px;min-width:0}
+.v3-event-title .v3-event-name{min-width:0;overflow-wrap:anywhere}
+.v3-event-title .voyage-location-badge{flex:0 0 auto;font-size:10px;max-width:100%;white-space:normal;padding:0;margin:0}
+.v3-schedule-event .v3-event-detail,.v3-schedule-event .v3-duration-warning{display:block;white-space:pre-wrap;overflow:visible;overflow-wrap:anywhere;-webkit-line-clamp:unset}
+.v3-schedule-event .voyage-location-reason{display:block;overflow-wrap:anywhere}
+.v3-schedule-event .voyage-location-reason[hidden]{display:none!important}
+.v3-time-track,body.dark .v3-time-track{background:none}
+.voyage-scheduled-status{display:inline-block;align-self:start;justify-self:start;background:#eaf4ed;color:#28633b;border-radius:999px;padding:4px 9px;font-size:12px;margin-top:8px;max-width:100%;overflow-wrap:anywhere}
+#events .v3-time-column.v3-wide-lanes{max-width:none;flex:none}
+
 .v3-schedule-event.is-done{opacity:.57}
 .v3-schedule-event .v3-edit-mini{margin-top:4px;padding:3px 7px;background:#fff9;border:1px solid #cbd3de;border-radius:7px;font-size:10px;color:#4d6688}
 #events .v3-time-column{min-width:0;width:100%;max-width:100%}
@@ -1070,7 +1080,7 @@ const dateRow=$("dates");dateRow.parentNode.insertBefore(wrap,dateRow);wrap.appe
 const preview=E("section",{id:"v3InlineMap",class:"v3-inline-map"}),mapHead=E("div",{class:"v3-map-head"}),mapDiv=E("div",{id:"v3LeafletMap"}),mapSummary=E("div",{id:"v3MapSummary",class:"v1-notice"});
 preview.append(mapHead,mapDiv,mapSummary);
 $("events").after(preview);
-const mapHint=E("p",{class:"hint",text:"點一下行程：定位地圖　｜　點兩下：編輯行程"});
+const mapHint=E("p",{class:"hint",text:"點一下行程：定位地圖　｜　點兩下：編輯行程（短時段依內容展開，實際時間不變）"});
 $("itinerary").querySelector(".view-switch")?.after(mapHint);
 const form=$("itinerary").querySelector(".formrow"),composer=E("section",{id:"v3Composer",class:"v3-composer"}),composerDetails=E("details",{id:"v3ComposerDetails",class:"v3-compose-shell"}),composerToggle=E("summary",{class:"v3-compose-toggle",text:"＋ 安排活動 · 景點／餐飲／交通／購物"});composerDetails.append(composerToggle,composer);
 if(form){const switcher=$("itinerary").querySelector(".view-switch");if(switcher)switcher.before(composerDetails);else form.before(composerDetails)}
@@ -1086,32 +1096,66 @@ if(x.id)card.dataset.eventId=x.id;
 card.style.top=y+"px";card.style.height=h+"px";
 const ticketText=x.type==="flight"&&x.ticketDepartTime&&x.ticketArriveTime?((x.ticketDepartDate||"")+" "+x.ticketDepartTime+"（出發地） → "+(x.ticketArriveDate||"")+" "+x.ticketArriveTime+"（抵達地） · "+(x.flightMinutes||t.duration)+" 分鐘"):"";
 const time=E("div",{class:"v3-event-time",text:ticketText||((t.hasStart?formatMinutes(t.start):"開始時間未設定")+"–"+(t.actual&&t.hasStart?formatMinutes(t.start+t.duration):"結束時間未定")+" · "+(t.actual?t.duration+" 分":"停留分鐘未設定"))});
-card.append(time,E("strong",{class:"v3-event-name",text:x.name}));
+card.append(time,E("div",{class:"v3-event-title"},[E("strong",{class:"v3-event-name",text:x.name})]));
 if(kind==="transport"){card.append(E("small",{class:"v3-event-detail",text:routeText(x)||"交通時間"}));}
-else if(x.notes&&h>80){card.append(E("small",{class:"v3-event-detail",text:x.notes.slice(0,90)}))}
+else if(x.notes){card.append(E("small",{class:"v3-event-detail",text:x.notes}))}
 if(!t.actual)card.append(E("small",{class:"v3-duration-warning",text:"請設定停留分鐘（目前僅為排版占位）"}));
 let timer=null;const locate=()=>{selected.event=x;selected.day=dayIndex;if(day!==dayIndex){day=dayIndex;render()}if(!window.VoyageCollectionMap?.focusEvent(x.id))focusPlace(x,{scroll:true})};const edit=()=>{if(timer){clearTimeout(timer);timer=null}day=dayIndex;const index=trip().days[dayIndex].indexOf(x);if(index>=0){const flight=x.type==="flight"&&x.linkedDocumentId?trip().documents?.find(d=>d.id===x.linkedDocumentId):null;if(flight&&window.VoyageBookingV4?.editFlight)window.VoyageBookingV4.editFlight(flight);else U.eventEditor(index,false)}};let lastTap=0;card.onclick=ev=>{const now=Date.now();if(ev.detail>1||(lastTap&&now-lastTap<380)){ev.preventDefault();lastTap=0;edit();return}lastTap=now;if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;lastTap=0;locate()},390)};card.ondblclick=ev=>{ev.preventDefault();ev.stopPropagation();if(lastTap)edit()};card.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();if(ev.shiftKey)edit();else locate()}};card.title="點一下定位地圖，點兩下編輯";return card}
-function drawGrid(indices,single){const b=bounds(indices),container=E("div",{class:"v3-grid-viewport"}),inner=E("div",{class:"v3-calendar-grid"}),ruler=makeRuler(b);
-container.append(ruler,inner);
-for(const i of indices){const col=E("section",{class:"v3-time-column"+(i===day?" active-day":""),"data-day":String(i)}),header=E("button",{class:"v3-column-heading",text:"第 "+(i+1)+" 天"+(trip().startDate?" · "+D.dayISO(trip().startDate,i).slice(5)+" "+new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(D.dayISO(trip().startDate,i)+"T12:00:00Z")):"")});header.onclick=()=>{day=i;selected.day=i;render();syncView()};col.append(header);
-const track=E("div",{class:"v3-time-track"});track.style.height=b.height+"px";for(let tick=b.first;tick<=b.last;tick+=60){const line=E("div",{class:"v3-grid-line"});line.style.top=(tick-b.first)*pxPerMin+"px";track.append(line)}
-const sortedEvents=(trip().days[i]||[]).slice().sort((a,c)=>(timeInfo(a).start-timeInfo(c).start)||String(a.name).localeCompare(String(c.name)));const scheduled=sortedEvents.filter(x=>timeInfo(x).hasStart);
-const lanes=[], cards=[];
-for(const x of sortedEvents){
- const info=timeInfo(x);let lane=0;while(lane<3&&(lanes[lane]??-1)>info.start)lane++;
- lane=Math.min(lane,2);lanes[lane]=info.start+info.duration;
- const eventCard=createEvent(x,i,b,single);eventCard.dataset.lane=String(lane);
- if(lane>0)eventCard.classList.add("v3-overlapping");
- cards.push({x,info,lane,card:eventCard});track.append(eventCard);
+// Keep event minutes immutable. Expand only the displayed time axis where text needs room.
+// One shared monotone axis keeps the time ruler and every visible day aligned.
+function readableTimeline(first,last,requirements){
+ const times=[...new Set([first,last,...Array.from({length:Math.floor((last-first)/60)+1},(_,i)=>first+60*i),...requirements.flatMap(r=>[r.start,r.end])])].sort((a,b)=>a-b);
+ const byEnd=new Map();for(const r of requirements){if(!byEnd.has(r.end))byEnd.set(r.end,[]);byEnd.get(r.end).push(r)}
+ const positions=new Map([[times[0],0]]);
+ for(let i=1;i<times.length;i++){const t=times[i],prev=times[i-1];let y=positions.get(prev)+(t-prev)*pxPerMin;
+  for(const r of byEnd.get(t)||[])y=Math.max(y,positions.get(r.start)+r.height);
+  positions.set(t,y);
+ }
+ return positions;
 }
-for(const item of cards){
- const competitors=cards.filter(y=>y!==item&&y.info.start<item.info.start+item.info.duration&&item.info.start<y.info.start+y.info.duration);
- if(competitors.length){const count=Math.min(3,Math.max(item.lane+1,...competitors.map(y=>y.lane+1)));item.card.style.left=(item.lane*100/count+1)+"%";item.card.style.width=(98/count)+"%";item.card.title="時間有重疊，請核對行程"}
+function drawGrid(indices,single){
+ const b=bounds(indices),container=E("div",{class:"v3-grid-viewport"}),inner=E("div",{class:"v3-calendar-grid"}),ruler=makeRuler(b),tracks=[],allCards=[],allGaps=[];
+ container.append(ruler,inner);
+ for(const i of indices){
+  const col=E("section",{class:"v3-time-column"+(i===day?" active-day":""),"data-day":String(i)}),header=E("button",{class:"v3-column-heading",text:"第 "+(i+1)+" 天"+(trip().startDate?" · "+D.dayISO(trip().startDate,i).slice(5)+" "+new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(D.dayISO(trip().startDate,i)+"T12:00:00Z")):"")});
+  header.onclick=()=>{day=i;selected.day=i;render();syncView()};col.append(header);
+  const track=E("div",{class:"v3-time-track"});track.style.height=b.height+"px";const lines=[];
+  for(let tick=b.first;tick<=b.last;tick+=60){const line=E("div",{class:"v3-grid-line"});line.style.top=(tick-b.first)*pxPerMin+"px";track.append(line);lines.push({tick,line})}
+  const sortedEvents=(trip().days[i]||[]).slice().sort((a,c)=>(timeInfo(a).start-timeInfo(c).start)||String(a.name).localeCompare(String(c.name))),scheduled=sortedEvents.filter(x=>timeInfo(x).hasStart);
+  const cards=[];let groups=[],group=null;
+  for(const x of sortedEvents){
+   const info=timeInfo(x);if(!group||info.start>=group.end){group={end:0,lanes:[],cards:[]};groups.push(group)}
+   let lane=0;while((group.lanes[lane]??-1)>info.start)lane++;
+   group.lanes[lane]=info.start+info.duration;group.end=Math.max(group.end,info.start+info.duration);
+   const card=createEvent(x,i,b,single);card.dataset.lane=String(lane);if(lane>0)card.classList.add("v3-overlapping");
+   const item={x,info,lane,card};cards.push(item);group.cards.push(item);allCards.push(item);track.append(card);
+  }
+  const maxLanes=Math.max(1,...groups.map(g=>g.lanes.length));
+  if(maxLanes>1){col.classList.add("v3-wide-lanes");col.style.minWidth=(maxLanes*145+12)+"px"}
+  for(const g of groups)if(g.lanes.length>1){for(const item of g.cards){const count=g.lanes.length;item.card.style.left=(item.lane*100/count+0.5)+"%";item.card.style.right="auto";item.card.style.width=(99/count)+"%";item.card.title="時間有重疊，請核對行程；點一下定位，點兩下編輯"}}
+  if(single){let prev=null;for(const e of scheduled){if(prev){const gap=gapRender(prev,e,b,true);if(gap){track.append(gap);const from=timeInfo(prev),to=timeInfo(e);allGaps.push({gap,start:from.start+from.duration,end:to.start})}}const end=timeInfo(e).start+timeInfo(e).duration;if(!prev||end>timeInfo(prev).start+timeInfo(prev).duration)prev=e}}
+  col.append(track);inner.append(col);tracks.push({track,lines});
+ }
+ let frame=0,disposed=false,lastWidth=-1;
+ const layout=()=>{
+  frame=0;if(disposed||!container.isConnected||!container.getClientRects().length||container.clientWidth===0)return;
+  lastWidth=container.clientWidth;
+  for(const {card} of allCards)card.style.height="auto";
+  const requirements=allCards.map(({card,info})=>({start:info.start,end:info.start+info.duration,height:Math.ceil(card.getBoundingClientRect().height)+4}));
+  for(const g of allGaps)requirements.push({start:g.start,end:g.end,height:24});
+  const last=Math.max(b.last,...requirements.map(r=>r.end)),positions=readableTimeline(b.first,last,requirements);
+  const at=t=>positions.get(t)??(t-b.first)*pxPerMin;
+  for(const {card,info} of allCards){card.style.top=at(info.start)+"px";card.style.height=Math.max(27,at(info.start+info.duration)-at(info.start)-3)+"px"}
+  for(const {gap,start,end} of allGaps){gap.style.top=(at(start)+3)+"px";gap.style.height=Math.max(16,Math.min(at(end)-at(start)-6,25))+"px"}
+  for(const {track,lines} of tracks){track.style.height=at(last)+"px";for(const {tick,line} of lines)line.style.top=at(tick)+"px"}
+  [...ruler.children].forEach((node,i)=>{const t=b.first+i*60;node.style.height=(t+60<=last?at(t+60)-at(t):0)+"px"});
+ };
+ const requestLayout=()=>{if(!frame&&!disposed)frame=requestAnimationFrame(layout)};
+ const observer=new MutationObserver(requestLayout);observer.observe(container,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden"]});
+ const resize=typeof ResizeObserver==="function"?new ResizeObserver(()=>{if(container.clientWidth!==lastWidth)requestLayout()}):null;resize?.observe(container);
+ container.voyageDisposeLayout=()=>{disposed=true;observer.disconnect();resize?.disconnect();if(frame)cancelAnimationFrame(frame)};
+ requestLayout();return container;
 }
-if(single){let prev=null;for(const e of scheduled){if(prev){const gap=gapRender(prev,e,b,true);if(gap)track.append(gap)}const end=timeInfo(e).start+timeInfo(e).duration;if(!prev||end>timeInfo(prev).start+timeInfo(prev).duration)prev=e}}
-
-col.append(track);inner.append(col)}
-return container}
 function gapMinutes(a,b){if(a.type==="flight"||b.type==="flight")return 0;const x=timeInfo(a),y=timeInfo(b);if(!x.hasStart||!x.actual||!y.hasStart)return 0;return Math.max(0,y.start-x.start-x.duration)}
 function addGapTravel(a,b){const before=timeInfo(a),mins=gapMinutes(a,b);if(mins<10)return;composerDetails.open=true;
  $("v3NewType").value="transport";$("v3NewTime").value=formatMinutes(before.start+before.duration).slice(0,5);
@@ -1134,10 +1178,10 @@ function gapRender(a,b,boundsInfo,single){
  if(!single&&n<25)gap.classList.add("v3-tiny-gap");
  gap.onclick=()=>addGapTravel(a,b);return gap;
 }
-function drawWeek(){const w=$("week");if(!w)return;const existing=w.querySelector(".v3-grid-viewport"),scrollLeft=existing?existing.scrollLeft:0;const days=visibleDays();w.replaceChildren(E("div",{class:"v3-calendar-top"},[E("strong",{text:"第 "+(days[0]+1)+"–"+(days[days.length-1]+1)+" 天 · 時間行事曆"}),button("← 前七天",()=>{day=Math.max(0,Math.floor(day/7)*7-7);render()}),button("後七天 →",()=>{day=Math.min(trip().days.length-1,Math.floor(day/7)*7+7);render()})]));
+function drawWeek(){const w=$("week");if(!w)return;const existing=w.querySelector(".v3-grid-viewport"),scrollLeft=existing?existing.scrollLeft:0;existing?.voyageDisposeLayout?.();const days=visibleDays();w.replaceChildren(E("div",{class:"v3-calendar-top"},[E("strong",{text:"第 "+(days[0]+1)+"–"+(days[days.length-1]+1)+" 天 · 時間行事曆"}),button("← 前七天",()=>{day=Math.max(0,Math.floor(day/7)*7-7);render()}),button("後七天 →",()=>{day=Math.min(trip().days.length-1,Math.floor(day/7)*7+7);render()})]));
 const grid=drawGrid(days,false);w.append(grid);grid.scrollLeft=scrollLeft}
 renderWeek=drawWeek;
-function drawDaily(){const box=$("events");box.replaceChildren(drawGrid([day],true));}
+function drawDaily(){const box=$("events");box.querySelector(".v3-grid-viewport")?.voyageDisposeLayout?.();box.replaceChildren(drawGrid([day],true));}
 function focusMarker(oldIndex,newIndex){const dates=[...dateRow.querySelectorAll(".date")],target=dates[newIndex];if(!target||!marker)return;const wrapRect=wrap.getBoundingClientRect(),targetRect=target.getBoundingClientRect(),targetX=targetRect.left-wrapRect.left+targetRect.width/2-11;
 const old=dates[oldIndex],oldRect=old?.getBoundingClientRect(),oldX=oldRect?(oldRect.left-wrapRect.left+oldRect.width/2-11):targetX;
 marker.style.left=targetX+"px";
@@ -1390,7 +1434,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <script src="./voyage-saved-map-links-v1.js"></script>
 <script src="./voyage-location-config.js?v=20261201-map-activity-rc5-instant1"></script>
 <script src="./voyage-friends-v1.js?v=20261202-map-activity-rc5-reference1"></script>
-<script src="./voyage-collection-map.js?v=20261202-itinerary-single1"></script>
+<script src="./voyage-collection-map.js?v=20261202-itinerary-readable1"></script>
 <script id="voyage-offline-readiness">
 (()=>{"use strict";
 const U=window.VoyageUI;if(!U)return;
