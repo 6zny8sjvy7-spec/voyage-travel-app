@@ -952,3 +952,37 @@ jobs:
               c,_,_=call(api+'/auth/v1/logout',{},h)
               print('QA session logout',c)
           PY
+
+  existing-collection-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: diagnose existing collection warnings')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing location queue and group recent failure reasons without exposing user URLs
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          print('ALL_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.resolverRevision') revision,count(*) n FROM location_queue GROUP BY 1,2,3")))
+          print('RECENT_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,count(*) n FROM location_queue WHERE next_at>? OR lease_until>? GROUP BY 1,2",[int(time.time()*1000)-180000,int(time.time()*1000)-180000])))
+          print('NO_URLS_OR_NAMES_PRINTED')
+          PY
