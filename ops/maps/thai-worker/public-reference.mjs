@@ -40,7 +40,7 @@ export async function publicReference({identity,name,country,language,languageOf
   if(!allowedIdentity(identity)||!userAgent||!normalized(name))return null;
   const headers={'User-Agent':userAgent,Accept:'application/json,text/html;q=0.8'};
   let denied=false,unavailable=false;
-  const seen=new Set(),matches=new Map(),english=new Set(),blockedHosts=new Set();
+  const seen=new Set(),matches=new Map(),english=new Set(),blockedHosts=new Set(),wikiEntities=new Set();
   const original=parse(originalUrl),originalKey=original?inputKey(original):'';
   let mapCalls=0;
   async function get(url,kind,max=350000){
@@ -76,19 +76,33 @@ export async function publicReference({identity,name,country,language,languageOf
   async function wiki(term,lang){
     if(!['en','zh','th','ko','ja'].includes(lang))return;
     const u=new URL('https://'+lang+'.wikipedia.org/w/api.php');
-    for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:term,gsrlimit:'2',prop:'extlinks|langlinks',ellimit:'30',lllang:'en',lllimit:'1',format:'json',formatversion:'2'}))u.searchParams.set(k,v);
+    for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:term,gsrlimit:'2',prop:'extlinks|langlinks|pageprops',ellimit:'30',lllang:'en',lllimit:'1',ppprop:'wikibase_item',format:'json',formatversion:'2'}))u.searchParams.set(k,v);
     const body=await get(u,'wiki');if(!body)return;
     let pages;try{pages=JSON.parse(body).query?.pages||[];}catch{return;}
     for(const p of pages.slice(0,2)){
       if(lang==='en'&&slug(p.title))english.add(p.title);
+      const q=p.pageprops?.wikibase_item;if(/^Q[1-9]\d*$/.test(q||''))wikiEntities.add(q);
       for(const l of p.langlinks||[]){const title=l.title||l['*'];if(l.lang==='en'&&slug(title))english.add(title);}
       const source='https://'+lang+'.wikipedia.org/wiki/'+encodeURIComponent(String(p.title||'').replaceAll(' ','_'));
       for(const l of (p.extlinks||[]).slice(0,30))await examine(l.url||l['*'],source);
     }
   }
+  // Cross-language labels come from public entity IDs associated with
+  // the search results, not from an untrusted translated coordinate.
+  async function crossLanguageLabels(){
+    if(!wikiEntities.size)return;
+    const u=new URL('https://www.wikidata.org/w/api.php');
+    for(const [k,v] of Object.entries({action:'wbgetentities',ids:[...wikiEntities].slice(0,4).join('|'),props:'labels|sitelinks',languages:'en',sitefilter:'enwiki',format:'json'}))u.searchParams.set(k,v);
+    const body=await get(u,'wikidata');if(!body)return;
+    try{
+      for(const e of Object.values(JSON.parse(body).entities||{})){
+        for(const title of [e.labels?.en?.value,e.sitelinks?.enwiki?.title])if(slug(title))english.add(title);
+      }
+    }catch{}
+  }
   async function official(){
     if(country!=='TH')return;
-    for(const title of [...english].slice(0,2)){
+    for(const title of [...english].slice(0,4)){
       const path=slug(title);if(!path)continue;
       // English slug is a discovery hint only. A page must actually contain
       // a link whose independently resolved destination identity is identical.
@@ -107,6 +121,7 @@ export async function publicReference({identity,name,country,language,languageOf
     const local=terms.find(t=>normalized(t)&&normalized(t)!==term);
     if(local)await wiki(normalized(local).slice(0,180),langCode(language));
   }
+  if(!matches.size&&country==='TH')await crossLanguageLabels();
   if(!matches.size)await official();
   if(matches.size!==1)return {status:matches.size?'identity-conflict':unavailable?'provider-unavailable':'no-public-reference'};
   return {status:'verified-reference',...matches.values().next().value};
