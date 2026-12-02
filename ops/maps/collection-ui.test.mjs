@@ -24,7 +24,7 @@ function harness(store=new Map()){
  let currentTime=1;
  const pending=[];
  let current;
- const ctx={crypto:webcrypto,TextEncoder,Uint8Array,URL,AbortSignal,Date:{now:()=>currentTime},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
+ const ctx={crypto:webcrypto,TextEncoder,Uint8Array,URL,AbortSignal,Date:{now:()=>currentTime,parse:Date.parse},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
  vm.createContext(ctx);
  const cutoff=mapSource.indexOf('  function makePanel(');assert.ok(cutoff>0);
  vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery,groupLocatedRows,knownMetadata};\n})();',ctx);
@@ -152,7 +152,7 @@ test('same verified mall across mixed provenance and exact coincident points sta
 
 test('verified public reference accepts exact matching identity, preserves earlier recovery and rejects mismatches',async()=>{
  const {qa,setCurrent}=harness(),url='https://maps.app.goo.gl/publicReferenceQA',item={id:'new-reference',name:'Synthetic new reference',url},trip={cloudId:'reference-trip',countryCode:'TH',ideaPlaces:[item],foodWishlist:[],days:[]};setCurrent(trip);
- const point={status:'located',final:true,recoveredFrom:'verified-public-reference-v1',place:{id:'cid:123',destinationIdentity:'cid:123',lat:13.8001134,lon:100.5510401,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'},reference:{identity:'cid:123',publisherUrl:'https://example.org/place',verifiedAt:'2026-12-02T05:21:00Z'}};
+ const point={status:'located',final:true,recoveredFrom:'verified-public-reference-v1',place:{id:'cid:123',destinationIdentity:'cid:123',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'},reference:{identity:'cid:123',publisherUrl:'https://example.org/place',verifiedAt:'2026-12-02T05:21:00Z'}};
  const hash=createHash('sha256').update(url).digest('hex');
  assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result:{...point,reference:{...point.reference,identity:'cid:999'}}}]),0);
  assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result:point}]),1);
