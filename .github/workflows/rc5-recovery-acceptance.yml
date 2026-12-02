@@ -1,0 +1,130 @@
+name: RC5 recovery browser acceptance
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-recovery-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ca58b61f5bd2990abf1341f9a3f71a9b742f20
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact candidate and regression
+        working-directory: app
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^{tree})" = 22a355ab32882c5ad13eb9e66674b71a043d8d24
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          mkdir -p rc5-front-qa
+          cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
+          node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+          echo 'd62d3a9ebdbaa3b74bf593254431b704e199233d056a131d6ab0f5c3465d7ff7  rc5-front-qa/worker-built.mjs' | sha256sum -c -
+      - name: Install pinned runtime
+        working-directory: app/rc5-front-qa
+        run: npm install --no-audit --no-fund playwright-core@1.65.1 miniflare@4.20251125.0 leaflet@1.9.4
+      - name: Browser test both lists with 24 synthetic items and the private recovery REST response
+        working-directory: app
+        run: |
+          export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
+          export QA_OUT="$RUNNER_TEMP/rc5-recovery-output"
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/front.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/rc5-front-qa/node_modules/leaflet/dist" VOYAGE_QA_RELEASE_CANDIDATE=1 VOYAGE_QA_WORKER_URL=http://127.0.0.1:8466/v1/locate node ops/maps/isolated-server.mjs &
+          srv=$!
+          node rc5-front-qa/worker-harness.mjs > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$srv" "$worker" 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do if grep -q '^ready$' "$RUNNER_TEMP/worker.log"; then break; fi; sleep 1; done
+          grep -q '^ready$' "$RUNNER_TEMP/worker.log" || { cat "$RUNNER_TEMP/worker.log"; exit 1; }
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('rc5-front-qa/cold.mjs');s=p.read_text()
+          for a,b in [('const {chromium,devices}', 'const {webkit,devices}'), ('chromium.launch','webkit.launch'), ("devices['Pixel 7']", "devices['iPhone 15']"), ("const launch={args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']};", 'const launch={};'), ('GitHub Actions Chromium emulator','GitHub Actions WebKit emulator')]:
+              assert a in s
+              s=s.replace(a,b)
+          s=s.replace("import assert from 'node:assert/strict';","import assert from 'node:assert/strict';\nimport {createHash} from 'node:crypto';")
+          start=s.index("const cloud='qa-row';")
+          fixture="""
+          const recordsByUrl=new Map();
+          const recoverFixture=(id,name,lat,slug=id)=>{
+            const u='https://maps.app.goo.gl/synthetic'+slug;
+            const place={id:'qa:'+slug,lat,lon:100.52,level:slug==='Mall'?'mall':'coordinate',destinationIdentity:'qa:'+slug,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'};
+            recordsByUrl.set(u,{url_hash:createHash('sha256').update(u).digest('hex'),result:{status:'located',final:true,recoveredFrom:'v83-20261130',place}});
+            return {id,name,url:u+'?g_st=ic',notes:'保留原始備註'};
+          };
+          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j>=1&&j<=4?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':'I'+(j+1)))];
+          trip.foodWishlist=[...Array.from({length:12},(_,i)=>recoverFixture('F'+i,'QA 美食 '+i,13.7345+i/1000)),{id:'NoMap',name:'非地圖收藏',url:'https://example.org/shared',notes:'保留'},{id:'Missing',name:'未提供網址',url:'',notes:'保留'}];
+          const recoveryRecords=[...recordsByUrl.values()];assert.equal(recoveryRecords.length,19);
+          const expectedPoint=item=>{const r=recordsByUrl.get(item.url.split('?')[0]);return [r.result.place.lon,r.result.place.lat];};
+          """
+          s=s[:start]+fixture+s[start:]
+          s=s.replace("(({trip,cloud,member})=>{","(({trip,cloud,member,recoveryRecords})=>{")
+          s=s.replace("},{trip,cloud,member});","},{trip,cloud,member,recoveryRecords});")
+          anchor="   if(typeof input==='string'&&input.startsWith('https://jebxjyxpuxgnmowndhqb.supabase.co/'))"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"""   if(typeof input==='string'&&input.includes('/rest/v1/voyage_verified_bookmarks?')){
+            const u=new URL(input);
+            if(settings?.headers?.Authorization!=='Bearer '+member||u.searchParams.get('trip_id')!=='eq.'+cloud||u.searchParams.get('country')!=='eq.TH')return Promise.resolve(Response.json([], {status:403}));
+            window.__recoveryReadCount=(window.__recoveryReadCount||0)+1;
+            return Promise.resolve(Response.json(recoveryRecords));
+           }
+           if(typeof input==='string'&&input.includes('/v1/locate')){
+            try{if(JSON.parse(settings.body).url.startsWith('https://maps.app.goo.gl/synthetic'))return Promise.resolve(Response.json({status:'pending',reason:'verification',retryable:true,final:false}));}catch{}
+           }
+          """+anchor)
+          anchor=" await test('persistent cold offline, saved coordinate and concurrent member sync'"
+          extra="""
+           await test('24 item recovery, 22 exact pins on both devices, same mall group, no false pins',async()=>{
+            for(const page of [p,q]){
+             await show(page,'ideas');await Promise.all(trip.ideaPlaces.map(item=>checkPin(page,item.id,expectedPoint(item))));
+             const group=await marker(page,'I2').getAttribute('data-pin');assert.equal(group.split(' ').length,4);
+             await show(page,'foods');await Promise.all(trip.foodWishlist.slice(0,12).map(item=>checkPin(page,item.id,expectedPoint(item))));
+             assert.equal(await marker(page,'NoMap').count(),0);assert.equal(await marker(page,'Missing').count(),0);
+             assert.equal(await page.evaluate(()=>window.__recoveryReadCount),1);
+             assert.equal(await page.evaluate(()=>VoyageUI.current().foodWishlist.length),14);
+             assert.equal(await page.evaluate(()=>VoyageUI.current().ideaPlaces.length),10);
+            }
+            await show(p,'ideas');await image(p,'recovered-ideas');await show(p,'foods');await image(p,'recovered-foods');
+            return {exactPerDevice:22,nonMapOrMissing:2,devices:2,groupSize:4,records:19};
+           });
+           await test('new explicit URL still takes the normal resolver path',async()=>{
+            await show(p,'ideas');
+            await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
+            await p.locator('#vIdeaName').fill('New explicit recovery QA');
+            await p.locator('#vIdeaUrl').fill(url(13.751234567,100.52));
+            await save(p);
+            const item=(await model(p)).find(x=>x.name==='New explicit recovery QA');assert.ok(item);
+            await show(p,'ideas');await checkPin(p,item.id,[100.52,13.751234567]);
+           });
+          """
+          assert s.count(anchor)==1
+          s=s.replace(anchor,extra+anchor)
+          start=s.index(" await test('online Bright style loaded with real tile data'")
+          end=s.index('\n}catch(e)',start)
+          s=s[:start]+s[end:]
+          p.with_name('recovery-webkit.mjs').write_text(s)
+          PY
+          node rc5-front-qa/recovery-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc5-recovery1-browser-evidence
+          path: |
+            ${{ runner.temp }}/rc5-recovery-output/*.png
+            ${{ runner.temp }}/rc5-recovery-output/results.json
+          if-no-files-found: warn
