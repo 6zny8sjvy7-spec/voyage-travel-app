@@ -59,9 +59,11 @@ export async function openRoomController({session,openStorage,makeCore,makeTimel
   try{const next=await authorize();if(rosterKey(next)!==rosterKey(lease))return reconnect();lease=next;timeline?.retryRead();return flush()}
   catch{disconnect();status("授權需重新確認；待傳送訊息已保留");return false}
  }
- function close(){
-  if(closing)return closing;closed=true;epoch++;connected=false;
+ function close({flushRead=false}={}){
+  if(closing)return closing;
   closing=(async()=>{
+   if(flushRead&&connected&&foreground()&&isOnline()&&timeline?.flushRead){let timeout;try{await Promise.race([timeline.flushRead(),new Promise(resolve=>{timeout=setTimeout(resolve,1800)})])}catch{}finally{clearTimeout(timeout)}}
+   closed=true;epoch++;connected=false;
    try{timeline?.close()}finally{timeline=null}
    try{readers?.close()}finally{readers=null}
    panel?.dispose();core?.close();
@@ -78,9 +80,9 @@ export async function openRoomController({session,openStorage,makeCore,makeTimel
   await core.load();check();
   panel=mount({core,uid:lease.uid,resolveName:id=>lease.members.find(m=>m.id===id)?.name||"旅伴",
    getMembers:()=>lease.members.map(m=>({...m})),getReceipts:()=>new Map(receiptMap),receiptsReady:()=>receiptReady,
-   getReadCursor:()=>timeline?.state().confirmed??null,hasGap:()=>timeline?.state().gap??true,
+   getReadCursor:()=>timeline?.state().confirmed??null,hasGap:()=>timeline?.state().gap??true,timelineReady:()=>timeline?.state().ready===true,
    onVisibleIds:ids=>timeline?.observeVisible(ids),onLoadOlder:()=>{if(!timeline)throw Error("CHAT_OFFLINE");return timeline.loadOlder()},
-   onSend:flush,onClose:()=>{void close()}});
+   onSend:flush,onClose:()=>{void close({flushRead:true})}});
   await reconnect();return {tick,reconnect,disconnect,close,flush,state:()=>({connected,receiptReady,pending:closed?null:core.snapshot().pending.length,closed})};
  }catch(e){await close();throw e}
 }
