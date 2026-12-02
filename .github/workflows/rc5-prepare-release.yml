@@ -1,0 +1,85 @@
+name: RC5 prepare exact reviewed release tree
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-prepare-release.yml']
+permissions:
+  contents: write
+jobs:
+  prepare-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore the exact reviewed candidate
+        run: |
+          cat rc5-front-qa/patch64-* | base64 -d | gzip -d > "$RUNNER_TEMP/complete-next.diff"
+          git apply --cached --check "$RUNNER_TEMP/complete-next.diff"
+          git apply --index "$RUNNER_TEMP/complete-next.diff"
+          # Minimal offline hero asset fix, exact reviewed source hashes verified.
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path('voyage-sw.js')
+          s=p.read_bytes()
+          assert hashlib.sha256(s).hexdigest()=='b01623a0c98b02e0e8d36b1e8d24a6a84591c0e05e719a0fd0973b18b0cca9a0'
+          old=b'...CDN,...["v2-review-20261112/assets/voyage-thai-approved-fourface-still-v4.webp"'
+          new=b'...CDN,...["v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp","v2-review-20261112/assets/voyage-thai-approved-fourface-still-v4.webp"'
+          assert s.count(old)==1
+          p.write_bytes(s.replace(old,new))
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='68e5597cbea56dd9dc247189a05ae3e4aee389539a89b7f895408a7ce9c19c9d'
+          p=Path('ops/maps/offline-shell.test.mjs')
+          p.write_text(p.read_text()+"""
+          test('approved Thailand hero animation and still remain available after offline preparation',async()=>{const h=harness();await h.lifecycle('install');await h.lifecycle('activate');h.offline();for(const asset of ['voyage-thai-approved-fourface-v4.webp','voyage-thai-approved-fourface-still-v4.webp']){const url=base+'v2-review-20261112/assets/'+asset;const r=await h.request(url);assert.equal(r.status,200);assert.equal(Buffer.compare(Buffer.from(await r.arrayBuffer()),readFileSync(resolve(root,'v2-review-20261112/assets/'+asset))),0);}});
+          """)
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='94f8948a29f96bd1cee6d0ad96c504760c36f4943aeb0c5981a039352344cde6'
+          PY
+          base64 -d rc5-front-qa/match-followup.b64 | gzip -d > "$RUNNER_TEMP/match.diff"
+          echo "dc1aa138c24604ccb3182b6c9c9cdc45f7a61598ae4509cfc4e601f6360b94b9  $RUNNER_TEMP/match.diff" | sha256sum -c -
+          git apply --unidiff-zero --check "$RUNNER_TEMP/match.diff"
+          git apply --unidiff-zero "$RUNNER_TEMP/match.diff"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('index.html')
+          s=p.read_text()
+          assert s.count('20261201-map-activity-rc5-instant2')==2
+          p.write_text(s.replace('20261201-map-activity-rc5-instant2','20261202-map-activity-rc5-match1'))
+          PY
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+          echo 'cf4d93de99e14e25b107470e15608313258e6995566793d77e8c8adac3862550  rc5-front-qa/worker-built.mjs' | sha256sum -c -
+      - name: Stage reviewed application tree without altering main or any cloud data
+        run: |
+          set -eu
+          base=d106a82ec90e6f0a6818206bf6218c6f1c4626a0
+          expected=3e60b9f43eeac2cd5442ce4fc526f16a6ede57bd
+          release=refs/heads/release/20261202-rc5-match1
+          test "$(git rev-parse "$base^{tree}")" = d82bea2a3388957eb8dc7d12e3b5f969f20a9396
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/rc5-release-index"
+          git read-tree "$base"
+          git add -A -- index.html ops/maps ops/notifications/activity-read.test.mjs qa-live-map v2-review-20261112/maplibre-gl.LICENSE.txt v2-review-20261112/maplibre-gl.css v2-review-20261112/maplibre-gl.js v2-review-20261112/voyage-collection-map.css v2-review-20261112/voyage-collection-map.js v2-review-20261112/voyage-friends-v1.js v2-review-20261112/voyage-ideas-v1.js v2-review-20261112/voyage-location-config.js voyage-sw.js
+          actual=$(git write-tree)
+          echo "Reviewed application tree: $actual"
+          test "$actual" = "$expected"
+          git diff --cached --check "$base"
+          git diff --cached --stat "$base"
+          # This branch has exactly one parent (existing official main), no QA transport/workflow files.
+          git config user.name 'VOYAGE QA'
+          git config user.email 'voyage-qa@users.noreply.github.com'
+          commit=$(printf 'VOYAGE RC5 match1: reviewed map, offline and notification fixes\n' | git commit-tree "$actual" -p "$base")
+          if test -n "$(git ls-remote origin "$release")"; then
+            echo 'Release branch already exists; refuse overwrite'
+            exit 1
+          fi
+          git push origin "$commit:$release"
+          test "$(git ls-remote origin "$release" | cut -f1)" = "$commit"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$base"
+          echo "RELEASE_STAGED_ONLY $commit"
+          echo "Main remains unchanged. No deployment or database write."
