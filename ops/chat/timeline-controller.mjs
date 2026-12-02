@@ -10,12 +10,12 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
  const stop=()=>{const s=active;active=null;if(s){s.progress?.close();s.adapter?.close()}};
  const fail=(s,error)=>{if(current(s)){stop();onError(String(error?.message||error||"CHAT_TIMELINE_ERROR"))}};
  function state(){const s=active;return {ready:!!s?.received,hasOlder:s?.hasOlder??true,gap:s?.coverage?.state().gap??true,confirmed:s?.confirmed??null}};
- function ingest(s,rows,hasOlder){
+ function ingest(s,rows,hasOlder,historyEnd){
   if(!current(s))return;
-  if(!Array.isArray(rows)||typeof hasOlder!=="boolean")throw Error("CHAT_TIMELINE_PAGE");
+  if(!Array.isArray(rows)||typeof hasOlder!=="boolean"||typeof historyEnd!=="boolean"||(historyEnd&&hasOlder))throw Error("CHAT_TIMELINE_PAGE");
   const ids=new Set([...core.snapshot().messages.map(m=>m.id),...rows.map(m=>m.id)]);
   if(ids.size>maxRows)throw Error("CHAT_TIMELINE_WINDOW_FULL");
-  s.coverage.ingest(rows,{historyEnd:!hasOlder});
+  s.coverage.ingest(rows,{historyEnd});
   core.merge(rows);s.received=true;s.hasOlder=hasOlder;
   onChange(state());
  }
@@ -32,7 +32,7 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
     return ack;
    }});
    s.adapter=await createAdapter();if(!current(s)){s.adapter?.close();return false}
-   await s.adapter.listen((rows,meta)=>{try{ingest(s,rows,meta?.hasOlder)}catch(e){fail(s,e)}},e=>fail(s,e));
+   await s.adapter.listen((rows,meta)=>{try{ingest(s,rows,meta?.hasOlder,meta?.historyEnd)}catch(e){fail(s,e)}},e=>fail(s,e));
    return current(s);
   }catch(e){fail(s,e);throw e}finally{starting=false}
  }
@@ -40,7 +40,7 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
   async loadOlder(){
    const s=active;if(!s?.received||s.loading)throw Error("CHAT_TIMELINE_BUSY");
    if(!s.hasOlder)return false;
-   s.loading=true;try{const result=await s.adapter.loadOlder();if(!current(s))return false;ingest(s,result.rows,result.hasOlder);return s.hasOlder}
+   s.loading=true;try{const result=await s.adapter.loadOlder();if(!current(s))return false;ingest(s,result.rows,result.hasOlder,result.historyEnd);return s.hasOlder}
    catch(e){fail(s,e);throw e}finally{s.loading=false}
   },
   observeVisible(ids){
