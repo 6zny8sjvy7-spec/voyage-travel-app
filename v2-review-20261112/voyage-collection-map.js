@@ -125,7 +125,17 @@
     if(value?.matchedFor&&value.matchedFor===nameKey(item.name)&&savable({status:'located',place:value.matchedPlace}))return {...value,place:value.matchedPlace};
     return value;
   }
-  const geo = (trip,item) => localLinkStatus(link(item)) || displayPosition(results.get(requestKey(trip,item))?.value,item) || {status:'loading'};
+  // The user explicitly supplies a point for this collection, not a global URL.
+  // Keep it in the shared trip item, not the resolver's URL cache.
+  function manualPosition(item){
+    const raw=typeof item.manualCoordinates==='string'?item.manualCoordinates.trim():'';
+    const m=/^([+-]?\d+(?:\.\d+)?)\s*[,，]\s*([+-]?\d+(?:\.\d+)?)$/.exec(raw);
+    if(!m)return null;
+    const lat=Number(m[1]),lon=Number(m[2]);
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return null;
+    return {status:'located',final:true,place:{id:'manual:'+String(item.id||'')+':'+m[1]+','+m[2],lat,lon,level:'coordinate',source:'手動補充座標',coordinateOrigin:'user-provided',positionPrecision:'使用者提供的座標'}};
+  }
+  const geo = (trip,item) => manualPosition(item) || localLinkStatus(link(item)) || displayPosition(results.get(requestKey(trip,item))?.value,item) || {status:'loading'};
   const needsLookup=entry=>entry.value.status!=='located'||entry.value.enrichmentPending===true;
   function sameBase(a,b){return savable(a)&&savable(b)&&a.place.id===b.place.id&&a.place.lat===b.place.lat&&a.place.lon===b.place.lon;}
   function mergeLocation(previous,next){
@@ -254,7 +264,7 @@
     const identity=item.id?JSON.stringify([trip.id||trip.cloudId||'',item.sourceCollection||'',item.id]):null;
     const previous=identity?itemRequests.get(identity):undefined;
     if(identity)itemRequests.set(identity,key);
-    if(localLinkStatus(link(item)))return;
+    if(manualPosition(item)||localLinkStatus(link(item)))return;
     const old=results.get(key);
     // Re-editing to a previously unsuccessful URL gets a new attempt, without
     // invalidating any confirmed or currently running result shared by other cards.
@@ -819,7 +829,7 @@
       .sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0)||
         String(a.name).localeCompare(String(b.name))).map(item=>{
       const original=t[item.sourceCollection]?.find?.(x=>x.id===item.sourceItemId && link(x)===link(item));
-      return {item:original?{...item,address:item.address||original.address,kind:original.kind,region:original.region}:item,row:cards.find(x=>x.dataset.eventId===item.id)};
+      return {item:original?{...item,address:item.address||original.address,kind:original.kind,region:original.region,manualCoordinates:original.manualCoordinates||''}:item,row:cards.find(x=>x.dataset.eventId===item.id)};
     });
   }
   function updateDaily() {

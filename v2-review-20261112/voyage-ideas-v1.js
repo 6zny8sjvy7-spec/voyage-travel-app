@@ -43,17 +43,21 @@ function openNew(existing=null){
  openDialog(editing?'編輯行程名單':'＋ 新增想去的地點',[
  field('vIdeaName','景點／店家／活動名稱','text',existing?.name||'',{full:true}),
  field('vIdeaUrl','Google Maps／IG／Threads 網址（可選填）','url',existing?.url||'',{full:true}),
- field('vIdeaNotes','備註','textarea',existing?.notes||'',{full:true})
+ field('vIdeaNotes','備註','textarea',existing?.notes||'',{full:true}),
+ field('vIdeaCoordinates','補充經緯度（選填；自動定位失敗才需要）','text',existing?.manualCoordinates||'',{full:true,placeholder:'13.7501234, 100.5201234'})
  ],()=>{
   const name=get('vIdeaName'),raw=get('vIdeaUrl'),url=raw?safeUrl(raw):'';
   if(!name)throw Error('請輸入名稱');
   if(raw&&!url)throw Error('請輸入完整的 HTTPS 網址');
   const notes=document.getElementById('vIdeaNotes').value;
+  let manualCoordinates=U.manualCoordinateInput(get('vIdeaCoordinates'));
   if(editing){
    const currentItem=list().find(x=>x.id===existing.id);
    if(currentItem!==existing)throw Error('收藏已變更，請重新開啟編輯');
+   if(url!==existing.url&&manualCoordinates===(existing.manualCoordinates||''))manualCoordinates='';
    Object.assign(currentItem,{name,url,notes});
-  }else list().push({id:D.uid(),name,url,notes,createdAt:new Date().toISOString()});
+   if(manualCoordinates||Object.hasOwn(currentItem,'manualCoordinates'))currentItem.manualCoordinates=manualCoordinates;
+  }else list().push({id:D.uid(),name,url,notes,createdAt:new Date().toISOString(),...(manualCoordinates?{manualCoordinates}:{})});
   return true;
  });
 }
@@ -71,6 +75,7 @@ function arrange(item){
   if(!Number.isFinite(duration)||duration<0)throw Error('停留分鐘數不正確');
   const event={id:D.uid(),name:item.name,type:'place',time,duration,notes:get('vIdeaMemo'),sourceCollection:'ideaPlaces',sourceItemId:item.id};
   if(safeUrl(item.url)){event.mapUrl=item.url;event.url=item.url}
+  if(item.manualCoordinates)event.manualCoordinates=item.manualCoordinates;
   t.days[index].push(event);
   U.toast('已加入第 '+(index+1)+' 天行程；收藏仍會保留');
   return true;

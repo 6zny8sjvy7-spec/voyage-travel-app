@@ -160,3 +160,24 @@ test('verified public reference accepts exact matching identity, preserves earli
  assert.equal(qa.geo(trip,item).place.lon,point.place.lon);
  assert.equal(item.url,url);
 });
+
+test('manual coordinate is optional, item-scoped, exact and never writes shared URL cache',async()=>{
+ const h=harness(),{qa,pending,setCurrent,store}=h;
+ const a={id:'a',name:'A',url:old,manualCoordinates:'13.750123456, 100.520123456'},b={id:'b',name:'B',url:old};
+ const trip={id:'qa',countryCode:'TH',foodWishlist:[a,b]};setCurrent(trip);
+ qa.schedule(trip,a);qa.schedule(trip,b);await tick();
+ assert.equal(pending.length,1);assert.equal(qa.geo(trip,a).place.lat,13.750123456);
+ assert.equal(qa.geo(trip,a).place.lon,100.520123456);assert.equal(qa.geo(trip,b).status,'loading');
+ pending[0].respond({status:'pending',reason:'verification',final:true});await tick();
+ assert.equal(qa.geo(trip,a).place.source,'手動補充座標');assert.equal(qa.geo(trip,b).status,'pending');assert.equal(store.size,0);
+ const cold=harness(store);cold.setCurrent(JSON.parse(JSON.stringify(trip)));assert.equal(cold.qa.geo(trip,a).place.lat,13.750123456);
+ a.manualCoordinates='91, 100';assert.equal(qa.geo(trip,a).status,'loading');
+ a.manualCoordinates='';a.url=exact;qa.schedule(trip,a);await tick();assert.equal(pending.length,2);
+ assert.equal(qa.geo(trip,a).status,'loading');
+});
+test('root optional input parser preserves exact decimal digits and rejects malformed coordinates',()=>{
+ const root=read('../../index.html');const start=root.indexOf('function manualCoordinateInput('),end=root.indexOf('window.VoyageUI.manualCoordinateInput=',start);assert.ok(start>0&&end>start);
+ const parse=vm.runInNewContext(root.slice(start,end)+';manualCoordinateInput');
+ assert.equal(parse(' 13.750123456，100.520123456 '),'13.750123456, 100.520123456');
+ assert.equal(parse(''),'');assert.throws(()=>parse('91,100'));assert.throws(()=>parse('13,181'));assert.throws(()=>parse('13'));
+});

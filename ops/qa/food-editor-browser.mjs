@@ -8,7 +8,7 @@ const line=prefix=>{const matches=html.split("\n").filter(x=>x.startsWith(prefix
 const at=html.indexOf("/* VOYAGE V3: expandable category-based packing");
 assert.ok(at>0);
 const v3=html.slice(html.lastIndexOf("<script>",at)+8,html.indexOf("</script>",at));
-const helpers=[line("const E=(tag,attrs={},children=[])=>{const x=document.createElement"),line("function field("),line("function button("),line("function get("),line("function openDialog(")].join("\n");
+const helpers=[line("const E=(tag,attrs={},children=[])=>{const x=document.createElement"),line("function field("),line("function button("),line("function get("),line("function openDialog("),line("function manualCoordinateInput(")].join("\n");
 const amount=line("D.amount=");
 const boot=`(()=>{const $v=id=>document.getElementById(id),dialog=$v("v1Dialog"),D=window.VoyageDomain={money:n=>String(n),uid:()=>"synthetic-new"};${amount}
 let saves=0;const save=()=>saves++,render=()=>{};
@@ -39,6 +39,9 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await edit();await page.locator("#vFoodEditKind").selectOption("coffee");await page.evaluate(()=>window.data.foodWishlist[0].kind="market");await submit();assert.match(await page.locator("#v1DialogWarning").textContent(),/旅伴/);assert.equal((await data()).foodWishlist[0].kind,"market");await page.evaluate(()=>window.VoyageUI.dialog.close());cases++;
  await edit();await page.locator("#vFoodEditName").fill("must not save");await page.locator("#vFoodEditURL").fill("javascript:alert(1)");await page.locator("#v1DialogForm").evaluate(f=>f.dispatchEvent(new Event("submit",{cancelable:true,bubbles:true})));assert.match(await page.locator("#v1DialogWarning").textContent(),/HTTPS/);assert.equal((await data()).foodWishlist[0].name,"New");await page.evaluate(()=>window.VoyageUI.dialog.close());cases++;
  await edit();await page.locator("#vFoodEditCost").fill("-1");await page.locator("#v1DialogForm").evaluate(f=>f.dispatchEvent(new Event("submit",{cancelable:true,bubbles:true})));assert.match(await page.locator("#v1DialogWarning").textContent(),/預算/);assert.equal((await data()).foodWishlist[0].cost,35.5);await page.evaluate(()=>window.VoyageUI.dialog.close());cases++;
+ await edit();await page.locator("#vFoodEditCoordinates").fill("13.750123456, 100.520123456");await success();assert.equal((await data()).foodWishlist[0].manualCoordinates,"13.750123456, 100.520123456");cases++;
+ await edit();await page.locator("#vFoodEditCoordinates").fill("91, 100");await submit();assert.match(await page.locator("#v1DialogWarning").textContent(),/有效的緯度/);assert.equal((await data()).foodWishlist[0].manualCoordinates,"13.750123456, 100.520123456");await page.evaluate(()=>window.VoyageUI.dialog.close());cases++;
+ await edit();await page.locator("#vFoodEditURL").fill("https://maps.app.goo.gl/syntheticNew");await success();assert.equal((await data()).foodWishlist[0].manualCoordinates,"");cases++;
  await edit();await page.locator("#vFoodEditName").fill("cancelled");await page.evaluate(()=>window.VoyageUI.dialog.close());assert.equal((await data()).foodWishlist[0].name,"New");cases++;
  const after=await data();assert.deepEqual(after.days,initial.days);assert.deepEqual(after.foodWishlist[1],initial.foodWishlist[1]);assert.equal(after.foodWishlist[0].id,"a");assert.equal(after.foodWishlist[0].visited,true);assert.deepEqual(after.foodWishlist[0].extra,{x:1});assert.deepEqual(errors,[]);cases++;
  console.log(name+": "+cases+" browser regression cases passed");
