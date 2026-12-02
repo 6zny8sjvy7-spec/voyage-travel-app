@@ -895,3 +895,60 @@ jobs:
               c,_,_=call(api+'/auth/v1/logout',{},h)
               print('QA session logout',c)
           PY
+
+  local2-curl-coordinates:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: local2 curl smoke')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Live authenticated exact-coordinate and unsupported-url tests, synthetic session only
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,time,tempfile,pathlib
+          api='https://jebxjyxpuxgnmowndhqb.supabase.co'
+          key='sb_publishable_u9TGFHu8-OG1UUL9TYAwFA_j9LgB8vZ'
+          origin='https://6zny8sjvy7-spec.github.io'
+          host='https://voyage-location-candidate.kngb2sjjd7.workers.dev'
+          def call(url,body,headers):
+              t=time.monotonic()
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)
+                  args=['curl','--silent','--show-error','--max-time','20','-X','POST','-D',str(p/'h'),'-o',str(p/'b'),'-w','%{http_code}']
+                  for k,v in headers.items(): args+=['-H',k+': '+v]
+                  run=subprocess.run(args+['--data-binary',json.dumps(body),url],capture_output=True,text=True)
+                  code=int(run.stdout) if run.stdout.isdigit() else 0
+                  raw=(p/'b').read_bytes() if (p/'b').exists() else b''
+                  try: obj=json.loads(raw or b'{}')
+                  except Exception: obj={}
+                  if code>=400:
+                      hdr=(p/'h').read_text(errors='replace').lower() if (p/'h').exists() else ''
+                      print('HTTP diagnostic',code,'challenge', 'cf-mitigated: challenge' in hdr,'CORS', 'access-control-allow-origin:' in hdr,'body bytes',len(raw))
+                  return code,obj,round((time.monotonic()-t)*1000)
+          h={'apikey':key,'Content-Type':'application/json'}
+          status,o,_=call(api+'/auth/v1/signup',{'data':{'nickname':'QA local2 release'}},h)
+          token=o.get('access_token')
+          assert token, 'Synthetic authentication failed'
+          print('::add-mask::'+token)
+          if o.get('refresh_token'): print('::add-mask::'+o['refresh_token'])
+          h['Authorization']='Bearer '+token
+          ah={'Origin':origin,'Content-Type':'application/json','Authorization':'Bearer '+token}
+          try:
+              c,o,_=call(api+'/rest/v1/rpc/voyage_identity',{},h)
+              assert c==200 and o.get('id')
+              for country,lat,lon in [('TH',13.750123456,100.520123456),('KR',37.551234567,126.981234567),('JP',35.681234567,139.761234567),('TW',22.9868900,120.1864925)]:
+                  url='https://www.google.com/maps/search/?api=1&query='+str(lat)+','+str(lon)
+                  c,o,ms=call(host+'/v1/locate',{'country':country,'name':'','url':url},ah)
+                  p=o.get('place') or {}
+                  ok=c==200 and o.get('status')=='located' and p.get('lat')==lat and p.get('lon')==lon
+                  print(country,'live exact coordinate',c,ms,'ms',ok,'status',o.get('status'),'reason',o.get('reason'))
+                  assert ok
+              c,o,ms=call(host+'/v1/locate',{'country':'TH','url':'https://example.org/not-maps','name':'QA invalid URL'},ah)
+              print('Non-map URL',c,o.get('status'),o.get('reason'),ms)
+              assert c==200 and o.get('status')!='located' and not o.get('place')
+              c,o,ms=call(host+'/v1/activity',{'read':0,'seen':0},ah)
+              assert c==200 and o.get('read')==0 and o.get('seen')==0
+              print('Activity auth-only endpoint PASS; no formal trip/member writes')
+          finally:
+              c,_,_=call(api+'/auth/v1/logout',{},h)
+              print('QA session logout',c)
+          PY
