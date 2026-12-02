@@ -6,8 +6,10 @@ export function bindMessageGestures(node,{reply,menu}) {
  function reset(){cancelTimer();node.style.removeProperty("translate");node.removeAttribute("data-vc-swipe");point=null;}
  node.style.touchAction="pan-y pinch-zoom";
  node.addEventListener("pointerdown",event=>{
+  // A second touch cancels a pending long press or swipe rather than replying during a pinch.
+  if(!event.isPrimary){if(event.pointerType==="touch"&&point){suppressClick=true;reset()}return;}
   suppressClick=false;
-  if(!event.isPrimary||event.pointerType==="mouse"||event.button!==0||event.target.closest("a,button"))return;
+  if(event.pointerType==="mouse"||event.button!==0||event.target.closest("a,button"))return;
   const viewport=win.visualViewport;
   const left=viewport?.offsetLeft??0,right=left+(viewport?.width??win.innerWidth);
   if(event.clientX-left<28||right-event.clientX<28)return;
