@@ -626,3 +626,85 @@ jobs:
           if not ok: raise SystemExit(1)
           print('New version exists; confirm Builds commit and artifact checksum before activation.')
           PY
+
+  local2-release-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: final local2 upload and backup audit')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Confirm exact upload candidate and verify actual encrypted backup payloads
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time,hashlib,base64
+          token=os.environ.get('CF_QA_TOKEN','')
+          assert token
+          base='https://api.cloudflare.com/client/v4'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          op=urllib.request.build_opener(NoRedirect())
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with op.open(req,timeout=20) as r: result=json.load(r)
+              if not result.get('success'): raise RuntimeError('API unsuccessful')
+              return result['result']
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          backup='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a.get('id','')
+              if not re.fullmatch('[0-9a-f]{32}',aid): continue
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location' and d.get('uuid',d.get('id'))==db: accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]
+          script=root+'/workers/scripts/voyage-location-candidate'
+          old={'956ff1a9-a1fd-4e2c-a645-816ca406713e','c9f31d4d-4ee6-4fc0-868c-54e3d304af86'}
+          latest=None
+          for attempt in range(8):
+              v=api(script+'/versions')
+              items=v.get('items',v.get('versions',[])) if isinstance(v,dict) else v
+              items=sorted(items,key=lambda x:x.get('metadata',{}).get('created_on',x.get('created_on','')),reverse=True)
+              if items and items[0].get('id') not in old:
+                  latest=items[0]; break
+              if attempt<7: time.sleep(8)
+          assert latest, 'Final local2 upload not observed'
+          vid=latest['id']; print('FINAL_LOCAL2_VERSION',vid,latest.get('metadata',{}).get('created_on'))
+          detail=api(script+'/versions/'+vid)
+          resources=detail.get('resources',{})
+          bindings=resources.get('bindings',[])
+          assert any(b.get('name')=='LOCATIONS' and b.get('type')=='d1' and b.get('id',b.get('database_id'))==db for b in bindings)
+          print('Same location D1 binding verified')
+          print('Script etag',resources.get('script',{}).get('etag'))
+          print('Handlers',resources.get('script',{}).get('handlers'))
+          try:
+              build=api(root+'/builds/builds?version_ids='+vid).get('builds',{})
+              for b in build.values():
+                  m=b.get('build_trigger_metadata',{})
+                  print('Build provenance',json.dumps({'outcome':b.get('build_outcome'),'commit':m.get('commit_hash'),'branch':m.get('branch'),'deploy_command':m.get('deploy_command')}))
+          except urllib.error.HTTPError as e: print('Build metadata access unavailable HTTP',e.code)
+          d=api(script+'/deployments')
+          ds=d.get('deployments',[]) if isinstance(d,dict) else d
+          active=max(ds,key=lambda x:x.get('created_on',''),default={})
+          print('ACTIVE_VERSIONS',json.dumps(active.get('versions',[])))
+          b=api(root+'/d1/database/'+backup)
+          assert b.get('name')=='voyage-backup'
+          # Read actual ciphertext, not only metadata. Never print payloads or trip identifiers.
+          rows=api(root+'/d1/database/'+backup+'/query',{'sql':"SELECT ciphertext,digest FROM voyage_backup WHERE json_extract(ciphertext,'$.key_id')='recovery-v1' ORDER BY digest"})
+          records=rows[0]['results']
+          valid=0; digests=[]; payload_bytes=0
+          for row in records:
+              raw=row['ciphertext']; digest=row['digest']
+              env=json.loads(raw)
+              assert env.get('alg')=='AES-256-GCM' and env.get('key_id')=='recovery-v1'
+              assert len(base64.b64decode(env['iv'],validate=True))==12
+              assert len(base64.b64decode(env['ciphertext'],validate=True))>=16
+              assert hashlib.sha256(raw.encode()).hexdigest()==digest
+              payload_bytes+=len(raw.encode());valid+=1;digests.append(digest)
+          aggregate=hashlib.sha256('\n'.join(sorted(digests)).encode()).hexdigest()
+          print('ACTUAL_BACKUP_PAYLOADS',valid,'bytes',payload_bytes,'digest_set_sha256',aggregate)
+          print('Matches read-only Supabase acknowledged set',valid==63 and aggregate=='b79057e2cbf240d42c7f3768ef67d8290185ca6d4b88a79bc37fcc71e40c2ac3')
+          assert valid==63 and aggregate=='b79057e2cbf240d42c7f3768ef67d8290185ca6d4b88a79bc37fcc71e40c2ac3'
+          PY
