@@ -1,4 +1,7 @@
-import {readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
@@ -42,5 +45,18 @@ for(const [before,after] of changes){
 const output=Buffer.from(revised,'utf8');
 assert.equal(output.length,46427);
 assert.equal(createHash('sha256').update(output).digest('hex'),'662ad5c902faa369478380557bd90474441c7cfc0bc30a69813898a6a40d41db','bookmark-3 artifact mismatch');
-writeFileSync(new URL('./worker.mjs',import.meta.url),output);
-console.log('Exact audited bookmark-3 artifact reconstructed and verified; inactive version upload only through existing Builds settings.');
+// Apply the exact reviewed restaurant-match delta without changing bindings, secrets or schema.
+const delta=gunzipSync(Buffer.from(readFileSync(new URL('./artifact/match-followup.b64',import.meta.url),'utf8'),'base64'));
+assert.equal(createHash('sha256').update(delta).digest('hex'),'0c131bd1f1821ace324c7d72cc39424cd0c713dde2aacc9afb8e3e7f5d48e3bc','Restaurant match delta mismatch');
+const temp=mkdtempSync(join(tmpdir(),'voyage-match-'));
+try{
+  writeFileSync(join(temp,'worker.mjs'),output);
+  writeFileSync(join(temp,'match.diff'),delta);
+  execFileSync('git',['apply','--unidiff-zero','--check','match.diff'],{cwd:temp});
+  execFileSync('git',['apply','--unidiff-zero','match.diff'],{cwd:temp});
+  const worker=readFileSync(join(temp,'worker.mjs'));
+  assert.equal(worker.length,49427);
+  assert.equal(createHash('sha256').update(worker).digest('hex'),'cf4d93de99e14e25b107470e15608313258e6995566793d77e8c8adac3862550','Restaurant match Worker mismatch');
+  writeFileSync(new URL('./worker.mjs',import.meta.url),worker);
+}finally{rmSync(temp,{recursive:true,force:true});}
+console.log('Exact reviewed 20261202-match1 Worker reconstructed; existing Builds uploads inactive version only.');
