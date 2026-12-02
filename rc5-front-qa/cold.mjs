@@ -13,6 +13,7 @@ const cloud='qa-row';
 const seed=await fetch(origin+'/qa/seed',{method:'POST',headers:{'content-type':'application/json','x-voyage-qa':'isolated'},body:JSON.stringify({id:cloud,owner:'qa-a',version:1,payload:trip})});assert.equal(seed.status,200);
 const checks={engine:'GitHub Actions Chromium emulator',screens:[],stages:{}};
 const opts={...devices['Pixel 7'],locale:'zh-TW',geolocation:{latitude:13.73,longitude:100.52},serviceWorkers:'allow'};
+const launch={args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']};
 let a,b,p,q,browser;
 const requests=[];
 async function initialize(ctx,member,offline=false){
@@ -52,10 +53,10 @@ const test=async(name,fn)=>{try{checks.stages[name]={ok:true,detail:await fn()};
 const checkPin=async(p,id,expected)=>{
  await p.waitForFunction(({id,expected})=>[...document.querySelectorAll('#v1Content .voyage-collection-map [data-pin]')].some(el=>el.dataset.pin.split(' ').includes(id)&&el.dataset.qaLngLat===JSON.stringify(expected)),{id,expected},{timeout:20000});const point=JSON.parse(await marker(p,id).getAttribute('data-qa-lng-lat'));assert.deepEqual(point,expected);return point;};
 const save=p=>p.locator('#v1Dialog').getByRole('button',{name:'儲存',exact:true}).click();
-const persistent=async offline=>{const context=await chromium.launchPersistentContext(output+'/profile',{...opts,offline});return [context,await initialize(context,'qa-a',offline)];};
+const persistent=async offline=>{const context=await chromium.launchPersistentContext(output+'/profile',{...opts,...launch,offline});return [context,await initialize(context,'qa-a',offline)];};
 try{
  [a,p]=await persistent(false);
- browser=await chromium.launch();
+ browser=await chromium.launch(launch);
  checks.version=browser.version();
  b=await browser.newContext({...opts,viewport:{width:1150,height:850}});
  q=await initialize(b,'qa-b');
@@ -86,6 +87,23 @@ try{
   await show(q,'ideas');
   await checkPin(q,'I0',original);
   return {shell,coordinates:original,peerSynced:true};
+ });
+ await test('online Bright style loaded with real tile data',async()=>{
+  const tileResponses=[];
+  q.on('response',r=>{if(r.ok()&&r.url().startsWith('https://tiles.openfreemap.org/')&&!r.url().includes('/styles/'))tileResponses.push(new URL(r.url()).pathname);});
+  await show(q,'foods');
+  try {
+    await panel(q).locator('[data-basemap=bright]').waitFor({timeout:15000});
+    await checkPin(q,'F0',[100.52,13.7345]);
+    assert.ok(tileResponses.length>0,'No successful non-style OpenFreeMap response');
+  } finally {
+    checks.brightDiagnostics={tileResponses:tileResponses.slice(0,10),basemap:await panel(q).locator('[data-basemap]').getAttribute('data-basemap').catch(()=>null)};
+    await image(q,'online-food');
+  }
+  await show(q,'ideas');
+  await panel(q).locator('[data-basemap=bright]').waitFor({timeout:15000});
+  await image(q,'online-ideas');
+  return checks.brightDiagnostics;
  });
 }catch(e){checks.fatal=String(e.stack||e);console.error(e);}
 finally{
