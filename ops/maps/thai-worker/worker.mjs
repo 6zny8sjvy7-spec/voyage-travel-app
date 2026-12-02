@@ -61,7 +61,7 @@ function startEnrichment(env,ctx,value,name,id,country='TH'){
   return task;
 }
 // Metadata-only lookup: no location_queue write, no new coordinate, no random nearest address.
-async function lookupAddress(env,{country,name,lat,lon,destinationIdentity}){
+export async function lookupAddress(env,{country,name,lat,lon,destinationIdentity}){
   if(!Object.hasOwn(regions,country)||typeof name!=='string'||!name.trim()||name.length>300||!Number.isFinite(lat)||!Number.isFinite(lon)||!withinRegion({lat,lon},country))return {status:'invalid-input'};
   const point={lat,lon,...(typeof destinationIdentity==='string'&&destinationIdentity.length<=150?{destinationIdentity}:{})};
   const language=regions[country].language;
@@ -198,7 +198,6 @@ async function locate(url,env,name='',country='TH'){
   return {...published,nativeNames:result.names||[]};
 }
 
-export {lookupAddress};
 export default {
   async fetch(req,env,ctx){
     const origin=req.headers.get('origin');
