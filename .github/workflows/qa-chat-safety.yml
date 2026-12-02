@@ -3,10 +3,14 @@ on:
   push:
     branches: [qa/chat-safe-20261202]
     paths: ['ops/chat/**', '.github/workflows/qa-chat-safety.yml']
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
 jobs:
   browser:
+    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/chat-safe-20261202') }}
     runs-on: ubuntu-24.04
     container: mcr.microsoft.com/playwright:v1.65.1-noble
     timeout-minutes: 12
@@ -35,6 +39,7 @@ jobs:
           node ops/maps/itinerary-single-map-browser.mjs
           node ops/maps/itinerary-readable-browser.mjs
   emulator:
+    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/chat-safe-20261202') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -58,3 +63,20 @@ jobs:
           printf '%s\n' '{"firestore":{"rules":"firestore.rules.draft"},"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false},"singleProjectMode":true}}' > firebase.json
           npm install --save-exact --ignore-scripts --no-audit --no-fund firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@15.34.0
           ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-voyage-chat-rules --config firebase.json 'node --test --test-concurrency=1 firestore-rules.test.mjs sdk-integration.test.mjs'
+
+  remote-browser-readonly:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/chat-safe-20261202' }}
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Remote SDK connectivity and closed issuer in both browser engines
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          node ops/chat/remote-browser-readonly.mjs
