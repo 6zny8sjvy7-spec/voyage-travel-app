@@ -464,3 +464,57 @@ jobs:
               c,_,_,_=call(api+'/auth/v1/logout','POST',h,{})
               print('Synthetic session logout HTTP',c)
           PY
+
+  bookmark3-fresh-persistence:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: audit fresh bookmark-3 cache')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare fresh successful coordinates with durable D1
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re
+          token=os.environ.get('CF_QA_TOKEN','')
+          if not token: raise SystemExit('Missing QA secret')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          op=urllib.request.build_opener(NoRedirect())
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with op.open(req,timeout=20) as res: out=json.load(res)
+              if not out.get('success'): raise SystemExit('Cloudflare API unsuccessful')
+              return out['result']
+          ids=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a.get('id','')
+              if not re.fullmatch('[0-9a-f]{32}',aid): continue
+              try: v=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if v.get('name')=='voyage-location' and v.get('uuid',v.get('id'))==db: ids.append(aid)
+          if len(ids)!=1: raise SystemExit('D1 identity mismatch')
+          root='/accounts/'+ids[0]
+          dep=api(root+'/workers/scripts/voyage-location-candidate/deployments')
+          ds=dep.get('deployments',[]) if isinstance(dep,dict) else dep
+          latest=max(ds,key=lambda x:x.get('created_on',''),default={})
+          vs=latest.get('versions',[])
+          if not(len(vs)==1 and vs[0].get('version_id')=='956ff1a9-a1fd-4e2c-a645-816ca406713e' and vs[0].get('percentage')==100): raise SystemExit('Active version mismatch')
+          def select(sql,params=[]):
+              if not sql.lstrip().upper().startswith('SELECT '): raise SystemExit('Read only')
+              return api(root+'/d1/database/'+db+'/query',{'sql':sql,'params':params})[0]['results']
+          manifest=json.loads('''[["Museum Pier","https://maps.app.goo.gl/4miSg1VZSPcbRBoc7",13.7527266,100.4891277],["Kunawong House Museum","https://maps.app.goo.gl/cD683bAubBPqHB8o8",13.7952333,100.5896804],["Bangkok Children's Discovery Museum II","https://maps.app.goo.gl/7vtz4wbyYf89MvM37",13.64703,100.4916048],["Investment Discovery Museum","https://maps.app.goo.gl/UAdQbcCQ1QbDJ8f27",13.7638254,100.5675326],["MOCA Museum of Contemporary Art","https://maps.app.goo.gl/rZrX1UWVyVP9Fk4v9",13.8523198,100.5630092],["Bank of Thailand Learning Center","https://maps.app.goo.gl/U8t4LJ6uU5eNw9qx8",13.7674686,100.4988785],["Siam Serpentarium","https://maps.app.goo.gl/zwP5AifmgbD366Sc7",13.7104041,100.8233597],["Jim Thompson Art Center","https://maps.app.goo.gl/Ra4hfdsdVvbzaRwUA",13.7493569,100.5281613],["Bangkok Art and Culture Centre","https://maps.app.goo.gl/eTEU3zmcPAfDMmEw5",13.746737,100.5302166],["EA Rooftop at The Empire","https://maps.app.goo.gl/NcVWfDV6FKbu62ja6",13.7204075,100.5304364],["Akara Sky Hanuman Bangkok","https://maps.app.goo.gl/KAsAeu1T6X4MK4Bh7",13.7426673,100.5465462],["Spire Rooftop Bar","https://maps.app.goo.gl/S3demLTgFJE7fNVo8",13.7282719,100.5381009],["Mahanakhon Bangkok Skybar","https://maps.app.goo.gl/2kh4iPH72dEeG1rA8",13.7234875,100.5282833],["Wat Leng Noei Yi","https://maps.app.goo.gl/9qTvVtSGDn37awut6",13.7430343,100.5092517],["Wat Tippayawareewiharn","https://maps.app.goo.gl/8FUVLd7gb8VLFgfy6",13.7460946,100.4986203],["Chao Pho Suea Shrine","https://maps.app.goo.gl/a2mvfGFpfT7wGqkL6",13.7538397,100.4983931],["Guan Yu Shrine","https://maps.app.goo.gl/8sY5qBdi8ND32CVJ7",13.7373984,100.5000611],["Wat Bhoman Khunaram","https://maps.app.goo.gl/tDaseGjn6F73ZwjR9",13.7004606,100.539395],["Wat Thammapanyaram","https://maps.app.goo.gl/cWjSC4ZcjnGpfZiGA",13.6944908,100.212862],["Wat Leng Nei Yi 2","https://maps.app.goo.gl/WiCfTpLsFTCsTiCP8",13.9130894,100.4212892],["Wat Phra Si Rattana Mahathat","https://maps.app.goo.gl/phuMczTjbSzquERs7",14.4804386,100.1135034],["Wat Leng Hok Yi","https://maps.app.goo.gl/s9ztFgWPYXs7dqcS9",13.7002229,101.0911941],["Nezha Shrine Chonburi","https://maps.app.goo.gl/kxQ25YJ82PZzhcip6",13.3287044,100.9233298]]''')
+          exact=0
+          for name,url,lat,lon in manifest:
+              rows=select("SELECT json_extract(result,'$.place.lat') AS lat,json_extract(result,'$.place.lon') AS lon FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located'",[url])
+              ok=bool(rows) and all(r['lat']==lat and r['lon']==lon for r in rows)
+              exact+=ok
+              print(name, 'durable coordinate', 'PASS' if ok else 'FAIL')
+          print('FRESH_DURABLE_EXACT',exact,'/',len(manifest))
+          size=api(root+'/d1/database/'+db).get('file_size')
+          print('D1 file bytes:',size)
+          print('No private data or credentials logged; no D1 mutation.')
+          if exact!=len(manifest): raise SystemExit(1)
+          PY
