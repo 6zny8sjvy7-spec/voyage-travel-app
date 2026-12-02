@@ -765,7 +765,7 @@
   }
   function scheduleCollections(){
     const t=U.current();
-    if(!t||service?.activity&&country(t)!=='TH')return;
+    if(!t||!['TH','KR','JP','TW'].includes(country(t)))return;
     for(const key of ['foodWishlist','ideaPlaces'])for(const item of t[key]||[])schedule(t,item);
     scannedTrips.add(t);
   }

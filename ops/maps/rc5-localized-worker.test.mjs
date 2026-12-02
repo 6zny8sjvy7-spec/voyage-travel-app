@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './thai-worker/worker.mjs';
+import {qaD1} from './qa-d1.mjs';
+import {enqueue,resolveQueued,runQueue} from './thai-worker/positions-queue.mjs';
+import {thaiTranslator} from './thai-worker/translation.mjs';
+const cases=[['KR','ko',37.551234567,126.981234567,'예시식당'],['JP','ja',35.681234567,139.761234567,'例の食堂'],['TW','zh-TW',22.991234567,120.211234567,'範例餐廳']];
+for(const [country,lang,lat,lon,native] of cases)test(country+' immediate original position and local-language map match',async t=>{
+ const {db,sqlite}=qaD1();t.after(()=>sqlite.close());const tasks=[];
+ const url='https://www.google.com/maps/search/?api=1&query='+lat+','+lon;
+ let release;const delayed=new Promise(r=>release=r);t.after(()=>release(Response.json({responseStatus:503})));
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async input=>{const u=new URL(input);calls.push(u.hostname);
+ if(u.hostname==='overpass-api.de')return Response.json({elements:[{type:'node',id:123,lat:lat+0.00001,lon:lon+0.00001,tags:{name:'Another language', ['name:'+lang]:native,amenity:'restaurant'}}]});
+ assert.equal(u.hostname,'api.mymemory.translated.net');assert.equal(u.searchParams.get('langpair'),'en|'+lang);return delayed;});
+ const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,NEARBY_OSM:'1',DATA_USER_AGENT:'VOYAGE QA'};
+ const req=()=>new Request('https://worker.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({url,country,name:'Example Restaurant'})});
+ const ctx={waitUntil:p=>tasks.push(p)};
+ const first=await(await worker.fetch(req(),env,ctx)).json();assert.equal(first.status,'located');assert.deepEqual([first.place.lat,first.place.lon],[lat,lon]);assert.equal(first.enrichmentPending,true);assert.equal(first.matchedPlace,undefined);
+ release(Response.json({responseStatus:200,responseData:{translatedText:native}}));while(tasks.length)await Promise.all(tasks.splice(0));
+ const second=await(await worker.fetch(req(),env,ctx)).json();assert.deepEqual([second.place.lat,second.place.lon],[lat,lon]);assert.equal(second.enrichmentPending,false);assert.deepEqual([second.matchedPlace.lat,second.matchedPlace.lon],[lat+0.00001,lon+0.00001]);assert.equal(second.matchedFor,'example restaurant');assert.equal(second.matchedPlace.source,'OpenStreetMap');assert.deepEqual(calls,['overpass-api.de','api.mymemory.translated.net']);assert.ok(sqlite.prepare('SELECT id FROM location_queue').get().id.startsWith(country+':'));
+});
+test('existing Thai success survives country-scoped same-URL jobs; no schema migration',async t=>{const {db,sqlite}=qaD1();t.after(()=>sqlite.close());const url='https://maps.app.goo.gl/sharedQA';const saved={status:'located',place:{lat:13.75,lon:100.52}};sqlite.prepare('INSERT INTO location_queue(id,url,name,next_at,result) VALUES (?,?,?,?,?)').run('legacy',url,'old',0,JSON.stringify(saved));assert.equal(await enqueue(db,url,1000,'new','',false,'TH'),'legacy');const kr=await enqueue(db,url,1000,'new','',false,'KR');const jp=await enqueue(db,url,1000,'new','',false,'JP');assert.notEqual(kr,jp);assert.notEqual(kr,'legacy');const seen=[];await runQueue(db,async (u,n,c)=>{seen.push([u,n,c]);return {status:'located',place:{lat:0,lon:0}}},1000);assert.deepEqual(seen.map(x=>x[2]).sort(),['JP','KR']);assert.equal(sqlite.prepare('SELECT result FROM location_queue WHERE id=?').get('legacy').result,JSON.stringify(saved));});
+test('target-language cache keys isolate identical submitted names',async t=>{const {db,sqlite}=qaD1();t.after(()=>sqlite.close());let requests=0;const outputs={th:'ร้านอาหาร',ko:'식당',ja:'食堂'};t.mock.method(globalThis,'fetch',async input=>{requests++;const lang=new URL(input).searchParams.get('langpair').split('|')[1];return Response.json({responseStatus:200,responseData:{translatedText:outputs[lang]}})});for(let i=0;i<2;i++)for(const [lang,term] of Object.entries(outputs))assert.deepEqual(await thaiTranslator({LOCATIONS:db},lang)({names:['Restaurant']}),[term]);assert.equal(requests,3);});

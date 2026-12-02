@@ -31,7 +31,7 @@ export function nearbySearch(env,point) {
       if(!['node','way','relation'].includes(type)||!/^\d+$/.test(String(id))||!validPoint(position)||
         tags.disused||tags.abandoned||tags.demolished||/google/i.test([tags.source,tags['source:geometry'],tags['source:position']].filter(Boolean).join(' '))||
         ![tags.amenity,tags.shop,tags.tourism,tags.leisure,tags.historic,tags.office,tags.building].some(Boolean))return [];
-      const names=[tags.name,tags['name:th'],tags['name:en'],tags['name:zh'],...String(tags.alt_name||'').split(';')].filter(Boolean);
+      const names=[tags.name,tags['name:th'],tags['name:ko'],tags['name:ja'],tags['name:en'],tags['name:zh'],tags['name:zh-TW'],...String(tags.alt_name||'').split(';')].filter(Boolean);
       return [{id:type+'/'+id,name:names[0],names,lat:position.lat,lon:position.lon,
         address:[tags['addr:housenumber'],tags['addr:street'],tags['addr:subdistrict'],tags['addr:district'],tags['addr:city'],tags['addr:postcode']].filter(Boolean).join(' '),
         level:tags.shop==='mall'?'mall':type==='node'?'place':'building',source:'OpenStreetMap',sourceUrl:'https://www.openstreetmap.org/'+type+'/'+id,

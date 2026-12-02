@@ -3,13 +3,14 @@ import {lockDestination,publishLockedPosition,publishIndependentPosition,enrichD
 import {createWikidataIdentityLookup} from '../wikidata-identity.mjs';
 
 import {nearbySearch} from './nearby.mjs';
-import {thaiTranslator} from './translation.mjs';
+import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
 const cursor=n=>Number.isSafeInteger(n)&&n>=0?n:0;
-const withinThailand=p=>p.lat>=5.5&&p.lat<=20.8&&p.lon>=97.25&&p.lon<=105.65;
+const regions={TH:{language:'th',qid:'Q869',bounds:[5.5,20.8,97.25,105.65]},KR:{language:'ko',qid:'Q884',bounds:[32.9,39,124.3,132.2]},JP:{language:'ja',qid:'Q17',bounds:[20.3,46,122.8,154.2]},TW:{language:'zh-TW',qid:'Q865',bounds:[21.8,25.4,118,122.2]}};
+const withinRegion=(p,country)=>{const b=regions[country]?.bounds;return Boolean(b&&p&&p.lat>=b[0]&&p.lat<=b[1]&&p.lon>=b[2]&&p.lon<=b[3]);};
 const failure=(reason,retryable=false)=>({status:'pending',reason,retryable,final:!retryable});
 
 function independentLookup(env){
@@ -20,28 +21,29 @@ function independentLookup(env){
     },
     async put(key,value){
       const p=value.place;
-      if(p?.previewOnly||!withinThailand(p)||!(p.source==='Wikidata'&&p.licenses?.some(entry=>entry[1]==='CC0-1.0')||env.OPEN_OSM_LINKED==='1'&&p.source==='OpenStreetMap'&&p.licenses?.some(entry=>entry[1]==='ODbL-1.0')))return;
+      if(p?.previewOnly||!withinRegion(p,key.split(':')[0])||!(p.source==='Wikidata'&&p.licenses?.some(entry=>entry[1]==='CC0-1.0')||env.OPEN_OSM_LINKED==='1'&&p.source==='OpenStreetMap'&&p.licenses?.some(entry=>entry[1]==='ODbL-1.0')))return;
       await env.LOCATIONS.prepare('INSERT OR IGNORE INTO independent_positions VALUES (?,?)').bind(key,JSON.stringify(value)).run();
     }
   };
   return createWikidataIdentityLookup(env.DATA_USER_AGENT,fetch,store,{osmLinkedFallback:true,osmPublish:env.OPEN_OSM_LINKED==='1'});
 }
 const nameKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
-function startEnrichment(env,ctx,value,name,id){
+function startEnrichment(env,ctx,value,name,id,country='TH'){
+  const language=regions[country].language;
   const point=value.place;
   const submitted=typeof name==='string'?name.trim().slice(0,300):'';
   const names=[submitted||point.name].filter(Boolean);
   const search=nearbySearch(env,point);
-  const translate=thaiTranslator(env);
-  const aliases=(value.nativeNames||[]).filter(value=>/[\u0e00-\u0e7f]/u.test(value));
+  const translate=thaiTranslator(env,language);
+  const aliases=(value.nativeNames||[]).filter(value=>nativeTerm(value,language));
   const task=(async()=>{
     let match;
     try{
-      const enriched=await enrichDestination({names,language:'th',search,translate,nativeNames:aliases,
+      const enriched=await enrichDestination({names,language,search,translate,nativeNames:aliases,
         report:row=>{if(env.ISOLATED_ENRICHMENT_TRACE==='1')console.log(JSON.stringify({...row,center:[point.lat,point.lon]}));}
       });
       const candidate=enriched.match;
-      if(candidate&&isSavablePlace(candidate)&&withinThailand(candidate)&&(!candidate.destinationIdentity||candidate.destinationIdentity===point.destinationIdentity)){
+      if(candidate&&isSavablePlace(candidate)&&withinRegion(candidate,country)&&(!candidate.destinationIdentity||candidate.destinationIdentity===point.destinationIdentity)){
         const {names:_,...place}=candidate;
         match={...place,positionPrecision:place.positionPrecision||'內建地圖匹配位置（非網址原始座標）'};
       }
@@ -89,7 +91,8 @@ async function activity(db,actor,{read,seen,claim}){
 
 // Independent name discovery is evidence gathering, not a name-only pin.
 // A matching public identifier is required to establish the same entity.
-async function namedIndependentLookup(env,identity,name,nativeNames=[]){
+async function namedIndependentLookup(env,identity,name,nativeNames=[],country='TH'){
+  const language=regions[country].language, wikilang=language.toLowerCase();
   if(!identity||!env.DATA_USER_AGENT||typeof name!=='string'||!name.trim())return null;
   const headers={'User-Agent':env.DATA_USER_AGENT,Accept:'application/json'};
   async function api(params){
@@ -101,24 +104,24 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[]){
   const values=(entity,key)=>(entity.claims?.[key]||[]).filter(c=>c.rank!=='deprecated').map(c=>c.mainsnak?.datavalue?.value);
   function exact(entity){
     if(identity.startsWith('cid:')&&values(entity,'P3749').some(v=>typeof v==='string'&&'cid:'+v===identity))return true;
-    return values(entity,'P2888').some(v=>{try{const u=new URL(v);return /^https:\/\/(?:www\.|maps\.)?google\.(?:com|co\.th)\//.test(u.href)&&identityKey(placeIdentifier(u))===identity;}catch{return false;}});
+    return values(entity,'P2888').some(v=>{try{const u=new URL(v);return /^https:\/\/(?:www\.|maps\.)?google\.(?:com|co\.th|co\.kr|co\.jp|com\.tw)\//.test(u.href)&&identityKey(placeIdentifier(u))===identity;}catch{return false;}});
   }
   async function discover(term,lang){
     const a=await api({action:'wbsearchentities',search:term,language:lang,limit:'5',type:'item'});
     const ids=(a.search||[]).map(x=>x.id).filter(x=>/^Q[1-9]\d*$/.test(x));
     if(!ids.length)return null;
-    const b=await api({action:'wbgetentities',ids:ids.join('|'),props:'claims|labels',languages:'th|en'});
+    const b=await api({action:'wbgetentities',ids:ids.join('|'),props:'claims|labels',languages:wikilang+'|en'});
     const matches=Object.values(b.entities||{}).filter(exact);
     if(matches.length!==1)return null;
     const entity=matches[0];
     const countries=values(entity,'P17').map(x=>x?.id).filter(Boolean);
-    if(countries.length&&!countries.includes('Q869'))return null;
+    if(countries.length&&!countries.includes(regions[country].qid))return null;
     const points=values(entity,'P625').filter(x=>x?.globe==='http://www.wikidata.org/entity/Q2'&&Number.isFinite(x.latitude)&&Number.isFinite(x.longitude));
     const unique=new Map(points.map(x=>[JSON.stringify([x.latitude,x.longitude]),x]));
     if(unique.size!==1)return null;
-    const point=[...unique.values()][0],names=[entity.labels?.th?.value,entity.labels?.en?.value].filter(Boolean);
+    const point=[...unique.values()][0],names=[entity.labels?.[wikilang]?.value,entity.labels?.en?.value].filter(Boolean);
     const place={id:entity.id,name:names[0]||name,lat:point.latitude,lon:point.longitude,level:'place',source:'Wikidata',sourceUrl:'https://www.wikidata.org/wiki/'+entity.id,licenses:[['Wikidata','CC0-1.0']],positionPrecision:'獨立來源標示位置（非 Google 原始座標）',destinationIdentity:identity};
-    return withinThailand(place)?{status:'verified-independent',place,names}:null;
+    return withinRegion(place,country)?{status:'verified-independent',place,names}:null;
   }
   let unavailable=false;
   async function tryDiscover(term,lang,stage){
@@ -130,28 +133,28 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[]){
     }));
     return result;
   }
-  const term=name.trim().slice(0,300),lang=/[\u0e00-\u0e7f]/u.test(term)?'th':/[\u3400-\u9fff]/u.test(term)?'zh':'en';
+  const term=name.trim().slice(0,300),lang=termLanguage(term)==='zh-TW'?'zh':termLanguage(term);
   const original=await tryDiscover(term,lang,'identity-original-search');
   if(original)return original;
-  const alias=nativeNames.find(value=>typeof value==='string'&&value!==term&&/[\u0e00-\u0e7f]/u.test(value));
+  const alias=nativeNames.find(value=>typeof value==='string'&&value!==term&&nativeTerm(value,language));
   if(alias){
-    const localized=await tryDiscover(alias,'th','identity-native-search');
+    const localized=await tryDiscover(alias,wikilang,'identity-native-search');
     if(localized)return localized;
   }
-  if(lang!=='th'){
+  if(!nativeTerm(term,language)){
     let local;
-    try{[local]=await thaiTranslator(env)({names:[term]});}
+    try{[local]=await thaiTranslator(env,language)({names:[term]});}
     catch{unavailable=true;}
     if(local&&local!==alias){
-      const translated=await tryDiscover(local,'th','identity-translated-search');
+      const translated=await tryDiscover(local,wikilang,'identity-translated-search');
       if(translated)return translated;
     }else if(!local&&env.ISOLATED_ENRICHMENT_TRACE==='1'){
-      console.log(JSON.stringify({stage:'identity-translated-search',terms:[],language:'th',status:'no-thai-term'}));
+      console.log(JSON.stringify({stage:'identity-translated-search',terms:[],language,status:'no-local-term'}));
     }
   }
   return unavailable?{status:'provider-unavailable'}:null;
 }
-async function locate(url,env,name=''){
+async function locate(url,env,name='',country='TH'){
   const resolved=await destination(url,fetch);
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
@@ -163,13 +166,13 @@ async function locate(url,env,name=''){
     bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:bookmarkOrigin,name:typeof name==='string'?name.trim().slice(0,300):''});
   if(lockedResult?.status==='located')return !lockedResult.previewOnly&&typeof name==='string'&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
   if(!id)return lockedResult||failure(resolved.lookupReason||'no-explicit-destination-coordinate',['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason));
-  let result=await independentLookup(env)(id,'TH');
+  let result=await independentLookup(env)(id,country);
   if(!result.place&&result.status!=='identity-conflict'){
-    const extra=await namedIndependentLookup(env,id,name,result.names||[]);
+    const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
     if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable'&&!result.place)result={...result,fallbackStatus:'named-provider-unavailable'};
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable'].includes(result.fallbackStatus);
-  if(!result.place||!withinThailand(result.place)){
+  if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
   }
@@ -201,15 +204,15 @@ export default {
       const data=JSON.parse(payload)||{};
       if(path===activityRoute)return json(await activity(env.LOCATIONS,actor,data));
       const {url,country,name,address,recheck}=data;
-      if(country!=='TH')return json(failure('unsupported-region'));
+      if(!Object.hasOwn(regions,country))return json(failure('unsupported-region'));
       if(typeof url!=='string')return json(failure('invalid-input'),400);
       const canonical=jobURL(url);
-      const resolve=async (url,submittedName=name)=>await allowed(env,actor)?locate(url,env,submittedName):failure('rate-limited',true);
+      const resolve=async (url,submittedName=name,jobCountry=country)=>await allowed(env,actor)?locate(url,env,submittedName,jobCountry):failure('rate-limited',true);
       let result;
       if(canonical){
-        const id=await enqueue(env.LOCATIONS,canonical,Date.now(),typeof name==='string'?name.trim().slice(0,300):'',typeof address==='string'?address.trim().slice(0,300):'',recheck===true);
-        const task=resolveQueued(env.LOCATIONS,id,resolve,Date.now(),(value,submitted,id)=>{
-          const enrichment=startEnrichment(env,ctx,value,submitted,id);
+        const id=await enqueue(env.LOCATIONS,canonical,Date.now(),typeof name==='string'?name.trim().slice(0,300):'',typeof address==='string'?address.trim().slice(0,300):'',recheck===true,country);
+        const task=resolveQueued(env.LOCATIONS,id,resolve,Date.now(),(value,submitted,id,jobCountry)=>{
+          const enrichment=startEnrichment(env,ctx,value,submitted,id,jobCountry);
           if(!ctx?.waitUntil)return enrichment;
         });
         if(ctx?.waitUntil){
@@ -227,8 +230,8 @@ export default {
     }
   },
   async scheduled(_event,env,ctx){
-    await runQueue(env.LOCATIONS,(url,name)=>locate(url,env,name),Date.now(),(result,name,id)=>{
-      const task=startEnrichment(env,ctx,result,name,id);
+    await runQueue(env.LOCATIONS,(url,name,country)=>locate(url,env,name,country),Date.now(),(result,name,id,country)=>{
+      const task=startEnrichment(env,ctx,result,name,id,country);
       if(!ctx?.waitUntil)return task;
     });
   }

@@ -25,12 +25,16 @@ export function jobURL(raw){
   return inputKey(url);
 }
 
-export async function enqueue(db,url,now=Date.now(),name='',address='',recheck=false){
+// Preserve every legacy Thai key. New country scopes use a prefix in the existing
+// primary key, so scheduled jobs retain their country without schema changes.
+const countryOf=id=>/^(KR|JP|TW):/.exec(id)?.[1]||'TH';
+export async function enqueue(db,url,now=Date.now(),name='',address='',recheck=false,country='TH'){
   const original=await keyFor(url);
-  const id=name||address?await keyFor(JSON.stringify([url,name.trim(),address.trim()])):original;
+  const key=name||address?await keyFor(JSON.stringify([url,name.trim(),address.trim()])):original;
+  const id=country==='TH'?key:country+':'+key;
   // Reuse a verified position for the identical URL, irrespective of name edits.
   // Never treat a previous miss as a permanent answer for a new edit context.
-  const saved=await db.prepare(`SELECT id FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located' LIMIT 1`).bind(url).first();
+  const saved=await db.prepare(`SELECT id FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located' AND CASE WHEN ?='TH' THEN instr(id,':')=0 ELSE substr(id,1,3)=?||':' END LIMIT 1`).bind(url,country,country).first();
   if(saved)return saved.id;
   await db.prepare(`INSERT INTO location_queue (id,url,next_at,name) VALUES (?,?,?,?)
     ON CONFLICT(id) DO NOTHING`).bind(id,url,now,name).run();
@@ -50,10 +54,10 @@ export async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
     return {status:'pending',reason:'background-check',final:false,finalType:'google-maps-place',retryAfterMs:15000};
   }
   let result;
-  try{result=await locate(job.url,job.name);}catch{result={status:'pending',reason:'provider-unavailable',retryable:true};}
+  try{result=await locate(job.url,job.name,countryOf(id));}catch{result={status:'pending',reason:'provider-unavailable',retryable:true};}
   if(result.previewOnly||result.place?.previewOnly){
     await db.prepare('DELETE FROM location_queue WHERE id=? AND lease_until=?').bind(id,job.lease_until).run();
-    if(result.status==='located'&&afterLocated)await Promise.resolve().then(()=>afterLocated(result,job.name,id)).catch(()=>{});
+    if(result.status==='located'&&afterLocated)await Promise.resolve().then(()=>afterLocated(result,job.name,id,countryOf(id))).catch(()=>{});
     return result;
   }
   const bounded=['no-redirect','share-destination-unconfirmed'].includes(result.reason);
@@ -64,7 +68,7 @@ export async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
   // at most daily after initial backoff. A new resolver revision reopens misses.
   const written=await db.prepare('UPDATE location_queue SET result=?,next_at=?,expires_at=0,lease_until=0 WHERE id=? AND lease_until=?')
     .bind(JSON.stringify(value),retry?now+wait:0,id,job.lease_until).run();
-  if(written.meta.changes&&value.status==='located'&&afterLocated)await Promise.resolve().then(()=>afterLocated(value,job.name,id)).catch(()=>{});
+  if(written.meta.changes&&value.status==='located'&&afterLocated)await Promise.resolve().then(()=>afterLocated(value,job.name,id,countryOf(id))).catch(()=>{});
   return value;
 }
 
