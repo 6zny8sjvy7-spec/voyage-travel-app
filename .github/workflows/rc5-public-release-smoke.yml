@@ -12,20 +12,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/release/20261202-rc5-mapview1
+          ref: refs/heads/release/20261202-rc5-reference1
           persist-credentials: false
       - name: Verify publicly served release and exact assets
         run: |
           python3 - <<'PY'
           import hashlib,pathlib,subprocess,time,urllib.parse,re
           root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
-          release='20261202-map-activity-rc5-mapview1'
+          release='20261202-map-activity-rc5-reference1'
           def get(path):
               u=root+path+'?qa_release='+release
               return subprocess.check_output(['curl','--fail','--silent','--show-error','--max-time','20','-H','Cache-Control: no-cache',u])
           for attempt in range(12):
               data=get('')
-              if b'<meta name="voyage-release" content="20261202-map-activity-rc5-mapview1">' in data: break
+              if b'<meta name="voyage-release" content="20261202-map-activity-rc5-reference1">' in data: break
               if attempt<11: time.sleep(5)
           assert release.encode() in data,'Public site still serving previous release'
           print('PUBLIC_RELEASE',release)
