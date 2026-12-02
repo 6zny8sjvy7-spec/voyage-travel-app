@@ -40,12 +40,14 @@ export async function publicReference({identity,name,country,language,languageOf
   if(!allowedIdentity(identity)||!userAgent||!normalized(name))return null;
   const headers={'User-Agent':userAgent,Accept:'application/json,text/html;q=0.8'};
   let denied=false,unavailable=false;
-  const seen=new Set(),matches=new Map(),english=new Set();
+  const seen=new Set(),matches=new Map(),english=new Set(),blockedHosts=new Set();
+  const original=parse(originalUrl),originalKey=original?inputKey(original):'';
   let mapCalls=0;
   async function get(url,kind,max=350000){
     try{
+      const host=new URL(url).hostname;if(blockedHosts.has(host))return null;
       const r=await fetcher(url,{redirect:'manual',signal:AbortSignal.timeout(4500),headers});
-      if([403,429].includes(r.status)){if(kind==='map')denied=true;unavailable=true;await r.body?.cancel();return null;}
+      if([403,429].includes(r.status)){blockedHosts.add(host);if(kind==='map')denied=true;unavailable=true;await r.body?.cancel();return null;}
       if(kind==='map'){const next=r.headers.get('location');await r.body?.cancel();return {status:r.status,next};}
       if(!r.ok){await r.body?.cancel();return null;}
       if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();return null;}
@@ -58,7 +60,7 @@ export async function publicReference({identity,name,country,language,languageOf
   }
   async function examine(raw,source){
     let u=parse(raw);if(!u||!validSource(parse(source)))return;
-    const key=inputKey(u);if(seen.has(key)||key===originalUrl)return;
+    const key=inputKey(u);if(seen.has(key)||key===originalKey)return;
     seen.add(key);
     if(short(u)){
       if(denied||mapCalls>=4)return;mapCalls++;
