@@ -1,0 +1,70 @@
+name: RC5 WebKit cache root-cause diagnostic
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-webkit-cache-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  webkit-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          npm install --no-audit --no-fund playwright-core@1.57.0
+          ./node_modules/.bin/playwright-core install --with-deps webkit
+      - name: Minimal independent CacheStorage and SW tests
+        run: |
+          cat > probe.cjs <<'JS'
+          const {webkit}=require('playwright-core');
+          const http=require('node:http');
+          const fs=require('node:fs/promises');
+          const os=require('node:os');
+          const path=require('node:path');
+          const sw=`self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open('sw-probe');await c.put('/cached',new Response('sw-payload'));const r=await c.match('/cached');if(!r||await r.text()!=='sw-payload')throw Error('CacheStorage mismatch');await self.skipWaiting()})()));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));`;
+          const server=http.createServer((req,res)=>{
+            res.setHeader('Cache-Control','no-store');
+            if(req.url==='/sw.js'){res.setHeader('Content-Type','application/javascript');res.end(sw)}
+            else if(req.url==='/asset'){res.setHeader('Content-Type','text/plain');res.end('fetched-payload')}
+            else {res.setHeader('Content-Type','text/html');res.end('<html><body>isolated test</body></html>')}
+          });
+          (async()=>{
+            await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
+            const root=await fs.mkdtemp(path.join(os.tmpdir(),'webkit-qa-'));
+            let browser;
+            try{
+              browser=await webkit.launch();
+              for(const mode of ['ephemeral','persistent']){
+                const ctx=mode==='persistent'?await webkit.launchPersistentContext(root,{serviceWorkers:'allow'}):await browser.newContext({serviceWorkers:'allow'});
+                try{
+                  const p=ctx.pages()[0]||await ctx.newPage();
+                  await p.goto(origin);
+                  const result=await p.evaluate(async()=>{
+                    const x={secure:isSecureContext};
+                    try{
+                      const c=await caches.open('page-probe');
+                      await c.put('/string',new Response('string-payload'));
+                      const r=await c.match('/string');x.response=r?await r.text():null;
+                      await c.put('/asset',await fetch('/asset'));
+                      const f=await c.match('/asset');x.fetched=f?await f.text():null;
+                      x.cacheNames=await caches.keys();x.entries=(await c.keys()).map(k=>new URL(k.url).pathname);
+                    }catch(e){x.cacheError=e.name+': '+e.message}
+                    try{
+                      const reg=await navigator.serviceWorker.register('/sw.js');
+                      const states=[];const w=reg.installing||reg.waiting||reg.active;
+                      if(w){states.push(w.state);w.addEventListener('statechange',()=>states.push(w.state))}
+                      await Promise.race([navigator.serviceWorker.ready,new Promise(r=>setTimeout(r,8000))]);
+                      x.swStates=states;x.controlled=!!navigator.serviceWorker.controller;x.swCache=await caches.keys()
+                    }catch(e){x.swError=e.name+': '+e.message}
+                    return x
+                  });
+                  console.log(mode,JSON.stringify(result));
+                }finally{await ctx.close()}
+              }
+            }finally{await browser?.close();server.close()}
+          })().catch(e=>{console.error(e);server.close();process.exitCode=1});
+          JS
+          node probe.cjs
