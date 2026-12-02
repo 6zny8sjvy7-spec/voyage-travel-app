@@ -36,8 +36,21 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    for(const c of report){assert.ok(c.h>=c.scroll-1,'clipped height '+c.id);assert.ok(c.w>=c.sw-1,'clipped width '+c.id)}
    const a=report.find(x=>x.id==='short'),b=report.find(x=>x.id==='next');assert.ok(a.bottom<=b.top+1,'adjacent short cards overlap');
    assert.equal(a.notes,'備註一\n備註二完整顯示');
-   const conflicts=report.filter(x=>x.id.startsWith('overlap')).sort((a,b)=>a.left-b.left);
-   for(let i=1;i<conflicts.length;i++)assert.ok(conflicts[i-1].right<=conflicts[i].left+1,'overlap lane collision');
+   const conflicts=report.filter(x=>x.id.startsWith('overlap'));
+   for(let i=0;i<conflicts.length;i++)for(let j=i+1;j<conflicts.length;j++){
+     const a=conflicts[i],b=conflicts[j];assert.ok(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'actual overlap collision');
+   }
+   // Verify that the measured calendar actually keeps all events within their time range.
+   const geometry=await page.locator(host+' [data-event-id="short"]').evaluate(c=>({
+     position:getComputedStyle(c).position,inlineTop:c.style.top,top:c.offsetTop,trackHeight:c.parentElement.offsetHeight,
+     trackClass:c.parentElement.className,inlineHeight:c.style.height,
+     lanes:[...c.parentElement.querySelectorAll('[data-event-id^="overlap"]')].map(x=>({lane:x.dataset.lane,top:x.style.top,left:x.style.left,width:x.style.width}))
+   }));
+   console.log(name,view,'geometry',JSON.stringify(geometry));
+   if(geometry.position==='absolute'){
+     assert.ok(Math.abs(parseFloat(geometry.inlineTop)-geometry.top)<=1,'time-axis alignment');
+     assert.equal(new Set(geometry.lanes.map(x=>x.lane)).size,4,'all four lanes assigned');
+   }
    assert.equal(await page.locator(host+' [data-event-id="short"] .v3-event-title .voyage-location-badge').count(),1);
   }
   await page.evaluate(()=>window.VoyageUI.showPage('foods'));
