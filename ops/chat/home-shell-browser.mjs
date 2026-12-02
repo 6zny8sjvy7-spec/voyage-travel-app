@@ -1,6 +1,7 @@
 // Real production shell, synthetic trip and isolated chat dependency; all external requests blocked.
 // Actual Firebase authentication and real mobile device acceptance remain separate gates.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
 const origin='http://127.0.0.1:8465',app=origin+'/voyage-travel-app/';
 const fixture={id:'qa-chat-shell',name:'QA travel',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,days:[[{id:'place',name:'原行程',time:'10:00',duration:60,notes:'保留原備註'}]],people:['A','B'],packing:[{id:'pack',name:'原行李'}],wishlist:[],expenses:[],foodWishlist:[{id:'food',name:'原美食',notes:'保留'}],ideaPlaces:[],settlementPayments:[],documents:[],archived:false,budget:0,currency:'TWD'};
@@ -11,6 +12,8 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await ctx.route('**/*',route=>{
    const u=new URL(route.request().url());
    if(u.origin!==origin)return route.abort();
+   const module=u.pathname.match(/^\/voyage-travel-app\/ops\/chat\/(home-chat-integration|chat-entry|chat-panel|read-state)\.mjs$/);
+   if(module)return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('./'+module[1]+'.mjs',import.meta.url),'utf8')});
    // Trigger the actual app notification bell without a live account or cloud writes.
    if(u.searchParams.has('_release'))return route.fulfill({contentType:'text/html',body:'<meta name="voyage-release" content="synthetic-qa-release">'});
    return route.continue();
