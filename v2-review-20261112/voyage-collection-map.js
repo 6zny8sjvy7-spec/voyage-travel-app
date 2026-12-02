@@ -125,7 +125,49 @@
     if(value?.matchedFor&&value.matchedFor===nameKey(item.name)&&savable({status:'located',place:value.matchedPlace}))return {...value,place:value.matchedPlace};
     return value;
   }
-  const geo = (trip,item) => localLinkStatus(link(item)) || displayPosition(results.get(requestKey(trip,item))?.value,item) || {status:'loading'};
+  // Address enrichment is independent of coordinate resolution and travel payload.
+  // Exact URL + name + immutable point are scoped; changing an item cannot reuse a stale address.
+  const addressJobs=new Map(),addressQueue=[];
+  let addressBusy=false;
+  function addressKey(trip,item,p){return JSON.stringify([country(trip),link(item),nameKey(item.name),p.id,p.lat,p.lon]);}
+  function readAddress(key){
+    try{const value=JSON.parse(localStorage.getItem('voyage-address-v1:'+key));if(value&&(value.value?.status==='found'||value.until>Date.now()))return value;}catch{}
+    return null;
+  }
+  function addressMetadata(value){if(value?.status!=='found'||!['Wikidata','OpenStreetMap','Overture Places','Taiwan Government Open Data'].includes(value.source))return {};
+    const result={};for(const k of ['address','region','venueName','floor','unit'])if(knownMetadata(value[k]))result[k]=knownMetadata(value[k]).slice(0,500);
+    return result;
+  }
+  function getAddress(trip,item,point){
+    if(!point||knownMetadata(item.address,point.address)||!link(item)||!item.name||!service?.activity)return {};
+    const key=addressKey(trip,item,point),cached=addressJobs.get(key)||readAddress(key);
+    if(cached&&(cached.pending||cached.value?.status==='found'||cached.until>Date.now()))return addressMetadata(cached.value);
+    if(navigator.onLine===false)return {};
+    const job={key,tripId:trip.id,request:{country:country(trip),name:String(item.name).slice(0,300),lat:point.lat,lon:point.lon,destinationIdentity:point.destinationIdentity}};
+    addressJobs.set(key,{pending:true});addressQueue.push(job);runAddressQueue();
+    return {};
+  }
+  async function runAddressQueue(){
+    if(addressBusy||!addressQueue.length||navigator.onLine===false)return;
+    addressBusy=true;const job=addressQueue.shift();
+    try{
+      const headers=await resolverHeaders();
+      if(!headers.Authorization)throw Error('auth');
+      const response=await fetch(new URL('/v1/address',endpoint).href,{method:'POST',headers,body:JSON.stringify(job.request),signal:AbortSignal.timeout(25000)});
+      const value=response.ok?await response.json():{status:'unavailable'};
+      const found=Object.keys(addressMetadata(value)).length>0;
+      const record={value:found?value:{status:'unavailable'},until:Date.now()+(found?30*86400000:86400000)};
+      addressJobs.set(job.key,record);
+      try{localStorage.setItem('voyage-address-v1:'+job.key,JSON.stringify(record));}catch{}
+    }catch{addressJobs.set(job.key,{value:{status:'unavailable'},until:Date.now()+3600000});}
+    finally{addressBusy=false;clock();runAddressQueue();}
+  }
+  function positionWithAddress(trip,item,value){
+    if(!value?.place)return value;
+    const metadata=getAddress(trip,item,value.place);
+    return Object.keys(metadata).length?{...value,place:{...value.place,...metadata,address:knownMetadata(value.place.address,metadata.address),region:knownMetadata(value.place.region,metadata.region)}}:value;
+  }
+  const geo = (trip,item) => localLinkStatus(link(item)) || positionWithAddress(trip,item,displayPosition(results.get(requestKey(trip,item))?.value,item)) || {status:'loading'};
   const needsLookup=entry=>entry.value.status!=='located'||entry.value.enrichmentPending===true;
   function sameBase(a,b){return savable(a)&&savable(b)&&a.place.id===b.place.id&&a.place.lat===b.place.lat&&a.place.lon===b.place.lon;}
   function mergeLocation(previous,next){
@@ -337,7 +379,7 @@
     }
     run();
   }
-  window.addEventListener('online',resumePending);
+  window.addEventListener('online',()=>{resumePending();runAddressQueue();clock();});
   window.addEventListener('focus',()=>{scheduleCollections();resumePending();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleCollections();resumePending();}});
   window.addEventListener('storage',event=>{
@@ -605,7 +647,7 @@
         const value = position(item);
         return {item,row,value,dist:value.place&&center?km(value.place,center):null};
       });
-      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
+      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,x.value.place?.address,x.value.place?.region,x.value.place?.venueName,x.value.place?.floor,x.value.place?.unit,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
       if (signature===lastDraw) return;
       lastDraw=signature;
       const filtered = currentRows.filter(x=>!Number.isFinite(radius)||!center||(x.dist!==null&&x.dist<=radius));

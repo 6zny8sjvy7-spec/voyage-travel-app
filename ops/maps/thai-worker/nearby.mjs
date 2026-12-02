@@ -33,6 +33,7 @@ export function nearbySearch(env,point) {
         ![tags.amenity,tags.shop,tags.tourism,tags.leisure,tags.historic,tags.office,tags.building].some(Boolean))return [];
       const names=[tags.name,tags['name:th'],tags['name:ko'],tags['name:ja'],tags['name:en'],tags['name:zh'],tags['name:zh-TW'],...String(tags.alt_name||'').split(';')].filter(Boolean);
       return [{id:type+'/'+id,name:names[0],names,lat:position.lat,lon:position.lon,
+        region:[tags['addr:subdistrict'],tags['addr:district'],tags['addr:city'],tags['addr:province']||tags['addr:state']].filter(Boolean).join(' '),
         address:[tags['addr:housenumber'],tags['addr:street'],tags['addr:subdistrict'],tags['addr:district'],tags['addr:city'],tags['addr:postcode']].filter(Boolean).join(' '),
         level:tags.shop==='mall'?'mall':type==='node'?'place':'building',source:'OpenStreetMap',sourceUrl:'https://www.openstreetmap.org/'+type+'/'+id,
         licenses:[['OpenStreetMap contributors','ODbL-1.0']],coordinateOrigin:'independent-open-position',
