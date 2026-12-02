@@ -10,6 +10,12 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
  const stop=()=>{const s=active;active=null;if(s){s.progress?.close();s.adapter?.close()}};
  const fail=(s,error)=>{if(current(s)){stop();onError(String(error?.message||error||"CHAT_TIMELINE_ERROR"))}};
  function state(){const s=active;return {ready:!!s?.received,hasOlder:s?.hasOlder??true,gap:s?.coverage?.state().gap??true,confirmed:s?.confirmed??null}};
+ function watch(s,ids){
+  s.adapter.watchLoaded?.(ids,row=>{
+   if(!current(s))return;
+   try{core.merge([row]);onChange(state())}catch(error){fail(s,error)}
+  },error=>fail(s,error));
+ }
  function ingest(s,rows,hasOlder,historyEnd){
   if(!current(s))return;
   if(!Array.isArray(rows)||typeof hasOlder!=="boolean"||typeof historyEnd!=="boolean"||(historyEnd&&hasOlder))throw Error("CHAT_TIMELINE_PAGE");
@@ -32,7 +38,13 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
     return ack;
    }});
    s.adapter=await createAdapter();if(!current(s)){s.adapter?.close();return false}
-   await s.adapter.listen((rows,meta)=>{try{ingest(s,rows,meta?.hasOlder,meta?.historyEnd)}catch(e){fail(s,e)}},e=>fail(s,e));
+   await s.adapter.listen((rows,meta)=>{
+    try{
+     const latest=new Set(rows.map(m=>m.id));
+     watch(s,core.snapshot().messages.filter(m=>!latest.has(m.id)).map(m=>m.id));
+     ingest(s,rows,meta?.hasOlder,meta?.historyEnd);
+    }catch(e){fail(s,e)}
+   },e=>fail(s,e));
    return current(s);
   }catch(e){fail(s,e);throw e}finally{starting=false}
  }
@@ -40,7 +52,7 @@ export function createChatTimeline({uid,core,createAdapter,readConfirmed,writeRe
   async loadOlder(){
    const s=active;if(!s?.received||s.loading)throw Error("CHAT_TIMELINE_BUSY");
    if(!s.hasOlder)return false;
-   s.loading=true;try{const result=await s.adapter.loadOlder();if(!current(s))return false;ingest(s,result.rows,result.hasOlder,result.historyEnd);return s.hasOlder}
+   s.loading=true;try{const result=await s.adapter.loadOlder();if(!current(s))return false;ingest(s,result.rows,result.hasOlder,result.historyEnd);watch(s,result.rows.map(m=>m.id));return s.hasOlder}
    catch(e){fail(s,e);throw e}finally{s.loading=false}
   },
   observeVisible(ids){

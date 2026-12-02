@@ -6,6 +6,7 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
  if(!sdk||!db||!idOk(roomId)||!idOk(uid)||typeof nickname!=="string"||nickname.length<1||nickname.length>30||typeof assertAuthorized!=="function")throw Error("CHAT_FIREBASE_CONTEXT");
  const col=sdk.collection(db,"rooms",roomId,"messages"),pageSize=30;
  let cursor=null,started=false,closed=false,stop=null,loading=false,exhausted=false;
+ const oldWatches=new Map();
  const ready=async()=>{if(closed||!isOnline())throw Error("CHAT_OFFLINE");await assertAuthorized({roomId,uid});if(closed)throw Error("CHAT_CLOSED")};
  const decode=d=>{
   const x=d.data(),revision=x?.revision??0,retracted=x?.retracted??false,ts=x?.serverTime,at=ts&&Number.isInteger(ts.seconds)&&Number.isInteger(ts.nanoseconds)?ts.seconds*1000000+Math.floor(ts.nanoseconds/1000):NaN,serverTime=Math.floor(at/1000);
@@ -60,6 +61,17 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
     }catch{onError("CHAT_FIREBASE_RESPONSE")}
    },()=>{if(!closed)onError("CHAT_LISTENER_FAILED")});}catch(e){started=false;throw e}
   },
+  watchLoaded(ids, onChange, onError){
+   for(const id of ids){
+    if(closed||!idOk(id)||oldWatches.has(id))continue;
+    const stop=sdk.onSnapshot(sdk.doc(col,id),{includeMetadataChanges:true},snap=>{
+     if(closed||snap.metadata?.fromCache||snap.metadata?.hasPendingWrites)return;
+     try{if(snap.exists())onChange(decode(snap));else onError("CHAT_HISTORY_MISSING")}
+     catch{onError("CHAT_FIREBASE_RESPONSE")}
+    },()=>{if(!closed)onError("CHAT_HISTORY_LISTENER_FAILED")});
+    oldWatches.set(id,stop);
+   }
+  },
   async loadOlder(){
    if(closed||loading||exhausted||!cursor)return {rows:[],hasOlder:false,historyEnd:false};
    loading=true;try{await ready();const snap=await sdk.getDocsFromServer(sdk.query(col,...base(),sdk.startAt(cursor),sdk.limit(pageSize)));
@@ -75,6 +87,6 @@ export function createFirestoreChatAdapter({sdk,db,roomId,uid,nickname,assertAut
     return {rows,hasOlder:!exhausted,historyEnd:exhausted};
    }finally{loading=false}
   },
-  close(){closed=true;if(stop)stop();stop=null}
+  close(){closed=true;if(stop)stop();stop=null;for(const cancel of oldWatches.values())cancel();oldWatches.clear()}
  };
 }

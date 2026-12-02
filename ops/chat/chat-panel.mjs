@@ -121,6 +121,7 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
   if(closed)return;
   const anchor=scrollAnchor();
   const snap=core.snapshot(),known=new Map(snap.messages.map(m=>[m.id,m]));
+  if(reply&&known.has(reply)){const target=known.get(reply);if(target.retracted)setReply(null);else setReply(target)}
   const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const ready=timelineReady(),cursor=getReadCursor(),unread=unreadState(confirmed,cursor,uid,hasGap());const latest=confirmed.at(-1);if(ready&&latest&&(!knownLatest||compareCursor(latest,knownLatest)>0)){if(knownLatest&&!anchor.near)unseenArrival+=confirmed.filter(m=>m.senderId!==uid&&compareCursor(m,knownLatest)>0).length;knownLatest={id:latest.id,at:latest.at};}const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];gestureCleanup.forEach(fn=>fn());gestureCleanup=[];activeMenu=null;feed.replaceChildren();let marker=null;
   if(!rows.length)feed.append(e("div","vc-empty","和旅伴打聲招呼吧 👋"));
   for(const m of rows){
