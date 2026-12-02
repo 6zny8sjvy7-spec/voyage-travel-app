@@ -1,4 +1,4 @@
-name: RC5 WebKit isolated cold restart
+name: RC5 final restaurant match and WebKit regression
 on:
   push:
     branches: ['qa/rc5-front-20261202']
@@ -39,8 +39,20 @@ jobs:
           """)
           assert hashlib.sha256(p.read_bytes()).hexdigest()=='94f8948a29f96bd1cee6d0ad96c504760c36f4943aeb0c5981a039352344cde6'
           PY
+          base64 -d rc5-front-qa/match-followup.b64 | gzip -d > "$RUNNER_TEMP/match.diff"
+          echo "dc1aa138c24604ccb3182b6c9c9cdc45f7a61598ae4509cfc4e601f6360b94b9  $RUNNER_TEMP/match.diff" | sha256sum -c -
+          git apply --unidiff-zero --check "$RUNNER_TEMP/match.diff"
+          git apply --unidiff-zero "$RUNNER_TEMP/match.diff"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('index.html')
+          s=p.read_text()
+          assert s.count('20261201-map-activity-rc5-instant2')==2
+          p.write_text(s.replace('20261201-map-activity-rc5-instant2','20261202-map-activity-rc5-match1'))
+          PY
           node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
           node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+          echo 'cf4d93de99e14e25b107470e15608313258e6995566793d77e8c8adac3862550  rc5-front-qa/worker-built.mjs' | sha256sum -c -
       - name: Install isolated browser and runtime
         working-directory: rc5-front-qa
         run: |
@@ -72,13 +84,36 @@ jobs:
           anchor="  await show(p,'ideas');assert.deepEqual(await checkPin(p,'I0',original),original);"
           assert s.count(anchor)==1
           s=s.replace(anchor,anchor+"\n  const asset=await p.evaluate(async()=>{const r=await fetch(location.origin+'/voyage-travel-app/v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp');return {ok:r.ok,bytes:(await r.arrayBuffer()).byteLength};});assert.deepEqual(asset,{ok:true,bytes:296054});console.log('PASS approved Thailand animated hero cached offline');")
+          anchor=" await test('persistent cold offline, saved coordinate and concurrent member sync'"
+          assert s.count(anchor)==1
+          extra="""
+           await test('actual add dialog: immediate URL point, Thai match on map, original saved independently and peer receives match',async()=>{
+            await show(p,'ideas');
+            await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
+            await p.locator('#vIdeaName').fill('Fixture Restaurant');
+            await p.locator('#vIdeaUrl').fill(url(13.750123456,100.520123456));
+            await p.locator('#vIdeaNotes').fill('QA only');
+            await save(p);
+            const item=(await model(p)).find(x=>x.name==='Fixture Restaurant');assert.ok(item);
+            await show(p,'ideas');
+            const original=await checkPin(p,item.id,[100.520123456,13.750123456]);
+            await checkPin(p,item.id,[100.520176234,13.750158901]);
+            await q.waitForFunction(id=>VoyageUI.current().ideaPlaces.some(i=>i.id===id),item.id,{timeout:25000});
+            await show(q,'ideas');await checkPin(q,item.id,[100.520176234,13.750158901]);
+            const cached=await p.evaluate(u=>JSON.parse(localStorage.getItem('voyage-open-position-v1:'+JSON.stringify(['TH',u]))),item.url);
+            assert.deepEqual([cached.place.lon,cached.place.lat],original);
+            assert.equal(cached.matchedPlace.source,'OpenStreetMap');
+            return {original,matched:[100.520176234,13.750158901],peerSynced:true};
+           });
+          """
+          s=s.replace(anchor,extra+anchor)
           p.with_name('cold-webkit.mjs').write_text(s)
           PY
           node rc5-front-qa/cold-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-webkit-final-offline-hero-evidence
+          name: rc5-match-final-webkit-evidence
           path: |
             ${{ runner.temp }}/rc5-cold-output/*.png
             ${{ runner.temp }}/rc5-cold-output/results.json
