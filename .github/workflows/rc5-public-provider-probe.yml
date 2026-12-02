@@ -1,0 +1,47 @@
+name: RC5 public publisher search feasibility
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-public-provider-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Test ordinary public search endpoints without private trip data
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,urllib.error,json,re,time,html
+          headers={'User-Agent':'VOYAGE private travel QA/1.0 (https://github.com/6zny8sjvy7-spec/voyage-travel-app)','Accept':'application/json,text/html;q=0.8'}
+          def get(url,limit=250000):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=10) as r:
+                      b=r.read(limit+1)
+                      return r.status,r.headers.get('content-type'),b[:limit].decode('utf-8','replace')
+              except urllib.error.HTTPError as e:return e.code,e.headers.get('content-type'),''
+              except Exception as e:return 0,str(type(e).__name__),''
+          host='https://www.thailandtravel.or.jp'
+          c,t,b=get(host+'/robots.txt',16000)
+          print('ROBOTS',c,b[:6000])
+          if c!=200 or not b or re.search(r'(?im)^Disallow:\s*/\s*$',b):
+              print('No publisher search attempted without a usable robots file')
+          else:
+              for term in ['チャトゥチャック','Chatuchak']:
+                  u=host+'/wp-json/wp/v2/search?'+urllib.parse.urlencode({'search':term,'per_page':3})
+                  c,t,b=get(u);print('PUBLISHER_API',term,c,t)
+                  if c in [403,429]:break
+                  try:print('MATCHES',json.dumps([{'title':r.get('title'),'url':r.get('url')} for r in json.loads(b)],ensure_ascii=False))
+                  except:pass
+          for lang,term in [('en','Chatuchak Weekend Market'),('zh','洽圖洽市集'),('th','ตลาดนัดจตุจักร')]:
+              u='https://'+lang+'.wikipedia.org/w/api.php?'+urllib.parse.urlencode({'action':'query','generator':'search','gsrsearch':term,'gsrlimit':'2','prop':'extlinks','ellimit':'25','format':'json','formatversion':'2'})
+              c,t,b=get(u);print('WIKI_API',lang,c,t)
+              if c in [403,429]:break
+              try:
+                  for p in json.loads(b).get('query',{}).get('pages',[]):
+                      links=[x.get('url','') for x in p.get('extlinks',[])]
+                      print('WIKI_PAGE',p.get('title'),json.dumps([x for x in links if 'google.' in x or 'goo.gl' in x or 'thailandtravel.or.jp' in x],ensure_ascii=False))
+              except:pass
+              time.sleep(.5)
+          PY
