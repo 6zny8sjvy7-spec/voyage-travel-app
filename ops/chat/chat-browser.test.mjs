@@ -127,6 +127,16 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
   assert.equal(await page.locator(".vc-replybar").isVisible(),false);
  }
  cases++;
+ // Second touch and pointer cancellation must cancel a pending swipe.
+ await page.evaluate(()=>{
+  const n=document.querySelector('[data-vc-message-id="mine"]');
+  const emit=(type,id,x,primary=true)=>n.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:"touch",isPrimary:primary,button:0,clientX:x,clientY:120}));
+  emit("pointerdown",3,220);emit("pointermove",3,150);emit("pointerdown",4,180,false);emit("pointerup",3,150);emit("pointerup",4,180,false);
+  emit("pointerdown",3,220);emit("pointermove",3,150);emit("pointercancel",3,150);emit("pointerup",3,150);
+ });
+ assert.equal(await page.locator(".vc-replybar").isVisible(),false);
+ assert.equal(await page.locator('[data-vc-message-id="mine"]').getAttribute("data-vc-swipe"),null);
+ assert.equal(page.url(),beforeGesture);cases++;
  await deliver("mine",220,-66,3);
  assert.match(await page.locator(".vc-replybar").textContent(),/我發送的訊息/);
  await input.fill("草稿保留");
