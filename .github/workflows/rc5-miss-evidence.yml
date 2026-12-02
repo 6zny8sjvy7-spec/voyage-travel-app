@@ -1,0 +1,32 @@
+name: RC5 inspect eight missed share destinations
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-miss-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ordinary first redirect metadata only (stop on denial)
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,urllib.error,json,time
+          rows=['mXmgeSs6iBGeDaFe6','6Bq6MpsKreCBHKj47','r3RZ3xHjt6SZAG1r5','pExG6H39BMMjqJL28','PX8eNqS9bmkfLT9d6','gQTUdJkDxDKJKh2C7','MFZF6pYxB3W3g1WK7','zD83okMUYowvmG1m9']
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          for slug in rows:
+              try:
+                  r=opener.open(urllib.request.Request('https://maps.app.goo.gl/'+slug,headers={'User-Agent':'VOYAGE public bookmark QA'}),timeout=10)
+              except urllib.error.HTTPError as e:r=e
+              except Exception as e:print('NETWORK',slug,type(e).__name__);continue
+              with r:
+                  status=r.code
+                  loc=r.headers.get('Location','')
+              print('MISS_METADATA',slug,status,json.dumps({'host':urllib.parse.urlsplit(loc).hostname,'path':urllib.parse.unquote(urllib.parse.urlsplit(loc).path),'params':{k:v for k,v in urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query).items() if k in ['q','query','cid','ftid','place_id','query_place_id']}},ensure_ascii=False))
+              if status in (403,429):break
+              time.sleep(1)
+          PY
