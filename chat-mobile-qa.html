@@ -1,0 +1,311 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><title>VOYAGE 聊天室手機驗收</title><style>body{margin:0;background:#f6f6fa;color:#27324c;font:16px/1.5 system-ui,sans-serif;padding:16px}main{max-width:560px;margin:auto}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:20px}button{font:inherit;cursor:pointer}#open{width:100%;padding:14px;border:0;border-radius:12px;background:#27324c;color:white}small{color:#65728b}li{margin:8px 0}#status{background:#fff;padding:12px;border-radius:10px}</style></head><body><main><header><h1>VOYAGE 手機驗收</h1><div id="entry"></div></header><p>這是實際候選版聊天室介面，內含合成訊息；不讀取旅行帳號、不連接資料庫、不傳送網路請求。</p><button id="open">開始聊天室操作測試</button><ol><li>點選輸入框，確認鍵盤彈出後仍看得到輸入框及送出。</li><li>試打文字，垂直翻閱、在訊息氣泡內向左滑，確認回覆而非離開頁面。</li><li>長按自己的訊息，試編輯及收回；點擊引用及已讀數字。</li><li>開啟後 20 秒模擬新訊息。若正在翻閱舊訊息，畫面應保留閱讀位置。</li><li>點返回，確認聊天室可以關閉。</li></ol><p id="status">尚未開始。</p><small>測試訊息只存在本頁記憶體，重新整理即清除。此頁不是正式聊天室，也不能驗證實際旅伴登入。</small></main><div id="host"></div><script type="module">
+
+// VOYAGE low-storage chat read state. No message-per-reader receipts. Not production wired.
+// at: exact Firestore timestamp in microseconds; id breaks ties. Client visibility is best-effort, not proof of human reading.
+// A server-verified durable cursor is required; never advance across an unloaded gap.
+function cursorOf(m){
+ if(!m||typeof m.id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(m.id)||!Number.isSafeInteger(m.at)||m.at<0)throw Error("CHAT_CURSOR_INVALID");
+ return {id:m.id,at:m.at};
+}
+function compareCursor(a,b){
+ if(!a&&!b)return 0;if(!a)return -1;if(!b)return 1;
+ a=cursorOf(a);b=cursorOf(b);return a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0);
+}
+function readDetails(message,members,receipts){
+ const c=cursorOf(message),seen=new Set(),read=[],unread=[];
+ for(const member of members){
+  if(!member||typeof member.id!=="string"||member.id===message.senderId||seen.has(member.id))continue;
+  seen.add(member.id);const receipt=receipts.get(member.id);
+  (receipt&&compareCursor(receipt,c)>=0?read:unread).push({id:member.id,name:String(member.name||"旅伴")});
+ }
+ return {read,unread};
+}
+function unreadState(rows,cursor,uid,hasGap=false){
+ const unread=rows.filter(m=>m.senderId!==uid&&compareCursor(m,cursor)>0).sort(compareCursor);
+ return {firstId:unread[0]?.id??null,count:unread.length,hasUnread:unread.length>0||hasGap,exact:!hasGap,label:hasGap?(unread.length?String(unread.length)+"+":"•"):unread.length?String(unread.length):""};
+}
+function createReadProgress({initial=null,write,delayMs=2500,schedule=(fn,ms)=>setTimeout(fn,ms),cancel=t=>clearTimeout(t)}){
+ if(typeof write!=="function")throw Error("CHAT_READ_WRITER_REQUIRED");
+ let confirmed=initial?cursorOf(initial):null,target=confirmed,timer=null,flight=null,closed=false;
+ function arm(){if(!closed&&timer===null&&!flight&&compareCursor(target,confirmed)>0)timer=schedule(()=>{timer=null;flush().catch(()=>{})},delayMs)}
+ function observe(cursor,{visible=false,contiguous=false}={}){
+  if(closed||!visible||!contiguous)return false;
+  cursor=cursorOf(cursor);if(compareCursor(cursor,target)<=0)return false;target=cursor;arm();return true;
+ }
+ function flush(){
+  if(closed)return Promise.resolve(false);
+  if(flight)return flight;
+  if(timer!==null){cancel(timer);timer=null}
+  if(compareCursor(target,confirmed)<=0)return Promise.resolve(false);
+  const attempted={...target};
+  flight=Promise.resolve().then(()=>write(attempted)).then(result=>{
+   const ack=cursorOf(result);if(compareCursor(ack,attempted)<0)throw Error("CHAT_READ_ACK_INVALID");
+   if(compareCursor(ack,confirmed)>0)confirmed=ack;
+   if(compareCursor(ack,target)>0)target=ack;
+   return true;
+  }).finally(()=>{flight=null;if(!closed&&compareCursor(target,confirmed)>0&&compareCursor(confirmed,attempted)>=0)arm()});
+  return flight;
+ }
+ return {observe,flush,retry:arm,state:()=>({confirmed:confirmed&&{...confirmed},target:target&&{...target}}),close(){closed=true;if(timer!==null)cancel(timer);timer=null}};
+}
+function splitPlainChatText(value){
+ const text=String(value??"");const parts=[];let pos=0;
+ // Conservative ASCII URL token; raw CJK/emoji stay plain text. Encoded URLs remain intact.
+ for(const m of text.matchAll(/https?:\/\/[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+/gi)){
+  const raw=m[0].replace(/[,.!?;)\]}]+$/g,"");
+  if(!/^https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#]|$)/i.test(raw))continue;
+  const authority=raw.split("/")[2].split(/[?#]/)[0];if(authority.includes("@")||authority.includes("%"))continue;
+  if(m.index>pos)parts.push({text:text.slice(pos,m.index)});
+  parts.push({text:raw,href:raw});pos=m.index+raw.length;
+ }
+ if(pos<text.length)parts.push({text:text.slice(pos)});
+ return parts;
+}
+
+// Restrict gesture recognition to message bubbles and let the browser handle vertical scroll and zoom.
+function bindMessageGestures(node,{reply,menu}) {
+ const win=node.ownerDocument.defaultView;
+ let point=null,timer=0,suppressClick=false;
+ const cancelTimer=()=>{win.clearTimeout(timer);timer=0};
+ function reset(){cancelTimer();node.style.removeProperty("translate");node.removeAttribute("data-vc-swipe");point=null;}
+ node.style.touchAction="pan-y pinch-zoom";
+ node.addEventListener("pointerdown",event=>{
+  // A second touch cancels a pending long press or swipe rather than replying during a pinch.
+  if(!event.isPrimary){if(event.pointerType==="touch"&&point){suppressClick=true;reset()}return;}
+  suppressClick=false;
+  if(event.pointerType==="mouse"||event.button!==0||event.target.closest("a,button"))return;
+  const viewport=win.visualViewport;
+  const left=viewport?.offsetLeft??0,right=left+(viewport?.width??win.innerWidth);
+  if(event.clientX-left<28||right-event.clientX<28)return;
+  reset();
+  point={id:event.pointerId,x:event.clientX,y:event.clientY,mode:"pending",distance:0};
+  timer=win.setTimeout(()=>{
+   if(point?.mode!=="pending")return;
+   point.mode="menu";suppressClick=true;menu();
+  },475);
+ });
+ node.addEventListener("pointermove",event=>{
+  if(point?.id!==event.pointerId)return;
+  const dx=event.clientX-point.x,dy=event.clientY-point.y;
+  if(Math.hypot(dx,dy)>9)cancelTimer();
+  if(point.mode==="pending"){
+   if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)*0.60){point.mode="vertical";return}
+   if(dx<-14&&-dx>Math.abs(dy)*1.75){
+    point.mode="reply";
+    try{node.setPointerCapture(event.pointerId)}catch{}
+   }else if(dx>14)point.mode="vertical";
+  }
+  if(point.mode==="reply"){
+   point.distance=Math.max(0,-dx);
+   node.style.translate=Math.max(-57,Math.min(0,dx))+"px 0";
+   node.dataset.vcSwipe=point.distance>=48?"ready":"drag";
+  }
+ });
+ node.addEventListener("pointerup",event=>{
+  if(point?.id!==event.pointerId)return;
+  const activate=point.mode==="reply"&&point.distance>=48&&Math.abs(event.clientY-point.y)*1.75<point.distance;
+  suppressClick=point.mode==="reply"||point.mode==="menu";
+  reset();
+  if(activate)reply();
+ });
+ node.addEventListener("pointercancel",reset);
+ node.addEventListener("lostpointercapture",reset);
+ node.addEventListener("pointerleave",()=>{if(point?.mode==="pending")reset()});
+ node.addEventListener("contextmenu",event=>{
+  if(event.target.closest("a,button"))return;
+  event.preventDefault();
+  if(point?.mode==="menu")return;
+  reset();menu();
+ });
+ node.addEventListener("click",event=>{
+  if(!suppressClick)return;
+  suppressClick=false;event.preventDefault();event.stopImmediatePropagation();
+ },true);
+ return reset;
+}
+
+// Isolated VOYAGE chat panel. Not loaded by the production entry. Requires authenticated core and server-authorized name resolver.
+
+
+const splitChatText=splitPlainChatText;
+// Only complete coverage of an immutable message bubble counts as visible.
+// Long messages may be viewed in consecutive portions; resize resets partial evidence.
+function createBubbleVisibility(){
+ const partial=new Map();
+ return {observe(samples){
+  const complete=[];
+  for(const s of samples){
+   if(!s||typeof s.id!=="string"||!Number.isFinite(s.height)||s.height<=0||!Number.isFinite(s.width)||s.width<=0||!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.end<=s.start)continue;
+   // CSS layout and integer scroll offsets can differ by a fractional pixel in WebKit.
+   // Only tolerate a single CSS pixel at the outer edges; never bridge interior gaps.
+   const clippedStart=Math.max(0,s.start),clippedEnd=Math.min(s.height,s.end);if(clippedEnd<=clippedStart)continue;
+   const start=clippedStart<=1?0:clippedStart,end=s.height-clippedEnd<=1?s.height:clippedEnd;
+   let p=partial.get(s.id);if(!p||p.height!==s.height||p.width!==s.width)p={height:s.height,width:s.width,ranges:[]};
+   const ranges=[...p.ranges,[start,end]].sort((a,b)=>a[0]-b[0]),joined=[];
+   for(const x of ranges){const prev=joined.at(-1);if(prev&&x[0]<=prev[1])prev[1]=Math.max(prev[1],x[1]);else joined.push([...x])}
+   p.ranges=joined;partial.set(s.id,p);
+   if(joined.length===1&&joined[0][0]<=0&&joined[0][1]>=s.height){complete.push(s.id);partial.delete(s.id)}
+  }
+  return complete;
+ },clear(){partial.clear()}};
+}
+
+function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoadOlder,onClose=()=>{},onSend=()=>{},onMutate,onVisibleIds=()=>{},getMembers=()=>[],getReceipts=()=>new Map(),initialRead=null,getReadCursor=()=>initialRead,receiptsReady=()=>true,hasGap=()=>true,timelineReady=()=>true}){
+ if(!host||!core||typeof uid!=="string")throw Error("CHAT_PANEL_CONTEXT");
+ const doc=host.ownerDocument;
+ const e=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
+ const root=e("section","vc-panel"),style=e("style");root.setAttribute("role","dialog");root.setAttribute("aria-label","旅伴聊天室");root.setAttribute("aria-modal","true");style.textContent=`
+ .vc-panel{position:fixed;inset:auto;top:var(--vc-top,0px);left:var(--vc-left,0px);width:var(--vc-width,100%);height:var(--vc-height,100dvh);box-sizing:border-box;z-index:2147483000;display:flex;flex-direction:column;min-height:0;background:var(--card,#fff);color:var(--ink,#27324c);border:1px solid var(--line,#eae3dc);border-radius:0;overflow:hidden;font:inherit}.vc-unread{display:flex;align-items:center;gap:8px;color:var(--muted,#777e98);font-size:12px;margin:14px 0}.vc-unread:before,.vc-unread:after{content:"";height:1px;flex:1;background:#b4c3dc}.vc-read-detail{padding:12px;border:1px solid var(--line,#eae3dc);border-radius:12px;max-width:90%;background:var(--card,#fff);font-size:12px;white-space:pre-wrap}.vc-panel .vc-read-count{padding:3px 7px;font-size:11px}.vc-panel .vc-head{padding-top:max(14px,env(safe-area-inset-top))}
+ .vc-panel *{box-sizing:border-box}.vc-head{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line,#eae3dc)}.vc-heading{flex:1;min-width:0}.vc-heading strong{display:block;overflow-wrap:anywhere}.vc-caption,.vc-meta,.vc-status{font-size:12px;color:var(--muted,#777e98)}
+ .vc-panel button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:8px 12px;color:var(--ink,#27324c);background:var(--soft,#f0f0fa)}.vc-panel button:disabled{opacity:.5;cursor:default}.vc-panel button:focus-visible,.vc-panel textarea:focus-visible{outline:2px solid var(--blue,#4469dd)}
+ .vc-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;padding:10px 12px;background:linear-gradient(160deg,#edf2fb88,#faf2e988)}.vc-older{display:block;margin:0 auto 8px}.vc-msg{display:flex;flex-direction:column;align-items:flex-start;margin:10px 0;max-width:100%}.vc-msg.mine{align-items:flex-end}.vc-bubble{max-width:85%;background:#fff;border:1px solid var(--line,#eae3dc);border-radius:4px 17px 17px 17px;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#27324c}.mine .vc-bubble{background:#e2eaff;border-color:#d3def8;border-radius:17px 4px 17px 17px}.vc-bubble a{color:#2453b2;text-decoration:underline;overflow-wrap:anywhere}.vc-meta{margin:3px 2px}.vc-panel .vc-reply{font-size:11px;padding:3px 7px}.vc-quote{border-left:3px solid #8ca6d9;padding:3px 7px;margin-bottom:5px;font-size:12px;white-space:normal;overflow:hidden}.vc-composer{padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line,#eae3dc)}.vc-inputrow{display:flex;align-items:flex-end;gap:8px}.vc-inputrow textarea{flex:1;min-width:0;resize:none;max-height:110px;min-height:44px;border:1px solid var(--line,#eae3dc);border-radius:14px;padding:9px;font:inherit;font-size:16px;background:var(--card,#fff);color:inherit}.vc-panel .vc-send{background:var(--blue,#4469dd);color:#fff;min-height:44px}.vc-status{min-height:18px;margin-bottom:4px}.vc-limit{font-size:11px;color:var(--muted,#777e98);text-align:right}.vc-limit[data-over=true]{color:#a33b33}.vc-empty{text-align:center;color:var(--muted,#777e98);padding:36px 0;font-size:13px}.vc-replybar{display:flex;align-items:center;gap:8px;margin-bottom:6px}.vc-replybar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vc-new{position:absolute;right:14px;bottom:8px;z-index:2;box-shadow:0 2px 10px #26334c33}.vc-feed-wrap{position:relative;display:flex;flex:1;min-height:0;flex-direction:column}.vc-panel [hidden]{display:none!important}.vc-bubble[data-vc-swipe]{position:relative}.vc-bubble[data-vc-swipe=ready]::after{content:"↶";position:absolute;left:100%;top:35%;padding-left:8px;color:#4469dd}.vc-menu{display:flex;gap:5px;flex-wrap:wrap;padding:4px 0}.vc-panel .vc-quote{display:block;text-align:left;max-width:100%}.vc-highlight{outline:2px solid #8ca6d9;border-radius:9px}.vc-scroll{overscroll-behavior-x:contain}`;
+ const head=e("header","vc-head"),heading=e("div","vc-heading");
+ heading.append(e("strong","",String(roomName||"旅伴聊天室")),e("div","vc-caption","旅伴聊天室 · 文字、Emoji、網址"));
+ const close=e("button","","‹ 返回");close.type="button";head.append(close,heading);
+ const scroller=e("div","vc-scroll");scroller.setAttribute("role","log");scroller.setAttribute("aria-label","聊天訊息");scroller.setAttribute("aria-live","polite");
+ const older=e("button","vc-older","載入更早訊息");older.type="button";older.hidden=!onLoadOlder;
+ const feed=e("div","");scroller.append(older,feed);const feedWrap=e("div","vc-feed-wrap"),newer=e("button","vc-new","↓ 新訊息");newer.type="button";newer.hidden=true;feedWrap.append(scroller,newer);
+ const composer=e("form","vc-composer"),status=e("div","vc-status",""),replybar=e("div","vc-replybar"),replyText=e("span",""),cancel=e("button","","取消回覆");cancel.type="button";replybar.append(replyText,cancel);replybar.hidden=true;
+ const inputrow=e("div","vc-inputrow"),input=e("textarea","","");input.rows=1;input.placeholder="輸入訊息或貼上網址…";input.setAttribute("aria-label","訊息");input.maxLength=4000; // UTF-16 ceiling; enforce 2000 Unicode code points below without cutting emoji.
+ const send=e("button","vc-send","送出");send.type="submit";inputrow.append(input,send);const limit=e("div","vc-limit");limit.hidden=true;limit.setAttribute("aria-live","polite");composer.append(replybar,status,inputrow,limit);root.append(style,head,feedWrap,composer);host.append(root);
+ let reply=null,editing=null,draftBeforeEdit="",activeMenu=null,highlightTimer,gestureCleanup=[],closed=false,working=false,firstRender=true,openDetails=null;const oldOverflow=doc.body.style.overflow;doc.body.style.overflow="hidden";const win=doc.defaultView,visibility=createBubbleVisibility();let visibleTimer=null,viewportFrame=null,knownLatest=null,unseenArrival=0;
+ const countText=()=>Array.from(input.value).length;
+ function updateLimit(){const count=countText();limit.hidden=count<1800;limit.textContent=count+" / 2000";limit.dataset.over=String(count>2000);send.disabled=working||count>2000;}
+ input.addEventListener("input",updateLimit);
+ function scrollAnchor(){const box=scroller.getBoundingClientRect();const rows=[...feed.children].filter(n=>n.dataset.vcRowId);const row=rows.find(n=>n.getBoundingClientRect().bottom>box.top+1);return {near:scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64,top:scroller.scrollTop,id:row?.dataset.vcRowId,offset:row?row.getBoundingClientRect().top-box.top:0};}
+ function restoreAnchor(a,forceBottom=false){if(forceBottom||a.near){scroller.scrollTop=scroller.scrollHeight;return;}const row=[...feed.children].find(n=>n.dataset.vcRowId===a.id);if(row)scroller.scrollTop+=row.getBoundingClientRect().top-scroller.getBoundingClientRect().top-a.offset;else scroller.scrollTop=a.top;}
+ function resizeViewport(){viewportFrame=null;if(closed)return;const a=scrollAnchor(),v=win.visualViewport;const h=v?.height??win.innerHeight,w=v?.width??win.innerWidth;if(h>0&&w>0){root.style.setProperty("--vc-height",h+"px");root.style.setProperty("--vc-width",w+"px");root.style.setProperty("--vc-top",(v?.offsetTop??0)+"px");root.style.setProperty("--vc-left",(v?.offsetLeft??0)+"px");restoreAnchor(a);resetScan();}}
+ function queueViewport(){if(viewportFrame===null&&!closed)viewportFrame=win.requestAnimationFrame(resizeViewport);}
+ send.addEventListener("pointerdown",ev=>{if(doc.activeElement===input)ev.preventDefault()});
+ const cancelScan=()=>{if(visibleTimer!==null){win.clearTimeout(visibleTimer);visibleTimer=null}};
+ function scan(){
+  visibleTimer=null;if(closed||!root.isConnected||doc.visibilityState!=="visible"||!doc.hasFocus())return;
+  const clip=scroller.getBoundingClientRect(),vv=win.visualViewport;
+  const top=Math.max(clip.top,0,vv?.offsetTop??0),bottom=Math.min(clip.bottom,win.innerHeight,(vv?.offsetTop??0)+(vv?.height??win.innerHeight));
+  const left=Math.max(clip.left,0,vv?.offsetLeft??0),right=Math.min(clip.right,win.innerWidth,(vv?.offsetLeft??0)+(vv?.width??win.innerWidth));
+  if(bottom<=top||right<=left)return;
+  const samples=[];for(const bubble of feed.querySelectorAll("[data-vc-message-id]")){
+   const b=bubble.getBoundingClientRect();if(b.width<=0||b.height<=0||b.left<left||b.right>right||b.bottom<=top||b.top>=bottom)continue;
+   samples.push({id:bubble.dataset.vcMessageId,height:b.height,width:b.width,start:Math.max(top,b.top)-b.top,end:Math.min(bottom,b.bottom)-b.top});
+  }
+  const ids=visibility.observe(samples);if(ids.length)onVisibleIds(ids);
+ }
+ function scheduleScan(){cancelScan();if(!closed&&doc.visibilityState==="visible")visibleTimer=win.setTimeout(scan,300)}
+ function resetScan(){visibility.clear();scheduleScan()}
+ function updateNewer(){newer.hidden=unseenArrival===0;newer.textContent=unseenArrival?"↓ "+unseenArrival+" 則新訊息":"↓ 新訊息";}
+ function onScroll(){if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64){unseenArrival=0;updateNewer();}scheduleScan()}
+ newer.addEventListener("click",()=>{unseenArrival=0;updateNewer();scroller.scrollTop=scroller.scrollHeight;scheduleScan()});
+ scroller.addEventListener("scroll",onScroll,{passive:true});doc.addEventListener("visibilitychange",resetScan);win.addEventListener("focus",scheduleScan);win.addEventListener("blur",resetScan);win.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("scroll",queueViewport);
+ const cleanup=()=>{gestureCleanup.forEach(fn=>fn());win.clearTimeout(highlightTimer);cancelScan();visibility.clear();scroller.removeEventListener("scroll",onScroll);doc.removeEventListener("visibilitychange",resetScan);win.removeEventListener("focus",scheduleScan);win.removeEventListener("blur",resetScan);win.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("scroll",queueViewport);if(viewportFrame!==null)win.cancelAnimationFrame(viewportFrame);doc.body.style.overflow=oldOverflow;root.remove()};
+ const setReply=m=>{if(editing)return;reply=m?.id??null;replyText.textContent=m?"回覆："+resolveName(m.senderId)+"｜"+m.text.slice(0,150):"";replybar.hidden=!m};
+ function selectReply(m){setReply(m);input.focus({preventScroll:true})}
+ function edit(m){
+  setReply(null);draftBeforeEdit=input.value;editing=m;input.value=m.text;
+  replyText.textContent="編輯訊息";replybar.hidden=false;input.focus({preventScroll:true});updateLimit();
+ }
+ function cancelMode(){
+  if(editing){editing=null;input.value=draftBeforeEdit;draftBeforeEdit="";updateLimit()}
+  setReply(null);
+ }
+ async function mutate(m,kind,text){
+  try{await onMutate({kind,id:m.id,expectedRevision:m.revision??0,text});render({preserve:true});return true}
+  catch(error){setStatus(error?.message==="CHAT_EDIT_CONFLICT"?"其他裝置已修改這則訊息，請重新開啟編輯。":"未能儲存訊息變更，請重試。");return false}
+ }
+ function menuFor(wrap,m,mine){
+  activeMenu?.remove();
+  const menu=e("div","vc-menu");menu.setAttribute("role","group");menu.setAttribute("aria-label","訊息選單");
+  const action=(name,fn)=>{const b=e("button","",name);b.type="button";b.onclick=()=>{menu.remove();activeMenu=null;fn()};menu.append(b)};
+  action("回覆",()=>selectReply(m));
+  action("複製",()=>{if(!win.navigator.clipboard){setStatus("此瀏覽器無法使用剪貼簿");return}void win.navigator.clipboard.writeText(m.text).catch(()=>setStatus("無法複製訊息"))});
+  if(mine&&onMutate){
+   action("編輯",()=>edit(m));
+   action("收回",()=>{if(win.confirm("收回這則訊息？"))void mutate(m,"retract")});
+  }
+  action("關閉",()=>{});
+  wrap.append(menu);activeMenu=menu;
+ }
+ let jumping=false;
+ async function jumpTo(id){
+  if(jumping||closed)return;
+  jumping=true;
+  try{
+   const find=()=>[...feed.children].find(row=>row.dataset.vcRowId===id);
+   let row=find(),more=true;
+   while(!row&&more!==false&&!closed&&onLoadOlder){
+    const before=core.snapshot().messages.length;
+    more=await onLoadOlder();render({preserve:true});row=find();
+    if(!row&&core.snapshot().messages.length===before)break;
+   }
+   if(!row){setStatus("目前無法載入原始訊息");return}
+   row.scrollIntoView({block:"center"});row.classList.add("vc-highlight");
+   win.clearTimeout(highlightTimer);highlightTimer=win.setTimeout(()=>row.classList.remove("vc-highlight"),1400);
+  }catch{setStatus("無法跳到原始訊息，請稍後重試")}
+  finally{jumping=false}
+ }
+ const time=m=>new Date(m.serverTime??m.clientTime).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
+ function render({bottom=false,preserve=false}={}){
+  if(closed)return;
+  const anchor=scrollAnchor();
+  const snap=core.snapshot(),known=new Map(snap.messages.map(m=>[m.id,m]));
+  if(reply&&known.has(reply)){const target=known.get(reply);if(target.retracted)setReply(null);else setReply(target)}
+  const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const ready=timelineReady(),cursor=getReadCursor(),unread=unreadState(confirmed,cursor,uid,hasGap());const latest=confirmed.at(-1);if(ready&&latest&&(!knownLatest||compareCursor(latest,knownLatest)>0)){if(knownLatest&&!anchor.near)unseenArrival+=confirmed.filter(m=>m.senderId!==uid&&compareCursor(m,knownLatest)>0).length;knownLatest={id:latest.id,at:latest.at};}const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];gestureCleanup.forEach(fn=>fn());gestureCleanup=[];activeMenu=null;feed.replaceChildren();let marker=null;
+  if(!rows.length)feed.append(e("div","vc-empty","和旅伴打聲招呼吧 👋"));
+  for(const m of rows){
+   const mine=m.senderId===uid,isPending=!known.has(m.id),wrap=e("article","vc-msg"+(mine?" mine":"")),bubble=e("div","vc-bubble");
+   wrap.dataset.vcRowId=m.id;
+   if(ready&&m.id===unread.firstId){marker=e("div","vc-unread",unread.exact?"以下為未讀訊息":"以下為已載入的未讀訊息（較早訊息待載入）");feed.append(marker)}
+   if(!mine)wrap.append(e("div","vc-meta",resolveName(m.senderId)));
+   if(m.replyTo&&!m.retracted){const q=known.get(m.replyTo),quote=e("button","vc-quote",q?.retracted?"訊息已收回":q?resolveName(q.senderId)+"："+q.text.slice(0,100):"回覆較早的訊息");quote.type="button";quote.onclick=()=>void jumpTo(m.replyTo);bubble.append(quote)}
+   if(m.retracted)bubble.textContent=resolveName(m.senderId)+" 已收回一則訊息";
+   for(const p of m.retracted?[]:splitChatText(m.text)){let u;try{if(p.href)u=new URL(p.href)}catch{}if(u&&["http:","https:"].includes(u.protocol)&&!u.username&&!u.password){const a=e("a","",p.text);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";bubble.append(a)}else bubble.append(doc.createTextNode(p.text))}
+   if(!isPending&&Number.isSafeInteger(m.at))bubble.dataset.vcMessageId=m.id;
+   wrap.append(bubble,e("div","vc-meta",time(m)+(isPending?" · 待傳送":m.revision&&!m.retracted?" · 已編輯":"")));
+   if(mine&&!isPending&&Number.isSafeInteger(m.at)){const detail=readDetails(m,getMembers(),getReceipts());const button=e("button","vc-read-count",receiptsReady()?"已讀 "+detail.read.length:"已讀確認中");button.type="button";button.setAttribute("aria-expanded",String(openDetails===m.id));button.addEventListener("click",()=>{openDetails=openDetails===m.id?null:m.id;render()});wrap.append(button);if(openDetails===m.id&&receiptsReady())wrap.append(e("div","vc-read-detail","已讀："+(detail.read.map(x=>x.name).join("、")||"尚無")+"\n尚未確認已讀："+(detail.unread.map(x=>x.name).join("、")||"無")))}
+   if(!isPending&&!m.retracted){
+    const b=e("button","vc-reply","回覆");b.type="button";b.addEventListener("click",()=>selectReply(m));wrap.append(b);
+    const actions=e("button","vc-reply","訊息操作");actions.type="button";actions.onclick=()=>menuFor(wrap,m,mine);wrap.append(actions);
+    gestureCleanup.push(bindMessageGestures(bubble,{reply:()=>selectReply(m),menu:()=>menuFor(wrap,m,mine)}));
+   }
+   feed.append(wrap);
+  }
+  if(firstRender&&ready&&marker){scroller.scrollTop+=marker.getBoundingClientRect().top-scroller.getBoundingClientRect().top-8}else if(firstRender&&ready&&cursor){const last=[...feed.children].find(n=>n.dataset.vcRowId===cursor.id);if(last)scroller.scrollTop+=last.getBoundingClientRect().top-scroller.getBoundingClientRect().top-8;else restoreAnchor(anchor,bottom)}else if(preserve){restoreAnchor({...anchor,near:false})}else restoreAnchor(anchor,bottom);
+  if(ready)firstRender=false;
+  if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64)unseenArrival=0;
+  updateNewer();
+  scheduleScan();
+  // Only the session controller may certify contiguous coverage; never advance from render or scroll-to-bottom alone.
+ }
+ const setStatus=s=>{if(!closed)status.textContent=String(s)};
+ cancel.addEventListener("click",cancelMode);
+ close.addEventListener("click",()=>{if(!closed){closed=true;cleanup();onClose()}});
+ composer.addEventListener("submit",async ev=>{ev.preventDefault();if(working||closed)return;if(countText()>2000){setStatus("單則訊息最多 2,000 字元，請分段傳送。");updateLimit();return}working=true;send.disabled=true;try{if(editing){if(await mutate(editing,"edit",input.value)){cancelMode();render({preserve:true})}return}await core.enqueue(input.value,reply);input.value="";setReply(null);updateLimit();render({bottom:true});setStatus("已加入待傳送");await onSend();render()}catch{setStatus("未能儲存或傳送，請確認待傳送訊息後重試。")}finally{working=false;updateLimit()}});
+ older.addEventListener("click",async()=>{if(older.disabled||closed)return;older.disabled=true;try{const more=await onLoadOlder();older.hidden=more===false;render({preserve:true})}catch{setStatus("無法載入較早訊息，請稍後再試。")}finally{older.disabled=false}});
+ resizeViewport();updateLimit();render({bottom:true});
+ return {render,setStatus,dispose(){if(!closed){closed=true;cleanup()}}};
+}
+
+// Mount only beside the existing homepage notification button. No bottom-nav insertion.
+// Badge is derived from current room unread state; do not create separate chat notification records.
+function mountChatEntry({host,onOpen,initialBadge=""}){
+ if(!host||typeof onOpen!=="function")throw Error("CHAT_ENTRY_CONTEXT");
+ const doc=host.ownerDocument,button=doc.createElement("button"),label=doc.createElement("span"),badge=doc.createElement("span");
+ button.type="button";button.className="voyage-chat-entry";button.setAttribute("aria-label","旅伴聊天室");button.style.cssText="position:relative;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:#fff;color:#27324c;border:1px solid #eae3dc;border-radius:999px;padding:7px 10px;font:inherit;font-size:12px;font-weight:700;box-shadow:0 2px 8px #27324c12";
+ label.textContent="💬 聊天";badge.style.cssText="background:#c84242;color:white;min-width:17px;border-radius:999px;padding:1px 4px;text-align:center;font-size:10px;line-height:15px";
+ button.append(label,badge);host.append(button);
+ let busy=false,disposed=false;
+ function setBadge(value){if(disposed)return;const v=String(value??"");if(!/^(?:[1-9][0-9]{0,2}\+?|•)?$/.test(v))throw Error("CHAT_BADGE_INVALID");badge.textContent=v;badge.hidden=!v;button.setAttribute("aria-label",v?"旅伴聊天室，有未讀訊息 "+v:"旅伴聊天室")}
+ button.addEventListener("click",async()=>{if(busy||disposed)return;busy=true;try{await onOpen()}finally{busy=false}});
+ setBadge(initialBadge);
+ return {setBadge,dispose(){disposed=true;button.remove()}};
+}
+
+const members=[{id:"me",name:"測試自己"},{id:"a",name:"旅伴 A"},{id:"b",name:"旅伴 B"}];const byId=id=>members.find(x=>x.id===id)?.name||"旅伴";const msgs=[],pending=[];let seq=0,panel=null,timer=null,opened=false;let cursor=null;const status=document.getElementById("status");
+function make(sender,text,replyTo=null){const ms=Date.now()-600000+seq*1000;return {id:"qa-"+(++seq),senderId:sender,text,replyTo,at:ms*1000,serverTime:ms,clientTime:ms,revision:0,retracted:false}}
+for(let i=0;i<22;i++)msgs.push(make(i%3===0?"me":i%2?"a":"b",["明天出發前記得帶護照 😊","這裡是較早的訊息，可以往上翻閱。","集合時間再一起確認。"][i%3]));
+msgs.push(make("a","明天先去吃早餐嗎？"));msgs.push(make("me","可以啊，吃完再去下一站！",msgs.at(-1).id));cursor={id:msgs.at(-1).id,at:msgs.at(-1).at};msgs.push(make("b","好，我們一起出發 😊"));msgs.push(make("a","這是未讀測試訊息。"));msgs.push(make("b","試試長按或向左滑我的訊息。"));
+const receipts=new Map([["a",cursor],["b",cursor]]);
+const core={snapshot:()=>({messages:msgs.map(x=>({...x})),pending:pending.slice()}),enqueue:async(text,replyTo)=>{pending.push({id:"local-"+(++seq),senderId:"me",text,replyTo,clientTime:Date.now()})}};
+const entry=mountChatEntry({host:document.getElementById("entry"),initialBadge:"3",onOpen:open});
+function open(){if(panel)return;opened=true;panel=mountChatPanel({host:document.getElementById("host"),core,uid:"me",roomName:"手機驗收・合成旅行",resolveName:byId,getMembers:()=>members,getReceipts:()=>receipts,getReadCursor:()=>cursor,hasGap:()=>false,onLoadOlder:async()=>false,onClose:()=>{clearTimeout(timer);panel=null;status.textContent="已返回測試首頁。請回報鍵盤、左滑、長按及返回是否正常。";entry.setBadge("")},onSend:async()=>{while(pending.length){const p=pending.shift();msgs.push({...make("me",p.text,p.replyTo),id:p.id})}panel?.setStatus("合成訊息已送出（未上傳）")},onMutate:async op=>{const m=msgs.find(x=>x.id===op.id);if(!m||m.senderId!=="me"||(m.revision??0)!==op.expectedRevision||m.retracted)throw Error("CHAT_EDIT_CONFLICT");m.revision++;m.retracted=op.kind==="retract";m.text=m.retracted?"":op.text},onVisibleIds:()=>{}});timer=setTimeout(()=>{if(panel){msgs.push(make("a","這是剛收到的模擬新訊息！"));msgs.push(make("b","請確認原本閱讀的位置沒有跳走。"));panel.render()}},20000)}
+document.getElementById("open").onclick=open;
+</script></body></html>
