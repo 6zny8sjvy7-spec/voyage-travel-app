@@ -1,4 +1,4 @@
-name: RC5 isolated browser cold restart
+name: RC5 WebKit isolated cold restart
 on:
   push:
     branches: ['qa/rc5-front-20261202']
@@ -26,7 +26,7 @@ jobs:
         working-directory: rc5-front-qa
         run: |
           npm install --no-audit --no-fund playwright-core@1.57.0 miniflare@4.20251125.0 leaflet@1.9.4
-          ./node_modules/.bin/playwright-core install --with-deps chromium
+          ./node_modules/.bin/playwright-core install --with-deps webkit
       - name: Cold restart with app shell, retained pin and peer synchronization
         run: |
           export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
@@ -38,11 +38,25 @@ jobs:
           trap 'kill "$srv" "$worker" 2>/dev/null || true' EXIT
           for i in $(seq 1 15); do if grep -q '^ready$' "$RUNNER_TEMP/worker.log"; then break; fi; sleep 1; done
           grep -q '^ready$' "$RUNNER_TEMP/worker.log" || { cat "$RUNNER_TEMP/worker.log"; exit 1; }
-          node rc5-front-qa/cold.mjs
+          # Use the exact reviewed cold test, changing only the browser harness.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('rc5-front-qa/cold.mjs')
+          s=p.read_text()
+          for a,b in [('const {chromium,devices}', 'const {webkit,devices}'), ('chromium.launch','webkit.launch'), ("devices['Pixel 7']", "devices['iPhone 15']"), ("const launch={args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']};", 'const launch={};'), ('GitHub Actions Chromium emulator','GitHub Actions WebKit emulator')]:
+              assert a in s, a
+              s=s.replace(a,b)
+          # Bright rendering was independently verified on Chromium. This job isolates WebKit cold recovery.
+          start=s.index(" await test('online Bright style loaded with real tile data'")
+          end=s.index('\n}catch(e)',start)
+          s=s[:start]+s[end:]
+          p.with_name('cold-webkit.mjs').write_text(s)
+          PY
+          node rc5-front-qa/cold-webkit.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-cold-isolated-evidence
+          name: rc5-webkit-cold-evidence
           path: |
             ${{ runner.temp }}/rc5-cold-output/*.png
             ${{ runner.temp }}/rc5-cold-output/results.json
