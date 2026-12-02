@@ -1,0 +1,181 @@
+name: RC5 optional user coordinate acceptance
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-manual1-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/release/20261202-rc5-manual1
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact candidate and regression
+        working-directory: app
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^{tree})" = e907cc6cd9b8bde814e5b6f8fe8bee23e5024dfb
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          mkdir -p rc5-front-qa
+          cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
+          node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+          echo 'd62d3a9ebdbaa3b74bf593254431b704e199233d056a131d6ab0f5c3465d7ff7  rc5-front-qa/worker-built.mjs' | sha256sum -c -
+      - name: Install pinned runtime
+        working-directory: app/rc5-front-qa
+        run: npm install --no-audit --no-fund playwright-core@1.65.1 miniflare@4.20251125.0 leaflet@1.9.4
+      - name: Browser test both lists and manual fallback
+        working-directory: app
+        run: |
+          export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
+          export QA_OUT="$RUNNER_TEMP/rc5-recovery-output"
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/front.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/rc5-front-qa/node_modules/leaflet/dist" VOYAGE_QA_RELEASE_CANDIDATE=1 VOYAGE_QA_WORKER_URL=http://127.0.0.1:8466/v1/locate node ops/maps/isolated-server.mjs &
+          srv=$!
+          node rc5-front-qa/worker-harness.mjs > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$srv" "$worker" 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do if grep -q '^ready$' "$RUNNER_TEMP/worker.log"; then break; fi; sleep 1; done
+          grep -q '^ready$' "$RUNNER_TEMP/worker.log" || { cat "$RUNNER_TEMP/worker.log"; exit 1; }
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('rc5-front-qa/cold.mjs');s=p.read_text()
+          for a,b in [('const {chromium,devices}', 'const {webkit,devices}'), ('chromium.launch','webkit.launch'), ("devices['Pixel 7']", "devices['iPhone 15']"), ("const launch={args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']};", 'const launch={};'), ('GitHub Actions Chromium emulator','GitHub Actions WebKit emulator')]:
+              assert a in s
+              s=s.replace(a,b)
+          s=s.replace("import assert from 'node:assert/strict';","import assert from 'node:assert/strict';\nimport {createHash} from 'node:crypto';")
+          start=s.index("const cloud='qa-row';")
+          fixture="""
+          const recordsByUrl=new Map();
+          const recoverFixture=(id,name,lat,slug=id)=>{
+            const u='https://maps.app.goo.gl/synthetic'+slug;
+            const place={id:'qa:'+slug,lat,lon:100.52,level:slug==='Mall'?'mall':'coordinate',destinationIdentity:slug.startsWith('Mall')?'qa:Mall':'qa:'+slug,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'};
+            recordsByUrl.set(u,{url_hash:createHash('sha256').update(u).digest('hex'),result:{status:'located',final:true,recoveredFrom:'v83-20261130',place}});
+            return {id,name,url:u+'?g_st=ic',notes:'保留原始備註'};
+          };
+          trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j===8?14.4942742:j<=6?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':j<=6?'Mall'+j:'I'+(j+1)))];
+          trip.foodWishlist=[...Array.from({length:12},(_,i)=>recoverFixture('F'+i,'QA 美食 '+i,13.7345+i/1000)),{id:'NoMap',name:'非地圖收藏',url:'https://example.org/shared',notes:'保留'},{id:'Missing',name:'未提供網址',url:'',notes:'保留'}];
+          const recoveryRecords=[...recordsByUrl.values()];assert.equal(recoveryRecords.length,19);
+          const refRecord=recordsByUrl.get(trip.ideaPlaces[0].url.split('?')[0]);
+          refRecord.result.recoveredFrom='verified-public-reference-v1';
+          refRecord.result.place.id='cid:123';refRecord.result.place.destinationIdentity='cid:123';
+          refRecord.result.reference={identity:'cid:123',publisherUrl:'https://example.org/official-fixture',verifiedAt:'2026-12-02T05:21:00Z'};
+
+          const expectedPoint=item=>{const r=recordsByUrl.get(item.url.split('?')[0]);return [r.result.place.lon,r.result.place.lat];};
+          """
+          s=s[:start]+fixture+s[start:]
+          s=s.replace("(({trip,cloud,member})=>{","(({trip,cloud,member,recoveryRecords})=>{")
+          s=s.replace("},{trip,cloud,member});","},{trip,cloud,member,recoveryRecords});")
+          anchor="   if(typeof input==='string'&&input.startsWith('https://jebxjyxpuxgnmowndhqb.supabase.co/'))"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"""   if(typeof input==='string'&&input.includes('/rest/v1/voyage_verified_bookmarks?')){
+            const u=new URL(input);
+            if(settings?.headers?.Authorization!=='Bearer '+member||u.searchParams.get('trip_id')!=='eq.'+cloud||u.searchParams.get('country')!=='eq.TH')return Promise.resolve(Response.json([], {status:403}));
+            window.__recoveryReadCount=(window.__recoveryReadCount||0)+1;
+            return Promise.resolve(Response.json(recoveryRecords));
+           }
+           if(typeof input==='string'&&input.includes('/v1/locate')){
+            try{if(JSON.parse(settings.body).url.startsWith('https://maps.app.goo.gl/synthetic'))return Promise.resolve(Response.json({status:'pending',reason:'verification',retryable:true,final:false}));}catch{}
+           }
+          """+anchor)
+          anchor=" await test('persistent cold offline, saved coordinate and concurrent member sync'"
+          extra="""
+           await test('24 item recovery, 22 exact pins on both devices, same mall group, no false pins',async()=>{
+            for(const page of [p,q]){
+             await show(page,'ideas');await Promise.all(trip.ideaPlaces.map(item=>checkPin(page,item.id,expectedPoint(item))));
+             const group=await marker(page,'I2').getAttribute('data-pin');assert.equal(group.split(' ').length,7);
+             await show(page,'foods');await Promise.all(trip.foodWishlist.slice(0,12).map(item=>checkPin(page,item.id,expectedPoint(item))));
+             assert.equal(await marker(page,'NoMap').count(),0);assert.equal(await marker(page,'Missing').count(),0);
+             assert.equal(await page.evaluate(()=>window.__recoveryReadCount),1);
+             assert.equal(await page.evaluate(()=>VoyageUI.current().foodWishlist.length),14);
+             assert.equal(await page.evaluate(()=>VoyageUI.current().ideaPlaces.length),10);
+            }
+            await show(p,'ideas');await image(p,'recovered-ideas');await show(p,'foods');await image(p,'recovered-foods');
+            return {exactPerDevice:22,nonMapOrMissing:2,devices:2,groupSize:7,records:19};
+           });
+
+           await test('all collections reset focus and include distant day-trip pins; empty address and region hidden',async()=>{
+            await show(p,'ideas');
+            const visible=()=>p.evaluate(()=>{const canvas=document.querySelector('#v1Content .voyage-map-canvas');const bounds=canvas.getBoundingClientRect();return [...canvas.querySelectorAll('[data-pin]')].map(el=>{const b=el.getBoundingClientRect();return {ids:el.dataset.pin,inside:b.left>=bounds.left-2&&b.right<=bounds.right+2&&b.top>=bounds.top-2&&b.bottom<=bounds.bottom+2};});});
+            await p.waitForFunction(()=>{const c=document.querySelector('#v1Content .voyage-map-canvas');const b=c.getBoundingClientRect();const els=[...c.querySelectorAll('[data-pin]')];return els.some(e=>e.dataset.pin.split(' ').includes('I9'))&&els.every(e=>{const r=e.getBoundingClientRect();return r.left>=b.left-2&&r.right<=b.right+2&&r.top>=b.top-2&&r.bottom<=b.bottom+2;});},{},{timeout:15000});
+            const initial=await visible();assert.ok(initial.every(x=>x.inside));
+            await card(p,'QA 初始行程').locator('.voyage-location-badge').click();
+            const detail=panel(p).locator('.voyage-location-detail');
+            await detail.waitFor({state:'visible'});
+            assert.doesNotMatch(await detail.innerText(),/區域：|地址：|尚未取得/);
+            assert.match(await detail.innerText(),/保留原始備註/);
+            assert.equal(await detail.locator('.voyage-original-link a').getAttribute('href'),trip.ideaPlaces[0].url);
+            await panel(p).getByRole('button',{name:'全部收藏',exact:true}).click();
+            await detail.waitFor({state:'hidden'});
+            await p.waitForFunction(()=>{const c=document.querySelector('#v1Content .voyage-map-canvas');const b=c.getBoundingClientRect();return [...c.querySelectorAll('[data-pin]')].every(e=>{const r=e.getBoundingClientRect();return r.left>=b.left-2&&r.right<=b.right+2&&r.top>=b.top-2&&r.bottom<=b.bottom+2;});},{},{timeout:15000});
+            await marker(p,'I2').dispatchEvent('click');
+            const choices=panel(p).locator('.voyage-location-choices');
+            await choices.waitFor({state:'visible'});assert.equal(await choices.locator('button').count(),7);
+            await image(p,'all-collection-group');
+            return {initial,reset:await visible(),group:7,unknownFieldsHidden:true};
+           });
+           await test('optional manual coordinate through real add and edit dialog, exact pin, peer sync, deletion',async()=>{
+            await show(p,'ideas');
+            await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
+            await p.locator('#vIdeaName').fill('Manual QA');
+            await p.locator('#vIdeaUrl').fill('https://maps.app.goo.gl/syntheticManualOnly');
+            await p.locator('#vIdeaCoordinates').fill('13.750123456, 100.520123456');
+            await save(p);
+            const item=(await model(p)).find(x=>x.name==='Manual QA');assert.ok(item);assert.equal(item.manualCoordinates,'13.750123456, 100.520123456');
+            await show(p,'ideas');await checkPin(p,item.id,[100.520123456,13.750123456]);
+            await q.waitForFunction(id=>VoyageUI.current().ideaPlaces.some(i=>i.id===id),item.id,{timeout:25000});
+            await show(q,'ideas');await checkPin(q,item.id,[100.520123456,13.750123456]);
+            await card(p,'Manual QA').getByRole('button',{name:'編輯',exact:true}).click();
+            await p.locator('#vIdeaCoordinates').fill('91, 100');await p.locator('#v1DialogForm').evaluate(f=>f.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true})));
+            assert.match(await p.locator('#v1DialogWarning').innerText(),/有效的緯度/);
+            await p.locator('#vIdeaCoordinates').fill('13.751234567, 100.521234567');await save(p);
+            await show(p,'ideas');await checkPin(p,item.id,[100.521234567,13.751234567]);
+            p.once('dialog',d=>d.accept());await card(p,'Manual QA').getByRole('button',{name:'刪除收藏',exact:true}).click();
+            await p.waitForFunction(id=>!VoyageUI.current().ideaPlaces.some(i=>i.id===id),item.id);await show(p,'ideas');assert.equal(await marker(p,item.id).count(),0);
+            return {exact:true,peer:true,invalidRejected:true,deleted:true};
+           });
+           await test('new explicit URL still takes the normal resolver path',async()=>{
+            await show(p,'ideas');
+            await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
+            await p.locator('#vIdeaName').fill('New explicit recovery QA');
+            await p.locator('#vIdeaUrl').fill(url(13.751234567,100.52));
+            await save(p);
+            const item=(await model(p)).find(x=>x.name==='New explicit recovery QA');assert.ok(item);
+            await show(p,'ideas');await checkPin(p,item.id,[100.52,13.751234567]);
+           });
+          """
+          assert s.count(anchor)==1
+          s=s.replace(anchor,extra+anchor)
+          start=s.index(" await test('online Bright style loaded with real tile data'")
+          end=s.index('\n}catch(e)',start)
+          s=s[:start]+s[end:]
+          p.with_name('recovery-webkit.mjs').write_text(s)
+          PY
+          node rc5-front-qa/recovery-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
+      - name: Real food edit form tests
+        working-directory: app
+        run: |
+          export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
+          node ops/qa/food-editor-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc5-manual1-browser-evidence
+          path: |
+            ${{ runner.temp }}/rc5-recovery-output/*.png
+            ${{ runner.temp }}/rc5-recovery-output/results.json
+          if-no-files-found: warn
