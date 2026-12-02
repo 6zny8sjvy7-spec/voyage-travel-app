@@ -131,7 +131,7 @@
   let addressBusy=false;
   function addressKey(trip,item,p){return JSON.stringify([country(trip),link(item),nameKey(item.name),p.id,p.lat,p.lon]);}
   function readAddress(key){
-    try{const value=JSON.parse(localStorage.getItem('voyage-address-v1:'+key));if(value&&value.until>Date.now())return value;}catch{}
+    try{const value=JSON.parse(localStorage.getItem('voyage-address-v1:'+key));if(value&&(value.value?.status==='found'||value.until>Date.now()))return value;}catch{}
     return null;
   }
   function addressMetadata(value){if(value?.status!=='found'||!['Wikidata','OpenStreetMap','Overture Places','Taiwan Government Open Data'].includes(value.source))return {};
@@ -141,7 +141,7 @@
   function getAddress(trip,item,point){
     if(!point||knownMetadata(item.address,point.address)||!link(item)||!item.name||!service?.activity)return {};
     const key=addressKey(trip,item,point),cached=addressJobs.get(key)||readAddress(key);
-    if(cached&&(cached.pending||cached.until>Date.now()))return addressMetadata(cached.value);
+    if(cached&&(cached.pending||cached.value?.status==='found'||cached.until>Date.now()))return addressMetadata(cached.value);
     if(navigator.onLine===false)return {};
     const job={key,tripId:trip.id,request:{country:country(trip),name:String(item.name).slice(0,300),lat:point.lat,lon:point.lon,destinationIdentity:point.destinationIdentity}};
     addressJobs.set(key,{pending:true});addressQueue.push(job);runAddressQueue();
