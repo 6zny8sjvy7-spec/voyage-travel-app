@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+const origin='http://127.0.0.1:8465',app=origin+'/voyage-travel-app/';
+const food={id:'food1',name:'QA restaurant',url:'https://maps.app.goo.gl/QAFood',notes:'完整備註\n第二行',kind:'restaurant',cost:0};
+const events=[
+{id:'short',name:'Tudi 墨鏡',time:'10:00',duration:5,notes:'備註一\n備註二完整顯示',lat:13.1,lon:100.1},
+{id:'next',name:'緊接著的景點',time:'10:05',duration:10,lat:13.2,lon:100.2},
+{id:'long',name:'很長很長的景點名稱需要換行但仍能閱讀',time:'12:00',duration:60,notes:'完整第一行\n第二行\n第三行',lat:13.3,lon:100.3},
+{id:'food-event',name:food.name,type:'food',time:'14:00',duration:15,url:food.url,sourceCollection:'foodWishlist',sourceItemId:food.id,notes:food.notes},
+...Array.from({length:4},(_,i)=>({id:'overlap'+i,name:'重疊景點 '+i,time:'16:00',duration:15,lat:13.4+i/100,lon:100.4}))
+];
+const fixture={id:'qa-readable',name:'QA itinerary',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,days:[events,[{id:'day2',name:'第二天',time:'10:00',duration:60,lat:13.6,lon:100.5}]],people:['A','B'],packing:[],wishlist:[],expenses:[],foodWishlist:[food],ideaPlaces:[],settlementPayments:[],documents:[],archived:false,budget:0,currency:'TWD'};
+for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
+ const browser=await engine.launch({headless:true,...(name==='Chromium'?{args:['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{})});
+ try{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await ctx.addInitScript(t=>{
+   Object.defineProperty(navigator,'onLine',{get:()=>false});
+   if(!sessionStorage.getItem('qa-seeded')){localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id);sessionStorage.setItem('qa-seeded','1')}
+  },fixture);
+  const page=await ctx.newPage();page.on('pageerror',e=>console.log(name+' pageerror: '+e.message));
+  await page.goto(app,{waitUntil:'domcontentloaded',timeout:45000});
+  await page.waitForFunction(()=>typeof window.VoyageCollectionMap?.focusEvent==='function');
+  await page.locator('[data-tablink=itinerary]').click();
+  const before=await page.evaluate(()=>JSON.stringify(window.VoyageUI.current()));
+  for(const view of ['daily','weekly']){
+   await page.locator('#'+view+'View').click();
+   const host=view==='daily'?'#events':'#week';
+   await page.waitForFunction(host=>{
+    const card=document.querySelector(host+' [data-event-id="short"]');
+    return card?.querySelector('.v3-event-title .voyage-location-badge')?.textContent==='已定位'&&card.clientHeight>=card.scrollHeight-1;
+   },host,{timeout:12000});
+   const report=await page.locator(host+' .v3-schedule-event').evaluateAll(cards=>cards.map(c=>({id:c.dataset.eventId,h:c.clientHeight,scroll:c.scrollHeight,w:c.clientWidth,sw:c.scrollWidth,top:c.offsetTop,left:c.offsetLeft,right:c.offsetLeft+c.offsetWidth,bottom:c.offsetTop+c.offsetHeight,day:c.closest('[data-day]').dataset.day,notes:c.querySelector('.v3-event-detail')?.textContent})));
+   console.log(name,view,JSON.stringify(report));
+   for(const c of report){assert.ok(c.h>=c.scroll-1,'clipped height '+c.id);assert.ok(c.w>=c.sw-1,'clipped width '+c.id)}
+   const a=report.find(x=>x.id==='short'),b=report.find(x=>x.id==='next');assert.ok(a.bottom<=b.top+1,'adjacent short cards overlap');
+   assert.equal(a.notes,'備註一\n備註二完整顯示');
+   const conflicts=report.filter(x=>x.id.startsWith('overlap')).sort((a,b)=>a.left-b.left);
+   for(let i=1;i<conflicts.length;i++)assert.ok(conflicts[i-1].right<=conflicts[i].left+1,'overlap lane collision');
+   assert.equal(await page.locator(host+' [data-event-id="short"] .v3-event-title .voyage-location-badge').count(),1);
+  }
+  await page.evaluate(()=>window.VoyageUI.showPage('foods'));
+  await page.locator('.v3-food-row .voyage-scheduled-status').waitFor();
+  assert.equal(await page.locator('.v3-food-row .voyage-scheduled-status').textContent(),'已安排到行程 1 次');
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.VoyageUI.current())),before);
+  console.log(name+': readable 5/10/15/60-minute events, four overlap lanes, status beside title, food count, unchanged payload PASS');
+ }finally{await browser.close()}
+}
