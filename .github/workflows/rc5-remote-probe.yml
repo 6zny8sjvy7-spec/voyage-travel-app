@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   probe:
-    if: github.event_name == 'workflow_dispatch'
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify activated bookmark-3')"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,7 +35,7 @@ jobs:
               raise SystemExit('FAIL: QA secret unavailable')
           base = 'https://api.cloudflare.com/client/v4'
           db = '99366358-c715-4ebb-bd0a-361367fc685b'
-          version = 'c2aa8c32-aa03-41c5-bceb-19393ab3ccc4'
+          version = '956ff1a9-a1fd-4e2c-a645-816ca406713e'
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, *args, **kwargs):
                   return None
@@ -105,7 +105,7 @@ jobs:
           PY
 
   business-auth-negative:
-    if: github.event_name == 'workflow_dispatch'
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify activated bookmark-3')"
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -149,7 +149,7 @@ jobs:
           PY
 
   business-positive-public-samples:
-    if: github.event_name == 'workflow_dispatch' && false
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify activated bookmark-3')"
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -243,7 +243,7 @@ jobs:
           PY
 
   persistence-and-capacity:
-    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: audit candidate persistence')"
+    if: "github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'QA: audit candidate persistence') || startsWith(github.event.head_commit.message, 'QA: verify activated bookmark-3'))"
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
