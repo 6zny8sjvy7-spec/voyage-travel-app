@@ -144,7 +144,7 @@ jobs:
             assert.match(await p.locator('#v1DialogWarning').innerText(),/有效的緯度/);
             await p.locator('#vIdeaCoordinates').fill('13.751234567, 100.521234567');await save(p);
             await show(p,'ideas');await checkPin(p,item.id,[100.521234567,13.751234567]);
-            p.once('dialog',d=>d.accept());await card(p,'Manual QA').getByRole('button',{name:'刪除收藏',exact:true}).click();
+            await card(p,'Manual QA').getByRole('button',{name:'刪除收藏',exact:true}).click();
             await p.waitForFunction(id=>!VoyageUI.current().ideaPlaces.some(i=>i.id===id),item.id);await show(p,'ideas');assert.equal(await marker(p,item.id).count(),0);
             return {exact:true,peer:true,invalidRejected:true,deleted:true};
            });
