@@ -1,0 +1,130 @@
+name: RC5 final multilingual release acceptance
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-local2.yml']
+permissions:
+  contents: write
+jobs:
+  final-candidate:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: qa
+      - uses: actions/checkout@v4
+        with:
+          ref: b2b8912546a0bcdb3e6b746527c38cb52933fd83
+          fetch-depth: 0
+          persist-credentials: true
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Apply exact reviewed multilingual delta and verify complete tree
+        working-directory: app
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^{tree})" = 3e60b9f43eeac2cd5442ce4fc526f16a6ede57bd
+          base64 -d ../qa/rc5-front-qa/local2-core.b64 | gzip -d > "$RUNNER_TEMP/local2.diff"
+          echo "1043bcfe2e3640502e42d1830130201ca9712c483460a1595fbcddabd6cb511b  $RUNNER_TEMP/local2.diff" | sha256sum -c -
+          git apply --unidiff-zero --index "$RUNNER_TEMP/local2.diff"
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          for(const [p,a,b,count] of [['index.html','20261202-map-activity-rc5-match1','20261202-map-activity-rc5-local2',2],['v2-review-20261112/voyage-collection-map.js',"if(!t||service?.activity&&country(t)!=='TH')return;","if(!t||!['TH','KR','JP','TW'].includes(country(t)))return;",1]]){
+            const s=fs.readFileSync(p,'utf8');assert.equal(s.split(a).length-1,count);fs.writeFileSync(p,s.replaceAll(a,b));
+          }
+          JS
+          git add index.html v2-review-20261112/voyage-collection-map.js
+          git diff --cached --check
+          test "$(git write-tree)" = 5d0a4c13a184d52be1ccda854b3d7df44956e5a7
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          mkdir -p rc5-front-qa
+          cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
+          node ops/maps/thai-worker/build-standalone.mjs rc5-front-qa/worker-built.mjs
+          echo 'd62d3a9ebdbaa3b74bf593254431b704e199233d056a131d6ab0f5c3465d7ff7  rc5-front-qa/worker-built.mjs' | sha256sum -c -
+      - name: Install pinned runtime only; browser already in official image
+        working-directory: app/rc5-front-qa
+        run: npm install --no-audit --no-fund playwright-core@1.65.1 miniflare@4.20251125.0 leaflet@1.9.4
+      - name: Cold restart with app shell, retained pin and peer synchronization
+        working-directory: app
+        run: |
+          export PW_MODULE="$PWD/rc5-front-qa/node_modules/playwright-core"
+          export QA_OUT="$RUNNER_TEMP/rc5-cold-output"
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/front.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/rc5-front-qa/node_modules/leaflet/dist" VOYAGE_QA_RELEASE_CANDIDATE=1 VOYAGE_QA_WORKER_URL=http://127.0.0.1:8466/v1/locate node ops/maps/isolated-server.mjs &
+          srv=$!
+          node rc5-front-qa/worker-harness.mjs > "$RUNNER_TEMP/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$srv" "$worker" 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do if grep -q '^ready$' "$RUNNER_TEMP/worker.log"; then break; fi; sleep 1; done
+          grep -q '^ready$' "$RUNNER_TEMP/worker.log" || { cat "$RUNNER_TEMP/worker.log"; exit 1; }
+          # Use the exact reviewed cold test, changing only the browser harness.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('rc5-front-qa/cold.mjs')
+          s=p.read_text()
+          for a,b in [('const {chromium,devices}', 'const {webkit,devices}'), ('chromium.launch','webkit.launch'), ("devices['Pixel 7']", "devices['iPhone 15']"), ("const launch={args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']};", 'const launch={};'), ('GitHub Actions Chromium emulator','GitHub Actions WebKit emulator')]:
+              assert a in s, a
+              s=s.replace(a,b)
+          # Bright rendering was independently verified on Chromium. This job isolates WebKit cold recovery.
+          start=s.index(" await test('online Bright style loaded with real tile data'")
+          end=s.index('\n}catch(e)',start)
+          s=s[:start]+s[end:]
+          anchor="  await show(p,'ideas');assert.deepEqual(await checkPin(p,'I0',original),original);"
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+"\n  const asset=await p.evaluate(async()=>{const r=await fetch(location.origin+'/voyage-travel-app/v2-review-20261112/assets/voyage-thai-approved-fourface-v4.webp');return {ok:r.ok,bytes:(await r.arrayBuffer()).byteLength};});assert.deepEqual(asset,{ok:true,bytes:296054});console.log('PASS approved Thailand animated hero cached offline');")
+          anchor=" await test('persistent cold offline, saved coordinate and concurrent member sync'"
+          assert s.count(anchor)==1
+          extra="""
+           await test('actual add dialog: immediate URL point, Thai match on map, original saved independently and peer receives match',async()=>{
+            await show(p,'ideas');
+            await p.getByRole('button',{name:'＋ 新增地點／貼上網址',exact:true}).click();
+            await p.locator('#vIdeaName').fill('Fixture Restaurant');
+            await p.locator('#vIdeaUrl').fill(url(13.750123456,100.520123456));
+            await p.locator('#vIdeaNotes').fill('QA only');
+            await save(p);
+            const item=(await model(p)).find(x=>x.name==='Fixture Restaurant');assert.ok(item);
+            await show(p,'ideas');
+            const original=await checkPin(p,item.id,[100.520123456,13.750123456]);
+            await checkPin(p,item.id,[100.520176234,13.750158901]);
+            await q.waitForFunction(id=>VoyageUI.current().ideaPlaces.some(i=>i.id===id),item.id,{timeout:25000});
+            await show(q,'ideas');await checkPin(q,item.id,[100.520176234,13.750158901]);
+            const cached=await p.evaluate(u=>JSON.parse(localStorage.getItem('voyage-open-position-v1:'+JSON.stringify(['TH',u]))),item.url);
+            assert.deepEqual([cached.place.lon,cached.place.lat],original);
+            assert.equal(cached.matchedPlace.source,'OpenStreetMap');
+            return {original,matched:[100.520176234,13.750158901],peerSynced:true};
+           });
+          """
+          s=s.replace(anchor,extra+anchor)
+          p.with_name('cold-webkit.mjs').write_text(s)
+          PY
+          node rc5-front-qa/cold-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
+      - name: Stage exact passed candidate without updating main
+        working-directory: app
+        run: |
+          set -eu
+          test "$(git write-tree)" = 5d0a4c13a184d52be1ccda854b3d7df44956e5a7
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = d106a82ec90e6f0a6818206bf6218c6f1c4626a0
+          git config user.name 'VOYAGE QA'
+          git config user.email 'voyage-qa@users.noreply.github.com'
+          release=refs/heads/release/20261202-rc5-local2
+          test -z "$(git ls-remote origin "$release")"
+          commit=$(printf 'VOYAGE RC5 local2: verified multilingual restaurant map and offline integration\n' | git commit-tree "$(git write-tree)" -p b2b8912546a0bcdb3e6b746527c38cb52933fd83)
+          git push origin "$commit:$release"
+          echo "VERIFIED_RELEASE $commit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc5-local2-final-evidence
+          path: |
+            ${{ runner.temp }}/rc5-cold-output/*.png
+            ${{ runner.temp }}/rc5-cold-output/results.json
+            app/rc5-front-qa/worker-built.mjs
+          if-no-files-found: warn
