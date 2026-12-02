@@ -1,0 +1,142 @@
+.voyage-collection-map {
+  min-width:0;
+  width:100%;
+  color:var(--ink,#203556);
+  font-family:system-ui,-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans CJK TC",
+    "Microsoft JhengHei","Noto Sans Thai",sans-serif;
+}
+.voyage-collection-map button { font-family:inherit; }
+.voyage-map-toolbar {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  overflow-x:auto;
+  margin-bottom:9px;
+  padding:2px;
+}
+.voyage-map-toolbar button.secondary {
+  flex:1 0 auto;
+  padding:6px clamp(5px,1.1vw,12px);
+  min-height:40px;
+  white-space:nowrap;
+  font-size:12px;
+  border:1px solid #dee6f3;
+  background:#f4f7fc;
+  color:#314968;
+  border-radius:9px;
+}
+.voyage-map-toolbar button[aria-pressed=true] {
+  background:#345789;
+  border-color:#345789;
+  color:#fff;
+}
+.voyage-map-toolbar button:first-child {
+  font-weight:700;
+  color:#214f81;
+}
+.voyage-map-canvas {
+  position:relative;
+  width:100%;
+  height:clamp(300px,52dvh,410px);
+  border:1px solid #dfe7ee;
+  border-radius:15px;
+  overflow:hidden;
+  background:#eaf0f5;
+}
+.voyage-map-status { margin:9px 0 3px; line-height:1.45; }
+.voyage-map-attribution { color:var(--muted,#4a5b73); font-size:11px; }
+.voyage-map-attribution small { display:flex; gap:5px 12px; flex-wrap:wrap; padding-top:4px; }
+.voyage-map-canvas .maplibregl-ctrl-attrib { font-size:10px; line-height:16px; }
+.voyage-collection-map [hidden], .v3-food-row[hidden], .ideas-card[hidden], .v3-schedule-event[hidden] {
+  display:none !important;
+}
+.voyage-collection-map .voyage-location-detail {
+  margin-top:10px;
+  padding:12px;
+  overflow-wrap:anywhere;
+  border:1px solid #dce6f4;
+  border-radius:12px;
+  background:#f5f8fd;
+  color:#213650;
+}
+.voyage-location-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+.voyage-location-heading h4 { font-size:17px; }
+.voyage-location-heading button { flex-shrink:0; }
+.voyage-location-detail h4, .voyage-location-detail p { margin:4px 0; }
+.voyage-location-summary { font-weight:650; color:#3c5b83; }
+.voyage-location-detail a { display:inline-block; margin:5px 0; color:#215798; }
+.voyage-location-detail details { margin:5px 0; }
+.voyage-location-source { display:block; margin-top:7px; color:#526581; }
+.voyage-location-notes, .voyage-food-notes { white-space:pre-wrap; overflow-wrap:anywhere; }
+.voyage-location-choices { margin-top:10px; }
+.voyage-map-canvas .voyage-location-pin {
+  --pin:#4b6c95;
+  width:34px;
+  height:34px;
+  padding:0 0 5px;
+  display:grid;
+  place-items:center;
+  color:white;
+  font-size:13px;
+  font-weight:750;
+  background:none;
+  border:0;
+  border-radius:0;
+  isolation:isolate;
+  filter:drop-shadow(0 2px 2px #152c5375);
+}
+.voyage-map-canvas .voyage-location-pin[data-category=food] { --pin:#9b5348; }
+.voyage-map-canvas .voyage-location-pin[data-category=shopping] { --pin:#6b5789; }
+.voyage-map-canvas .voyage-location-pin[data-category=group] { --pin:#264b75; }
+.voyage-map-canvas .voyage-location-pin::before {
+  content:"";
+  position:absolute;
+  z-index:-1;
+  inset:1px 3px 5px;
+  background:var(--pin);
+  border:2px solid white;
+  border-radius:50% 50% 50% 4px;
+  transform:rotate(-45deg);
+}
+.voyage-map-canvas .voyage-location-pin[aria-pressed=true] { z-index:2; filter:drop-shadow(0 0 3px #13376e); --pin:#173e73; }
+.voyage-location-pin svg {
+  width:15px;
+  height:15px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.35;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.voyage-map-canvas .voyage-location-here {
+  width:16px;
+  height:16px;
+  border:2px solid #fff;
+  border-radius:50%;
+  background:#1679bd;
+  box-shadow:0 0 0 6px #348dd640;
+  pointer-events:none;
+}
+.voyage-map-canvas .voyage-location-here::before { content:none; }
+.voyage-location-leaflet { background:none; border:none; }
+#v1Content .voyage-location-badge,.voyage-location-badge { display:inline-flex;justify-self:start;align-self:start;width:fit-content;max-width:100%;margin:0;padding:2px 0;border:0;background:none;box-shadow:none;color:var(--muted,#526581);font-size:11px;line-height:1.35;white-space:normal;text-align:left;cursor:pointer; }
+#v1Content .voyage-location-badge[data-tone=success],.voyage-location-badge[data-tone=success]{color:#28704a}
+#v1Content .voyage-location-badge[data-tone=warning],.voyage-location-badge[data-tone=warning]{color:#9a5828}
+.voyage-location-reason{font-size:11px;color:var(--muted,#526581);line-height:1.4;overflow-wrap:anywhere}
+.voyage-location-reason[hidden]{display:none!important}
+.voyage-location-badge:focus-visible, .voyage-location-pin:focus-visible,
+.voyage-map-toolbar button:focus-visible { outline:2px solid #132e5b; outline-offset:2px; }
+.voyage-location-address-line {
+  display:grid;
+  gap:3px;
+  margin:5px 0;
+  min-width:0;
+  overflow-wrap:anywhere;
+  font-size:13px;
+  color:var(--muted,#4a5b73);
+}
+.voyage-food-notes { margin:7px 0; }
+.voyage-location-address { text-decoration:underline; text-underline-offset:2px; }
+@media(max-width:430px) {
+  .voyage-map-canvas { height:clamp(285px,43dvh,360px); }
+}

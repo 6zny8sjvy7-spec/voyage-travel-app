@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {destination} from './map-url.mjs';
+import worker from './thai-worker/worker.mjs';
+import {qaD1} from './qa-d1.mjs';
+const sample='https://www.google.com/maps/search/?api=1&query=18.7754646%2C98.9831461';
+const share='https://share.google/fixture123';
+const short='https://maps.app.goo.gl/fixture123';
+const redirect=location=>new Response(null,{status:302,headers:{location}});
+test('share.google follows ordinary allowlisted redirects to destination',async()=>{let hits=0;const r=await destination(share,async u=>{hits++;return redirect(hits===1?short:sample)});assert.equal(r.url.href,sample);assert.equal(hits,2);});
+test('share.google external article remains a non-map link without fetching it',async()=>{let hits=0;const r=await destination(share,async()=>{hits++;return redirect('https://example.com/article')});assert.equal(hits,1);assert.equal(r.result.status,'non-map');assert.equal(r.result.reason,'external-share');});
+test('share.google redirect failure preserves distinct reason',async()=>{const r=await destination(share,async()=>new Response(null,{status:200}));assert.equal(r.result.reason,'share-destination-unconfirmed');});
+test('authenticated fresh POST resolves before any Cron, with exact destination and no metadata dependency',async t=>{const {sqlite,db}=qaD1();t.after(()=>sqlite.close());t.mock.method(globalThis,'fetch',async()=>{throw Error('metadata offline')});const env={APP_ORIGIN:'https://qa.invalid',LOCATIONS:db,AUTH:{fetch:async()=>Response.json({id:'qa-user'})}};const tasks=[];const now=performance.now();const response=await worker.fetch(new Request('https://worker.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({url:sample,name:'QA public coordinate',country:'TH'})}),env,{waitUntil:p=>tasks.push(p)});const r=await response.json();assert.equal(response.status,200);assert.equal(r.status,'located');assert.deepEqual([r.place.lat,r.place.lon],[18.7754646,98.9831461]);assert.ok(performance.now()-now<8000);assert.equal(sqlite.prepare('SELECT attempts FROM location_queue').get().attempts,1);await Promise.allSettled(tasks);});

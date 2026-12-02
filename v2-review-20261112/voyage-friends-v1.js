@@ -138,10 +138,55 @@ async function join(name,password=""){
  tripProfiles=await rpc("voyage_trip_password_profiles",{});const actual=tripProfiles[id]||baseMember();state[id].name=actual;keep();active=trips.indexOf(t);day=0;localStorage.setItem("voyage-v02-active-id",String(t.id));withName(t);save();invite="";sessionStorage.removeItem("voyage-friends-invite");history.replaceState(null,"",location.pathname+location.search);redraw();uiStatus("已加入旅行，正在同步");toast("已加入旅行："+actual);try{setTab("trips")}catch{}}
 
 let activityHistory=[],activityHistoryMore=true,activityHistoryBusy=false,activityHistoryError="";
-let activityLastFull=0;
+let activityLastFull=0,activityUnreadCount=null,activityUnreadBasis=0;
 let releaseInfo=null,activityRows=[],activityReady=false,activitySeen=0,activityUser="",activityPanel=null,activityBell=null,activityToast=null,activityTimer=null;
-function activityReadKey(){return "voyage-activity-read-"+identityId()}
-function activityRead(){return Number(localStorage.getItem(activityReadKey())||0)}
+// Only notification metadata is written. Keep the old read key for backwards compatibility.
+const activityWatermarks=new Map();
+function activityReadKey(uid=identityId()){return "voyage-activity-read-"+uid}
+function activitySeenKey(uid=identityId()){return "voyage-activity-seen-"+uid}
+function activityCursor(v){const n=Number(v);return Number.isSafeInteger(n)&&n>=0?n:0}
+function activityStored(key){let disk=0;try{disk=activityCursor(localStorage.getItem(key))}catch{}return Math.max(disk,activityWatermarks.get(key)||0)}
+function activityAdvance(key,id){const n=Math.max(activityStored(key),activityCursor(id));activityWatermarks.set(key,n);try{localStorage.setItem(key,String(n))}catch{console.warn("VOYAGE notification cursor storage unavailable")}return n}
+function activityRead(){const uid=auth?.voyageIdentity?.id;if(!uid)return 0;return activityStored(activityReadKey(uid))}
+function activityRestore(uid){
+ // Migrate the legacy auth-user key only for the current verified identity.
+ const legacy=auth?.user?.id;
+ if(legacy&&legacy!==uid){activityAdvance(activityReadKey(uid),activityStored(activityReadKey(legacy)));activityAdvance(activitySeenKey(uid),activityStored(activitySeenKey(legacy)))}
+ return activityAdvance(activitySeenKey(uid),activityRead());
+}
+const activityEndpoint=window.VoyageLocation?.activity;
+async function activityCloud(uid,claim=0){
+ if(!activityEndpoint)return null;
+ try{
+  const access=await token();
+  const r=await fetch(activityEndpoint,{method:"POST",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},
+   body:JSON.stringify({read:activityStored(activityReadKey(uid)),seen:activityStored(activitySeenKey(uid)),claim}),
+   signal:AbortSignal.timeout(4500)});
+  if(!r.ok)return null;
+  const result=await r.json();
+  if(uid!==activityUser||uid!==auth?.voyageIdentity?.id)return null;
+  activityAdvance(activityReadKey(uid),result.read);
+  activitySeen=activityAdvance(activitySeenKey(uid),result.seen);
+  if(activityToast&&activityRows.every(x=>activityCursor(x.id)<=activityRead()))activityToast.hidden=true;
+  renderActivity();
+  return result;
+ }catch{return null}
+}
+async function refreshActivityUnread(uid,access){
+ const after=activityRead();
+ activityUnreadCount=null;
+ activityUnreadBasis=after;
+ if(activityRows.length!==60||activityRows.some(x=>activityCursor(x.id)<=after)||typeof fetch!=="function")return;
+ try{
+  const r=await fetch(URL_BASE+"/rest/v1/voyage_activity?select=id&actor_id=neq."+encodeURIComponent(uid)+"&id=gt."+after,
+   {method:"HEAD",headers:{apikey:KEY,Authorization:"Bearer "+access,Prefer:"count=exact"},signal:AbortSignal.timeout(4500)});
+  const total=Number(r.headers.get("content-range")?.split("/").at(-1));
+  if(r.ok&&Number.isSafeInteger(total)&&total>=60&&uid===activityUser&&after===activityRead()){
+   activityUnreadBasis=after;
+   activityUnreadCount=total;
+  }
+ }catch{}
+}
 function activityNode(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n}
 function activityUI(){
  if(activityBell)return;
@@ -161,15 +206,23 @@ function activityUI(){
  const toggle=()=>{activityPanel.hidden=!activityPanel.hidden;activityBell.setAttribute("aria-expanded",String(!activityPanel.hidden));if(!activityPanel.hidden){activityToast.hidden=true;markActivityRead()}renderActivity()};
  activityBell.addEventListener("click",toggle);activityToast.addEventListener("click",()=>{activityPanel.hidden=false;activityBell.setAttribute("aria-expanded","true");activityToast.hidden=true;markActivityRead();renderActivity()});document.body.append(activityBell,activityPanel,activityToast);
 }
-function markActivityRead(){if(activityRows.length)localStorage.setItem(activityReadKey(),String(Math.max(activityRead(),...activityRows.map(x=>Number(x.id)))))}
+function markActivityRead(){
+ const uid=auth?.voyageIdentity?.id;if(!uid||uid!==activityUser||!activityRows.length)return;
+ const high=Math.max(...activityRows.map(x=>activityCursor(x.id)));
+ activityAdvance(activityReadKey(uid),high);activitySeen=activityAdvance(activitySeenKey(uid),Math.max(activitySeen,high));
+ void activityCloud(uid);
+}
 function activityCombined(latest,history){return [...new Map([...history,...latest].map(x=>[String(x.id),x])).values()].sort((a,b)=>Number(b.id)-Number(a.id))}
 async function loadOlderActivity(){if(!auth||activityHistoryBusy||!activityHistoryMore)return;const uid=identityId(),rows=activityCombined(activityRows,activityHistory),oldest=rows[rows.length-1]?.id;if(!oldest)return;activityHistoryBusy=true;activityHistoryError="";renderActivity();try{const older=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+"&id=lt."+encodeURIComponent(oldest)+"&order=id.desc&limit=60",null,await token(),"GET");if(uid!==identityId()||uid!==activityUser)return;activityHistory=activityCombined(activityHistory,older);activityHistoryMore=older.length===60;}catch(e){activityHistoryError="暫時無法載入更早通知，請再試一次。"}finally{activityHistoryBusy=false;renderActivity()}}
 function renderActivity(){
- if(!activityBell)return;const unread=activityRows.filter(x=>Number(x.id)>activityRead()).length;
- activityBell.replaceChildren(activityNode("span","","🔔 通知"));if(unread||releaseInfo)activityBell.append(activityNode("span","va-count",String(unread+(releaseInfo?1:0))));
+ if(!activityBell)return;const after=activityRead(),visibleUnread=activityRows.filter(x=>Number(x.id)>after).length;
+ const unread=activityUnreadBasis===after&&activityUnreadCount!==null?activityUnreadCount:visibleUnread;
+ activityBell.replaceChildren(activityNode("span","","🔔 通知"));
+ if(unread)activityBell.append(activityNode("span","va-count",visibleUnread===60&&activityUnreadCount===null?"60+":String(unread)));
+ if(releaseInfo)activityBell.append(activityNode("span",""," · 更新"));
  if(activityPanel.hidden)return;
  const previousScroll=activityPanel.scrollTop;
- const head=activityNode("div","va-head"),close=activityNode("button","secondary","關閉");close.type="button";close.onclick=()=>{activityPanel.hidden=true;activityBell.setAttribute("aria-expanded","false")};head.append(activityNode("strong","","旅行更新通知"),close);activityPanel.replaceChildren(head);
+ const head=activityNode("div","va-head"),close=activityNode("button","secondary","關閉");close.type="button";close.onclick=()=>{activityPanel.hidden=true;activityBell.setAttribute("aria-expanded","false")};head.append(activityNode("strong","","旅行更新通知"),close);activityPanel.replaceChildren(head);if(activityRows.length&&!unread)activityPanel.append(activityNode("p","va-meta","目前沒有未讀通知 · 以下為歷史紀錄"));
  if(releaseInfo){const release=activityNode("div","va-row");release.append(activityNode("strong","","VOYAGE 網站功能更新"),activityNode("div","va-meta",releaseInfo.summary||"有新的網站功能版本。"),activityNode("div","va-meta","旅行資料會保留。請完成目前編輯後再更新。"));const update=activityNode("button","secondary","更新網站");update.onclick=applyRelease;release.append(update);activityPanel.append(release)}if(!activityRows.length&&!releaseInfo)activityPanel.append(activityNode("p","va-meta","目前沒有新通知"));
  for(const x of activityCombined(activityRows,activityHistory)){const item=activityNode("div","va-row");item.append(activityNode("strong","",x.actor_name+" "+x.detail),activityNode("div","va-meta",x.trip_name+" · "+new Date(x.created_at).toLocaleString("zh-TW")));activityPanel.append(item)}
  if(activityHistoryError)activityPanel.append(activityNode("p","va-meta",activityHistoryError));
@@ -179,20 +232,42 @@ function renderActivity(){
 async function pollActivity(){
  if(!auth||document.hidden)return;
  try{
- const uid=identityId();if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRead();activityRows=[];activityHistory=[];activityHistoryMore=true;activityHistoryBusy=false;activityHistoryError="";activityLastFull=0}
+ const uid=auth?.voyageIdentity?.id;if(!uid)return;if(uid!==activityUser){activityUser=uid;activityReady=false;activitySeen=activityRestore(uid);activityRows=[];activityHistory=[];activityHistoryMore=true;activityHistoryBusy=false;activityHistoryError="";activityLastFull=0;activityUnreadCount=null;activityUnreadBasis=0}
  const full=!activityReady||Date.now()-activityLastFull>=60000;
  const cursor=activityRows.length?Math.max(...activityRows.map(x=>Number(x.id))):0;
  const filter=full?"&order=id.desc&limit=60":"&id=gt."+encodeURIComponent(cursor)+"&order=id.asc&limit=60";
- const incoming=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+filter,null,await token(),"GET");
- if(uid!==identityId()||uid!==activityUser)return;
+ const access=await token();
+ await activityCloud(uid);
+ const incoming=await request("/rest/v1/voyage_activity?select=id,actor_name,trip_name,kind,detail,created_at&actor_id=neq."+encodeURIComponent(uid)+filter,null,access,"GET");
+ if(uid!==auth?.voyageIdentity?.id||uid!==activityUser)return;
  if(full)activityLastFull=Date.now();
  if(!full&&!incoming.length)return;
  const rows=full?incoming:activityCombined(incoming,activityRows).slice(0,60);
- activityUI();const fresh=rows.filter(x=>Number(x.id)>activitySeen);if(activityHistory.length||!activityHistoryMore)activityHistory=activityCombined(activityRows,activityHistory);activityRows=rows;
- if(fresh.length){activitySeen=Math.max(activitySeen,...fresh.map(x=>Number(x.id)));if(activityPanel.hidden){activityToast.textContent=fresh[0].actor_name+" "+fresh[0].detail+(fresh.length>1?" · 另有 "+(fresh.length-1)+" 則更新":"");activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>{activityToast.hidden=true},6500)}}
- activityReady=true;if(!activityPanel.hidden)markActivityRead();renderActivity();
+ activityUI();activitySeen=Math.max(activitySeen,activityStored(activitySeenKey(uid)),activityRead());const fresh=rows.filter(x=>activityCursor(x.id)>activitySeen);if(activityHistory.length||!activityHistoryMore)activityHistory=activityCombined(activityRows,activityHistory);activityRows=rows;
+ if(fresh.length){
+  const high=Math.max(...fresh.map(x=>activityCursor(x.id)));
+  const publication=await activityCloud(uid,high);
+  if(uid!==activityUser||uid!==auth?.voyageIdentity?.id)return;
+  const show=publication?publication.claimed&&high>activityRead():high>activitySeen;
+  activitySeen=activityAdvance(activitySeenKey(uid),high);
+  if(show&&activityPanel.hidden){
+   activityToast.textContent=fresh[0].actor_name+" "+fresh[0].detail+(fresh.length>1?" · 另有 "+(fresh.length-1)+" 則更新":"");
+   activityToast.hidden=false;clearTimeout(activityTimer);activityTimer=setTimeout(()=>{activityToast.hidden=true},6500);
+  }
+ }
+ activityReady=true;if(!activityPanel.hidden)markActivityRead();
+ await refreshActivityUnread(uid,access);
+ renderActivity();
  }catch(e){console.warn("VOYAGE activity",e.message)}
 }
+
+window.addEventListener("storage",event=>{
+ const uid=auth?.voyageIdentity?.id;if(!uid||uid!==activityUser)return;
+ if(event.key!==activityReadKey(uid)&&event.key!==activitySeenKey(uid))return;
+ activitySeen=Math.max(activitySeen,activityStored(activitySeenKey(uid)),activityRead());
+ if(activityToast&&activityRows.length&&activityRows.every(x=>activityCursor(x.id)<=activityRead()))activityToast.hidden=true;
+ renderActivity();
+});
 
 let pairCode="",pairUntil=0,pairPending=null;
 const passwordStatus={};let recoveryPending=null;
@@ -329,6 +404,7 @@ pages.collab=box=>{
  if(t.cloudId&&conflictArchiveKeys(t).length)panel.append(button("下載此旅行的歷史衝突備份",()=>exportConflictArchives(t),"secondary"));
  if(conflictFor(t))panel.append(E("p",{class:"v1-warning",text:"這趟旅行有同步衝突；本機修改已保留，其他旅行可繼續同步。請勿清除網站資料。"}),button("重新嘗試安全合併",()=>action(async()=>{markConflict(t,false);uiStatus("重新核對雲端版本；仍有衝突會再次暫停。")}),"secondary"),button("匯出本機旅行備份",()=>U.backup(),"secondary"),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機尚未同步的修改不會送出。將先保存當下的完整本機備份，再載入雲端版本。確定繼續？"))return;const row=await getRow(t.cloudId);archiveBeforeCloud(t,row);replace(t,row);markConflict(t,false);uiStatus("已保存本機衝突備份並讀取雲端版本")})));
 };
+window.VoyageLocationToken=()=>auth?token():null;
 window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
 function compactNames(prefix,names,total){const wrap=E("div",{class:"v1-sub"});const shown=names.length>2?names.slice(0,2).join("、")+" 等 "+names.length+" 人":names.join("、");wrap.append(E("span",{text:prefix+(shown||"尚無")+(total?" · "+names.length+"/"+total+" 人":"")}));if(names.length>2){const d=E("details");d.append(E("summary",{text:"查看全部姓名"}),E("div",{text:names.join("、")}));wrap.append(d)}return wrap}
 const foods=pages.foods;if(foods)pages.foods=box=>{foods(box);const t=current(),who=member();if(!t.cloudId||!who)return;[...box.querySelectorAll(".v3-food-row")].forEach((row,i)=>{const x=t.foodWishlist[i],main=row.querySelector(".v1-item-main");if(!x||!main)return;const by=x.visitedBy||{},names=Object.keys(by).filter(k=>by[k]);const b=[...row.querySelectorAll("button")].find(n=>/已吃過|標記未吃/.test(n.textContent));if(!b)return;const title=main.querySelector("strong");if(title)title.textContent=(by[who]?"✓ ":"")+x.name;b.textContent=by[who]?"取消我的已吃過":"✓ 我已吃過";main.append(compactNames("已吃過：",names,(t.people||[]).length));if(x.visited&&!names.length)main.append(E("div",{class:"v1-sub",text:"舊完成紀錄（未記姓名）"}));b.onclick=()=>{x.visitedBy=x.visitedBy||{};x.visitedBy[who]=!x.visitedBy[who];save();U.renderMore();sync()}})};

@@ -1,0 +1,782 @@
+(() => {
+  'use strict';
+  const service=window.VoyageLocation;
+  const endpoint=service?.endpoint;
+  const U = window.VoyageUI;
+  if(!U)return;
+  async function resolverHeaders(){
+    const headers={'Content-Type':'application/json'};
+    if(service?.activity){
+      const token=await window.VoyageLocationToken?.();
+      if(token)headers.Authorization='Bearer '+token;
+    }
+    return headers;
+  }
+
+  const origin = document.baseURI;
+  const styleUrl=new URL('voyage-collection-map.css',origin);
+  const version=document.querySelector('meta[name="voyage-release"]')?.content;
+  if(version)styleUrl.searchParams.set('v',version);
+  const style = Object.assign(document.createElement('link'), {rel:'stylesheet',href:styleUrl.href});
+  document.head.append(style);
+  const labels = {loading:'定位中…', pending:'網址待確認', 'non-map':'分享連結 · 未釘選', unknown:'網址待確認', missing:'未提供地圖網址'};
+  const reasonLabels={
+    'shared-list-not-single-place':'這是地圖清單，請改貼單一地點',
+    'no-explicit-destination-coordinate':'尚未取得目的地座標',
+    'location-service-unconfigured':'定位服務尚未配置；原始收藏連結仍可開啟',
+    'background-check':'定位服務正持續查證目的地',
+    'google-coordinate-license-unverified':'已確認目的地座標，第三方底圖使用授權待確認',
+    'invalid-url':'網址解析失敗，請確認 Google Maps 連結',
+    'unexpected-redirect':'網址轉址失敗，請確認 Google Maps 連結',
+    'unsafe-redirect':'網址轉址失敗，請確認 Google Maps 連結',
+    'redirect-limit':'網址無法完成轉址，請確認 Google Maps 連結',
+    'share-destination-unconfirmed':'無法確認分享網址目的地',
+    'authentication-required':'定位服務需要有效登入',
+    'rate-limited':'定位服務暫時達到用量限制',
+    'no-redirect':'短網址無法開啟，可更換 Google Maps 網址',
+    'destination-coordinate-unverified':'尚缺同一地點的座標證據',
+    'same-identity-coordinates-conflict':'同一地點的座標來源有差異',
+    'identity-conflict':'公開資料的同一識別碼有多組位置',
+    'identity-not-indexed':'公開資料尚未收錄此地點識別碼',
+    'identity-no-coordinate':'已確認地點身分，公開資料尚無座標',
+    'unsupported-identifier':'此類地點識別碼尚未取得可靠座標',
+    'provider-unavailable':'定位來源暫時無法連線',
+    'verification':'Google 要求驗證，請確認或更換 Google Maps 連結',
+    network:'暫時無網路或定位服務無法連線'
+  };
+  function statusLabel(value){
+    if(value.place)return '已定位';
+    if(['network','provider-unavailable','rate-limited','authentication-required'].includes(value.reason))return '待重新定位';
+    if(value.reason==='google-coordinate-license-unverified'||value.reason==='location-service-unconfigured')return '定位服務待確認';
+    if(value.reason==='background-check'||value.status==='loading')return '定位中…';
+    if(value.reason==='destination-coordinate-unverified'||value.reason==='no-explicit-destination-coordinate')return '尚未取得座標';
+    return labels[value.status]||'待定位';
+  }
+  function statusDetail(value){
+    return ['pending','unknown'].includes(value.status)?reasonLabels[value.reason]||reasonLabels[value.identityLookup]||'尚未取得目的地座標':'';
+  }
+  const countryNames = {泰國:'TH',韓國:'KR',日本:'JP',台灣:'TW',臺灣:'TW',Thailand:'TH',Japan:'JP',Korea:'KR',Taiwan:'TW'};
+  const results = new Map();
+  const queue = [];
+  const itemRequests = new Map();
+  const panels = new Set();
+  const scannedTrips = new WeakSet();
+  let active = 0;
+  let mapAssets;
+  const link = item => item.sourceCollection ? (item.mapUrl || item.url || '') : (typeof item.url === 'string' ? item.url : item.mapUrl || '');
+  const country = trip => String(trip.countryCode || countryNames[trip.country] || '').toUpperCase();
+  const positionKey = (trip,item) => JSON.stringify([country(trip),link(item)]);
+  const requestKey = (trip,item) => JSON.stringify([country(trip),link(item),String(item.name||'').trim(),String(item.address||'').trim()]);
+  const storageKey=key=>'voyage-open-position-v1:'+key;
+  function savable(value){
+    if(value?.status!=='located'||value.previewOnly||value.place?.previewOnly)return false;
+    const p=value.place;
+    if(!p||!Number.isFinite(p.lat)||Math.abs(p.lat)>90||!Number.isFinite(p.lon)||Math.abs(p.lon)>180)return false;
+    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin);
+    const policy={
+      Wikidata:['CC0-1.0'],OpenStreetMap:['ODbL-1.0'],'Taiwan Government Open Data':['TW-OGL-1.0'],
+      'Overture Places':['CC0-1.0','CDLA-Permissive-2.0','ODbL-1.0','Apache-2.0','MIT']
+    };
+    const licenses=Object.hasOwn(policy,p.source)?policy[p.source]:[];
+    return Array.isArray(p.licenses)&&p.licenses.length>0&&p.licenses.every(row=>Array.isArray(row)&&licenses.includes(row[1]));
+  }
+  function storedResult(key){
+    try{
+      const value=JSON.parse(localStorage.getItem(storageKey(key)));
+      if(savable(value))return value;
+    }catch{}
+    return null;
+  }
+  const make = (tag,text) => Object.assign(document.createElement(tag),{textContent:text||''});
+  function button(text,fn) {
+    const b = make('button',text);
+    b.type = 'button';
+    b.className = 'secondary';
+    b.onclick = fn;
+    return b;
+  }
+  const asset = () => mapAssets ||= new Promise((resolve,reject) => {
+    if (window.maplibregl) return resolve(window.maplibregl);
+    const css = Object.assign(document.createElement('link'),{rel:'stylesheet',href:new URL('maplibre-gl.css',origin).href});
+    const script = Object.assign(document.createElement('script'),{src:new URL('maplibre-gl.js',origin).href});
+    script.onload = () => resolve(window.maplibregl);
+    script.onerror = error=>{mapAssets=undefined;script.remove();css.remove();reject(error);};
+    document.head.append(css,script);
+  });
+  function localLinkStatus(raw){
+    if(!raw)return {status:'missing'};
+    let u;try{u=new URL(raw);}catch{return {status:'unknown',reason:'invalid-url'};}
+    if(u.protocol!=='https:'||u.username||u.password||u.port)return {status:'unknown',reason:'invalid-url'};
+    const mapsHost=/^(?:(?:www|maps)\.)?google\.(?:com|co\.th|co\.jp|co\.kr|com\.tw)$/u.test(u.hostname);
+    const shortMap=u.hostname==='maps.app.goo.gl'||u.hostname==='share.google'||u.hostname==='goo.gl'&&u.pathname.startsWith('/maps/');
+    if(!shortMap&&!(mapsHost&&(/^\/(?:maps|sorry)(?:\/|$)/.test(u.pathname)||u.hostname.startsWith('maps.google.')&&u.pathname==='/')))return {status:'non-map'};
+    return null;
+  }
+  const nameKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
+  function displayPosition(value,item){
+    // A same-name match is a separately sourced map position; keep the raw URL
+    // coordinates in the stored result and never reuse another item's name match.
+    if(value?.matchedFor&&value.matchedFor===nameKey(item.name)&&savable({status:'located',place:value.matchedPlace}))return {...value,place:value.matchedPlace};
+    return value;
+  }
+  const geo = (trip,item) => localLinkStatus(link(item)) || displayPosition(results.get(requestKey(trip,item))?.value,item) || {status:'loading'};
+  const needsLookup=entry=>entry.value.status!=='located'||entry.value.enrichmentPending===true;
+  function sameBase(a,b){return savable(a)&&savable(b)&&a.place.id===b.place.id&&a.place.lat===b.place.lat&&a.place.lon===b.place.lon;}
+  function mergeLocation(previous,next){
+    if(previous?.status!=='located')return next;
+    if(!sameBase(previous,next))return previous;
+    // A late preliminary/cache response cannot downgrade a completed match.
+    if(previous.matchedPlace&&!next.matchedPlace||previous.enrichmentPending===false&&next.enrichmentPending===true)return previous;
+    return next;
+  }
+  const safe = value => {
+    try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
+    catch { return ''; }
+  };
+  const anchor = (url,text) => Object.assign(make('a',text),{href:url,rel:'noopener noreferrer',target:'_blank'});
+  const levelLabel=level=>({mall:'商場位置',building:'建物位置',landmark:'景點位置',place:'店家位置',coordinate:'收藏座標'})[level]||'已定位';
+  function originalLinkLabel(original) {
+    const {hostname,pathname}=new URL(original);
+    return /^(?:maps\.app\.goo\.gl|maps\.google\.[a-z.]+)$/u.test(hostname) ||
+      /^(?:www\.)?google\.[a-z.]+$/u.test(hostname)&&pathname.startsWith('/maps')
+      ?'在 Google Maps 開啟原始收藏':'開啟原始連結';
+  }
+  const collectionType=(item,collection,place)=>{
+    if(collection==='foodWishlist'||item.type==='food')return 'food';
+    if(place?.level==='mall'||item.kind==='shopping'||item.type==='shopping'||
+      /購物|香水|香氛|伴手禮|女裝|墨鏡|睡衣|百貨|商場|shopping|perfume/i.test(item.name||''))return 'shopping';
+    return 'sight';
+  };
+  const typeLabels={food:'美食',shopping:'購物',sight:'景點'};
+  const eventCount=U.collectionScheduledCount;
+  let brightStyle;
+  const loadBright=()=>brightStyle ||= fetch('https://tiles.openfreemap.org/styles/bright',{signal:AbortSignal.timeout(8000)})
+    .then(r=>{if(!r.ok)throw Error('Bright style unavailable');return r.json();})
+    .then(style=>{
+      const major=/motorway|trunk|primary/;
+      for(const layer of style.layers){
+        if(layer.type==='line'&&layer['source-layer']==='transportation'&&/^(highway|bridge|tunnel)-/.test(layer.id)){
+          const casing=layer.id.endsWith('-casing');
+          layer.paint['line-color']=casing?(major.test(layer.id)?'#c6ced9':'#e0e6ed'):(major.test(layer.id)?'#fcfdff':'#ffffff');
+        }
+        if(layer.id.startsWith('landuse-'))layer.paint['fill-opacity']=0.35;
+        if(layer.id==='water')layer.paint['fill-color']='#b7d8e9';
+        if(layer.id==='park')layer.paint['fill-color']='#d9eadc';
+        if(layer.id.startsWith('poi_r')){
+          layer.filter=['all',layer.filter,['any',
+            ['match',['get','subclass'],['mall','park','museum','attraction','monument','zoo','theme_park','viewpoint','stadium','garden','castle'],true,false],
+            ['match',['get','class'],['park','attraction','museum','stadium'],true,false]]];
+        }
+        if(/^highway-name-(?:path|minor)$/.test(layer.id))layer.layout.visibility='none';
+      }
+      return style;
+    }).catch(error=>{brightStyle=null;throw error;});
+  const pinShapes={
+    food:'M3 2v5a2 2 0 0 0 4 0V2M5 2v12m7-12c-2 2-2 5-2 7h2m0-7v12',
+    shopping:'M3 5h10l1 9H2l1-9Zm3 1V4a2 2 0 0 1 4 0v2',
+    sight:'m8 1 2.1 4.5L15 6l-3.5 3.5.8 4.9L8 12l-4.3 2.4.8-4.9L1 6l4.9-.5L8 1Z'
+  };
+  function pinIcon(type){
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 16 16');
+    svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS(ns,'path');
+    path.setAttribute('d',pinShapes[type]);
+    svg.append(path);
+    return svg;
+  }
+  function venueText(place){
+    return [place?.venueName,place?.floor,place?.unit ? '櫃位 '+place.unit : ''].filter(Boolean).join(' · ');
+  }
+
+  function clock() {
+    for (const panel of panels) {
+      if (!panel.node.isConnected) {panel.destroy();panels.delete(panel);}
+      else panel.redraw();
+    }
+  }
+  function schedule(trip,item) {
+    const key = requestKey(trip,item);
+    const shared=positionKey(trip,item);
+    const identity=item.id?JSON.stringify([trip.id||trip.cloudId||'',item.sourceCollection||'',item.id]):null;
+    const previous=identity?itemRequests.get(identity):undefined;
+    if(identity)itemRequests.set(identity,key);
+    if(localLinkStatus(link(item)))return;
+    const old=results.get(key);
+    // Re-editing to a previously unsuccessful URL gets a new attempt, without
+    // invalidating any confirmed or currently running result shared by other cards.
+    if(old&&previous!==undefined&&previous!==key&&old.value.status!=='located'&&old.value.status!=='loading'&&!old.inFlight)results.delete(key);
+    if (results.has(key)) return;
+    const confirmed=[...results.values()].find(entry=>entry.positionKey===shared&&entry.value.status==='located');
+    const saved=confirmed?.value||storedResult(shared);
+    if(saved&&!saved.enrichmentPending){results.set(key,{value:saved,positionKey:shared});return;}
+    if(!endpoint){results.set(key,{value:saved||{status:'pending',reason:'location-service-unconfigured'},positionKey:shared});return;}
+    const request = {url:link(item),country:country(trip),name:item.name||'',address:item.address||'',recheck:previous!==undefined&&previous!==key};
+    const priority=previous!==undefined||scannedTrips.has(trip);
+    const entry = {priority,value:saved||{status:'loading'},request,tries:0,key,positionKey:shared};
+    results.set(key,entry);
+    if(priority)queue.unshift(entry);
+    else queue.push(entry);
+    run();
+  }
+  function isLive(entry){
+    const current=U.current?.();
+    if(!current)return false;
+    const items=[...(current.foodWishlist||[]),...(current.ideaPlaces||[]),...(current.days||[]).flat()];
+    return items.some(item=>requestKey(current,item)===entry.key);
+  }
+  function run() {
+    if (navigator.onLine === false) return;
+    while (queue.length && (active<2||active===2&&queue[0].priority)) {
+      const entry = queue.shift();
+      if(entry.inFlight||!needsLookup(entry))continue;
+      // A queued item may belong to a trip which is no longer active. Do not
+      // leave a permanent loading entry; a later visit must enqueue it again.
+      if(!isLive(entry)){if(results.get(entry.key)===entry)results.delete(entry.key);continue;}
+      active++;
+      entry.priority=false;
+      entry.tries++;
+      entry.inFlight=true;entry.nextCheck=0;
+      resolverHeaders().then(headers=>fetch(endpoint,{
+        method:'POST',headers,body:JSON.stringify({...entry.request,recheck:entry.tries===1&&entry.request.recheck}),
+        signal:AbortSignal.timeout(70000),credentials:'same-origin'
+      })).then(r=>r.json()).then(value=>{
+        if(entry.value.status==='located'&&!sameBase(entry.value,value))return;
+        // A production UI must not render a preview-only or invalid point.
+        if(value.status==='located'&&(!window.VOYAGE_MAP_QA&&(value.previewOnly||value.place?.previewOnly)||!Number.isFinite(value.place?.lat)||Math.abs(value.place.lat)>90||!Number.isFinite(value.place?.lon)||Math.abs(value.place.lon)>180)){
+          entry.value={status:'pending',reason:'google-coordinate-license-unverified',final:true};return;
+        }
+        entry.value=mergeLocation(entry.value,value.reason==='authentication-required'?{...value,retryable:true,final:false,retryAfterMs:30000}:value);
+        if(savable(entry.value)){
+          try{
+            const previous=storedResult(entry.positionKey);
+            const next=mergeLocation(previous,entry.value);
+            localStorage.setItem(storageKey(entry.positionKey),JSON.stringify(next));
+            entry.value=next;
+            for(const other of results.values())if(other!==entry&&other.positionKey===entry.positionKey&&other.value.status==='located')other.value=mergeLocation(other.value,next);
+          }catch{}
+        }
+      })
+        .catch(()=>{if(entry.value.status!=='located')entry.value={...entry.value,status:'pending',reason:'network',retryable:true};})
+        .finally(()=>{
+          active--;entry.inFlight=false;
+          if(entry.value.status==='located'&&entry.value.enrichmentPending){
+            // Keep the pin visible and poll only the bounded background match,
+            // never redo the coordinate query. A failed refresh cannot erase it.
+            entry.nextCheck=Date.now()<=Number(entry.value.enrichmentUntil)?Date.now()+3000:0;
+          }else if(entry.value.final===false||entry.value.retryable){
+            const interval=Number(entry.value.retryAfterMs)||(entry.value.final===false?15000:entry.tries*3500);
+            entry.nextCheck=Date.now()+Math.max(1000,Math.min(86400000,interval));
+          }else entry.nextCheck=0;
+          clock();
+          run();
+        });
+    }
+  }
+  function resumePending(){
+    const current=U.current?.();
+    const items=current?[...(current.foodWishlist||[]),...(current.ideaPlaces||[]),...(current.days||[]).flat()]:[];
+    const live=new Set(items.map(item=>requestKey(current,item)));
+    for(const [key,entry] of results){
+      if(!live.has(key))continue;
+      if(!needsLookup(entry)||entry.inFlight||queue.includes(entry)||!entry.request)continue;
+      if(entry.nextCheck&&entry.nextCheck<=Date.now())queue.push(entry);
+    }
+    run();
+  }
+  window.addEventListener('online',resumePending);
+  window.addEventListener('focus',()=>{scheduleCollections();resumePending();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleCollections();resumePending();}});
+  window.addEventListener('storage',event=>{
+    if(!event.key?.startsWith('voyage-open-position-v1:'))return;
+    const key=event.key.slice('voyage-open-position-v1:'.length);
+    const value=storedResult(key);
+    if(value){for(const entry of results.values())if(entry.positionKey===key)entry.value=mergeLocation(entry.value,value);clock();}
+  });
+
+  function km(a,b) {
+    const rad = x => x*Math.PI/180;
+    const h = Math.sin(rad(a.lat-b.lat)/2)**2 + Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(rad(a.lon-b.lon)/2)**2;
+    return 12742*Math.asin(Math.sqrt(Math.min(1,h)));
+  }
+
+  function renderLocationBadge(row,item,value,dist,activate){
+    let inline=row.querySelector('.voyage-location-badge');
+    if (!inline) {inline=make('button');inline.type='button';inline.className='voyage-location-badge';const main=row.querySelector('.v1-item-main')||row;const title=main.querySelector('strong');if(title)title.after(inline);else main.append(inline);}
+    let why=row.querySelector('.voyage-location-reason');
+    if(!why){why=make('small');why.className='voyage-location-reason';why.hidden=true;inline.after(why);}
+    const explanation=statusDetail(value);
+    const statusKey=JSON.stringify([link(item),value.status,value.reason,value.identityLookup]);
+    if(inline.dataset.statusKey!==statusKey)why.hidden=true;
+    inline.dataset.statusKey=statusKey;
+    why.textContent=explanation;
+    if(!explanation)why.hidden=true;
+    inline.dataset.locationStatus=value.status;
+    inline.dataset.tone=value.place?'success':statusLabel(value)==='網址待確認'?'warning':'neutral';
+    inline.textContent=value.place?['已定位',dist==null?'':dist.toFixed(2)+' 公里'].filter(Boolean).join(' · '):statusLabel(value)+(explanation?' ⓘ':'');
+    inline.tabIndex=value.place||explanation?0:-1;
+    inline.setAttribute('aria-expanded',String(!!explanation&&!why.hidden));
+    inline.onclick=e=>{e.stopPropagation();if(value.place){activate();}else if(explanation){why.hidden=!why.hidden;inline.setAttribute('aria-expanded',String(!why.hidden));}};
+  }
+
+  function makePanel(trip, getRows, collection) {
+    const daily=!collection;
+    const node = make('section');
+    node.className = 'voyage-collection-map v1-box';
+    node.setAttribute('aria-label','收藏地圖');
+    const toolbar = make('div'), canvas = make('div'), detail = make('section'), choices = make('div'), status = make('p');
+    toolbar.className='voyage-map-toolbar';
+    canvas.className='voyage-map-canvas';
+    detail.className='voyage-location-detail';
+    choices.className='v1-actions voyage-location-choices';
+    status.className='voyage-map-status v1-sub';
+    status.setAttribute('role','status');
+    detail.hidden=true;
+    choices.hidden=true;
+    let map, isBright = true, markers = [], center, radius = Infinity, selected, selectedUrl, movementError='', lastDraw='';
+    let mapError = '', building = false;
+    let gpsWatch, fitOnLoad=true, latestPoints=[], orderedPoints=[], roadKey='';
+    const roadStatus=make('p');
+    roadStatus.className='v1-sub';
+    const roadButton=button('規劃道路路線',async()=>{
+      const rows=getRows().map(({item})=>({country:country(trip),url:link(item)}));
+      const requested=JSON.stringify(rows);
+      const renderer=map;
+      if(!renderer||!isBright||canvas.dataset.basemap!=='bright'||!renderer.isStyleLoaded()){
+        roadStatus.textContent='道路路線需先載入 Bright 底圖';return;
+      }
+      roadButton.disabled=true;
+      roadStatus.textContent='查詢道路中';
+      try{
+        const response=await fetch(window.VOYAGE_ROAD_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},
+          body:requested,signal:AbortSignal.timeout(15000)});
+        const result=await response.json();
+        if(!node.isConnected||map!==renderer||requested!==roadKey)return;
+        if(result.status!=='routed'){
+          roadStatus.textContent=result.reason==='unverified-waypoint'?'先確認所有行程地點的圖釘':'暫時無法取得道路路線';
+          return;
+        }
+        const feature={type:'Feature',properties:{},geometry:result.geometry};
+        const source=renderer.getSource('voyage-ordered-road');
+        if(source)source.setData(feature);
+        else{
+          renderer.addSource('voyage-ordered-road',{type:'geojson',data:feature});
+          renderer.addLayer({id:'voyage-ordered-road',type:'line',source:'voyage-ordered-road',
+            paint:{'line-color':'#2563eb','line-width':4}});
+        }
+        const bounds=result.geometry.coordinates.reduce((box,p)=>box.extend(p),new window.maplibregl.LngLatBounds());
+        renderer.fitBounds(bounds,{padding:28,maxZoom:16,duration:0});
+        roadStatus.textContent='道路順序已連線 · '+result.source;
+      }catch{
+        if(node.isConnected&&requested===roadKey)roadStatus.textContent='道路服務暫時無法連線';
+      }finally{roadButton.disabled=false;}
+    });
+    const location = button('⌖ 我的位置',()=>{
+      fitOnLoad=false;
+      if(gpsWatch!==undefined){if(center)focus(center);return;}
+      movementError='定位中';
+      redraw();
+      if (!navigator.geolocation) {
+        movementError='此瀏覽器無法取得位置';
+        return redraw();
+      }
+      gpsWatch=navigator.geolocation.watchPosition(p=>{
+        const first=!center;
+        center={lat:p.coords.latitude,lon:p.coords.longitude};
+        movementError='';
+        if(first)focus(center);
+        redraw();
+      },e=>{
+        movementError=({1:'定位權限未開啟',2:'無法取得目前位置',3:'定位逾時'})[e.code] || '定位失敗';
+        if(e.code===1){navigator.geolocation.clearWatch(gpsWatch);gpsWatch=undefined;}
+        redraw();
+      },{timeout:10000,maximumAge:15000});
+    });
+    const ranges = [1,3,5,Infinity].map(n=>{
+      const b=button(Number.isFinite(n)?n+' 公里':'全部收藏',()=>{
+        radius=n;
+        fitOnLoad=false;
+        redraw();
+        fit(Number.isFinite(n)&&center?[center,...latestPoints]:latestPoints);
+      });
+      b.dataset.radius=String(n);
+      return b;
+    });
+    toolbar.append(location,...ranges);
+    const attribution=make('details');
+    attribution.className='voyage-map-attribution';
+    const credits=make('small');
+    attribution.append(make('summary','收藏資料來源'),credits);
+    credits.append(
+      anchor('https://docs.overturemaps.org/attribution/','Overture Places'),
+      document.createTextNode(' · '),
+      anchor('https://www.wikidata.org/wiki/Wikidata:Licensing','Wikidata'),
+      document.createTextNode(' · '),
+      anchor('https://www.cga.gov.tw/GipOpen/wSite/ct?ctNode=3233&mp=999&xItem=28755','海洋委員會海巡署'),
+      document.createTextNode(' · '),
+      anchor('https://data.gov.tw/dataset/139251','內政部國土測繪中心')
+    );
+    node.append(toolbar,canvas,status,attribution,choices,detail);
+    if(/^\/(?!\/)[\w/-]+$/.test(window.VOYAGE_ROAD_ENDPOINT||'')){
+      node.append(roadButton,roadStatus);
+      roadButton.hidden=true;
+    }
+
+    const tripPoint = Number.isFinite(trip.lat)&&Number.isFinite(trip.lon) ? [trip.lon,trip.lat] : [0,0];
+    const fit = points => {
+      if (!map || !points.length) return;
+      if (isBright) {
+        const bounds=points.reduce((box,p)=>box.extend([p.lon,p.lat]),new window.maplibregl.LngLatBounds());
+        map.fitBounds(bounds,{padding:42,maxZoom:15,duration:0});
+      } else map.fitBounds(points.map(p=>[p.lat,p.lon]),{padding:[42,42],maxZoom:15});
+    };
+    const focus = (p,minZoom=14) => {
+      if (!map) return;
+      fitOnLoad=false;
+      if (isBright) map.jumpTo({center:[p.lon,p.lat],zoom:Math.max(map.getZoom(),minZoom)});
+      else map.setView([p.lat,p.lon],Math.max(map.getZoom(),minZoom));
+    };
+    const distanceText=dist=>dist==null?'':dist.toFixed(2)+' 公里';
+    const updateSelection=()=>{
+      canvas.querySelectorAll('[data-pin]').forEach(pin=>{
+        pin.setAttribute('aria-pressed',String(pin.dataset.pin.split(' ').includes(selected)));
+      });
+    };
+    function show(item) {
+      const value = geo(trip,item);
+      selected=item.id;
+      selectedUrl=link(item);
+      const place = value.place;
+      const heading = make('h4',item.name);
+      const original=safe(link(item));
+      const close = button('收合',()=>{
+        selected=null;
+        detail.hidden=true;
+        choices.hidden=true;
+        updateSelection();
+      });
+      const type=collectionType(item,collection||item.sourceCollection,place);
+      const row=make('div');
+      row.className='voyage-location-heading';
+      row.append(heading,close);
+      detail.replaceChildren(row);
+      const summary=make('p',[typeLabels[type],center&&place?distanceText(km(center,place)):'',place?levelLabel(place.level):statusLabel(value)].filter(Boolean).join(' · '));
+      summary.className='voyage-location-summary';
+      detail.append(summary,make('p','區域：'+(item.region||place?.region||'尚未取得')),
+        make('p','地址：'+(item.address||place?.address||'尚未取得')));
+      const venue=venueText(place);
+      if(venue)detail.append(make('p',venue));
+      const count=daily?1:eventCount(trip,item,collection);
+      detail.append(make('p',count?'已加入每日行程'+(count>1?' '+count+' 次':''):'尚未加入每日行程'));
+      if(original){const block=make('div');block.className='voyage-original-link voyage-collection-field';block.append(make('span',originalLinkLabel(original)),anchor(original,link(item)));detail.append(block);}
+      if (item.notes) {
+        const notes = make('details');
+        notes.open = true;
+        const body = make('p',item.notes);
+        body.className='voyage-location-notes';
+        notes.append(make('summary','備註'),body);
+        detail.append(notes);
+      }
+      if(place?.source){
+        const source=make('small','座標來源：'+place.source+(place.positionPrecision?' · '+place.positionPrecision:''));
+        source.className='voyage-location-source';
+        detail.append(source);
+        if(place.source==='OpenStreetMap')detail.append(anchor('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors · ODbL'));
+      }
+      detail.hidden=false;
+      updateSelection();
+    }
+    function addPin(point,element) {
+      if (isBright) {
+        const label=element.getAttribute('aria-label');
+        const marker=new window.maplibregl.Marker({element,anchor:element.dataset.pin?'bottom':'center'}).setLngLat([point.lon,point.lat]).addTo(map);
+        if(window.VOYAGE_MAP_QA||window.VOYAGE_QA_MARKERS)element.dataset.qaLngLat=JSON.stringify(marker.getLngLat().toArray());
+        if(label) element.setAttribute('aria-label',label);
+        return marker;
+      }
+      const marker=window.L.marker([point.lat,point.lon],{icon:window.L.divIcon({html:element,className:'voyage-location-leaflet',iconSize:[34,34],iconAnchor:element.dataset.pin?[17,34]:[17,17]})}).addTo(map);
+      if(window.VOYAGE_MAP_QA||window.VOYAGE_QA_MARKERS)element.dataset.qaLngLat=JSON.stringify([marker.getLatLng().lng,marker.getLatLng().lat]);
+      return marker;
+    }
+    function redraw() {
+      if (!node.isConnected) return;
+      if(node.closest('#itinerary')&&roadButton.isConnected){
+        const rows=getRows().map(({item})=>({country:country(trip),url:link(item)}));
+        const key=JSON.stringify(rows);
+        roadButton.hidden=rows.length<2;
+        if(key!==roadKey){
+          roadKey=key;
+          roadStatus.textContent='';
+          const source=isBright&&map?.getSource('voyage-ordered-road');
+          if(source)source.setData({type:'FeatureCollection',features:[]});
+        }
+      }
+      const sourceRows = getRows();
+      const currentRows = sourceRows.map(({item,row})=>{
+        schedule(trip,item);
+        const value = geo(trip,item);
+        return {item,row,value,dist:value.place&&center?km(value.place,center):null};
+      });
+      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
+      if (signature===lastDraw) return;
+      lastDraw=signature;
+      const filtered = currentRows.filter(x=>!Number.isFinite(radius)||!center||(x.dist!==null&&x.dist<=radius));
+      const sorted = daily?filtered:[...filtered].sort((a,b)=>(a.dist??Infinity)-(b.dist??Infinity));
+      const positioned = currentRows.filter(x=>x.value.place).length;
+      status.textContent=[mapError,movementError,positioned+'／'+currentRows.length+' 筆有圖釘',
+        Number.isFinite(radius)?(center?filtered.length+' 筆在 '+radius+' 公里內':'請先開啟「我的位置」'):'',
+        daily?'依行程時間連線':center?'依直線距離排序':''].filter(Boolean).join(' · ');
+      for (const b of ranges) b.setAttribute('aria-pressed',String(Number(b.dataset.radius)===radius));
+      for (const [i,{item,row,value,dist}] of currentRows.entries()) {
+        if (!row) continue;
+        renderLocationBadge(row,item,value,dist,()=>{focus(value.place);show(item);node.scrollIntoView({block:'nearest'});});
+        if(!daily){
+          let metadata=row.querySelector('.voyage-location-address-line');
+          if(!metadata){
+            metadata=make('div');
+            metadata.className='voyage-location-address-line';
+            const main=row.querySelector('.v1-item-main')||row;
+            const notes=main.querySelector('.voyage-food-notes,.ideas-note');
+            const existingLink=main.querySelector('.voyage-original-link');
+            (notes||existingLink||main.querySelector('.ideas-actions'))?.before(metadata);
+            if(!metadata.isConnected)main.append(metadata);
+          }
+          metadata.replaceChildren();
+          const region=!item.region&&value.place?.region;
+          const address=!item.address&&value.place?.address;
+          if(region)metadata.append(make('span','區域：'+region));
+          if(address)metadata.append(make('span','地址：'+address));
+          const venue=venueText(value.place);
+          if(venue&&!item.venueName&&!item.mall&&!item.floor&&!item.unit)metadata.append(make('small',venue));
+          const count=eventCount(trip,item,collection);
+          if(collection==='foodWishlist'&&count)metadata.append(make('small','已加入每日行程 '+count+' 次'));
+          metadata.hidden=!metadata.childElementCount;
+        }
+        row.hidden=Boolean(value.place)&&!filtered.includes(currentRows[i]);
+        if (!node.closest('#itinerary')) row.onclick=e=>{if(!value.place||e.target.closest('button,a,input,textarea,select,summary,[role=button]'))return;focus(value.place);show(item);node.scrollIntoView({block:'nearest'});};
+      }
+      if (center && sorted.length && !node.closest('#itinerary') && sourceRows.every(x=>x.row?.parentElement===sourceRows[0].row?.parentElement)) {
+        const parent=sourceRows[0].row?.parentElement;
+        if (parent) {
+          const collection = new Set(sourceRows.map(x=>x.row));
+          const tail = [...parent.children].findLast(x=>collection.has(x))?.nextSibling || null;
+          for(const x of sorted) parent.insertBefore(x.row,tail);
+        }
+      }
+      latestPoints=sorted.flatMap(x=>x.value.place?[x.value.place]:[]);
+      if (map) {
+        if (fitOnLoad&&latestPoints.length) {
+          const nearby=latestPoints.filter(p=>km(p,{lat:tripPoint[1],lon:tripPoint[0]})<=25);
+          fit(nearby.length>=2?nearby:latestPoints);
+        }
+        if(daily)drawOrder(currentRows.flatMap(x=>x.value.place?[x.value.place]:[]));
+        markers.forEach(m=>m.remove());
+        markers=[];
+        const groups=new Map();
+        for (const x of sorted.filter(x=>x.value.place)) {
+          const p=x.value.place;
+          const coordinate=p.lat+','+p.lon;
+          const venue=p.level==='mall'&&p.destinationIdentity;
+          const key=venue&&(map.getZoom()||0)<17?'venue:'+venue:coordinate;
+          if(!groups.has(key)) groups.set(key,[]);
+          groups.get(key).push(x);
+        }
+        for (const group of groups.values()) {
+          const x=group[0];
+          const type=collectionType(x.item,collection||x.item.sourceCollection,x.value.place);
+          const p=group[0].value.place;
+          const marker=button(group.length>1?String(group.length):daily?String(sorted.indexOf(x)+1):'',e=>{
+            e.stopPropagation();
+            choices.replaceChildren();
+            if(group.length===1){choices.hidden=true;show(group[0].item);}
+            else {
+              choices.hidden=false;
+              selected=null;
+              detail.hidden=true;
+              updateSelection();
+              for(const member of group) choices.append(button(member.item.name,()=>{
+                const own=member.value.place;
+                if(own.lat!==p.lat||own.lon!==p.lon)focus(own,17);
+                show(member.item);
+              }));
+            }
+          });
+          marker.className='voyage-location-pin';
+          marker.dataset.category=group.length>1?'group':type;
+          if(group.length===1&&!daily)marker.append(pinIcon(type));
+          marker.dataset.pin=group.map(x=>x.item.id).join(' ');
+          marker.setAttribute('aria-label',group.length===1?group[0].item.name:'同位置 '+group.length+' 筆收藏');
+          markers.push(addPin(p,marker));
+        }
+        if(center){
+          const me=make('span');
+          me.className='voyage-location-pin voyage-location-here';
+          me.setAttribute('aria-label','目前位置');
+          markers.push(addPin(center,me));
+        }
+      }
+      updateSelection();
+      if (selected) {
+        const row=filtered.find(x=>x.item.id===selected && link(x.item)===selectedUrl);
+        if(row) show(row.item);
+        else {selected=null;detail.hidden=true;choices.hidden=true;updateSelection();}
+      }
+    }
+    function drawOrder(points){
+      const coordinates=points.map(p=>[p.lon,p.lat]);
+      const key=JSON.stringify(coordinates);
+      if(key===orderedPoints)return;
+      if(isBright&&!map.isStyleLoaded()&&!map.getSource('voyage-day-order'))return;
+      orderedPoints=key;
+      if(isBright){
+        const data={type:'FeatureCollection',features:coordinates.length<2?[]:[
+          {type:'Feature',properties:{},geometry:{type:'LineString',coordinates}}
+        ]};
+        const source=map.getSource('voyage-day-order');
+        if(source)source.setData(data);
+        else{
+          map.addSource('voyage-day-order',{type:'geojson',data});
+          map.addLayer({id:'voyage-day-order',type:'line',source:'voyage-day-order',
+            paint:{'line-color':'#4767a8','line-width':3,'line-dasharray':[2,1]}});
+        }
+      }else{
+        if(!leafletRoute)leafletRoute=window.L.polyline([],{color:'#4767a8',dashArray:'6 3'}).addTo(map);
+        leafletRoute.setLatLngs(coordinates.map(([lon,lat])=>[lat,lon]));
+      }
+    }
+    let leafletRoute;
+    function adopt(m){
+      map=m;
+      for(const name of ['dragstart','zoomstart'])map.on(name,event=>{if(event.originalEvent)fitOnLoad=false;});
+      canvas.addEventListener('click',event=>{
+        if(event.target.closest('.maplibregl-ctrl-zoom-in,.maplibregl-ctrl-zoom-out,.leaflet-control-zoom'))fitOnLoad=false;
+      },{capture:true});
+      let detailed=m.getZoom()>=17;
+      m.on('zoomend',()=>{
+        const nowDetailed=m.getZoom()>=17;
+        if(nowDetailed===detailed)return;
+        detailed=nowDetailed;
+        lastDraw='';
+        redraw();
+      });
+      lastDraw='';
+      redraw();
+    }
+    function fallback() {
+      map?.remove();
+      map=null;
+      markers=[];
+      orderedPoints='';
+      if (!window.L) {mapError='底圖暫時無法載入';lastDraw='';return redraw();}
+      isBright=false;
+      mapError=navigator.onLine?'備用底圖 · OpenStreetMap':'底圖離線 · 顯示已保存收藏';
+      canvas.dataset.basemap=navigator.onLine?'fallback':'offline';
+      const m=window.L.map(canvas,{scrollWheelZoom:false}).setView([tripPoint[1],tripPoint[0]],tripPoint[0]===0?2:12);
+      if(navigator.onLine)window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(m);
+      adopt(m);
+    }
+    // The bundled MapLibre renderer can place saved coordinates without any
+    // network tiles or CDN dependencies. Clearly distinguish it from a basemap.
+    function coordinateOnly(){
+      map?.remove();map=null;markers=[];orderedPoints='';
+      return asset().then(gl=>{
+        if(!node.isConnected)return;
+        isBright=true;
+        mapError=navigator.onLine?'底圖暫時無法載入 · 僅顯示收藏座標':'底圖離線 · 顯示已保存收藏座標（無道路底圖）';
+        canvas.dataset.basemap='offline';
+        const m=new gl.Map({container:canvas,style:{version:8,sources:{},layers:[{id:'offline-background',type:'background',paint:{'background-color':'#e8edf3'}}]},center:tripPoint,zoom:tripPoint[0]===0?2:12,scrollZoom:false,attributionControl:false});
+        m.addControl(new gl.NavigationControl({showCompass:false}));
+        m.once('load',()=>{if(m===map){lastDraw='';redraw();}});
+        adopt(m);
+      }).catch(()=>{if(node.isConnected)fallback();});
+    }
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(e=>e.isIntersecting)) return;
+      if(building) return;
+      building=true;
+      if(navigator.onLine===false){coordinateOnly();return;}
+      Promise.all([asset(),loadBright()]).then(([gl,style])=>{
+        if(!node.isConnected) return;
+        const m=new gl.Map({container:canvas,style:structuredClone(style),center:tripPoint,
+          attributionControl:false,
+          zoom:tripPoint[0]===0?2:12,scrollZoom:false,
+          localIdeographFontFamily:'"PingFang TC","Noto Sans CJK TC","Microsoft JhengHei",sans-serif'});
+        m.addControl(new gl.AttributionControl({compact:canvas.clientWidth<420}));
+        m.addControl(new gl.NavigationControl({showCompass:false}));
+        let loaded=false;
+        m.once('load',()=>{loaded=true;canvas.dataset.basemap='bright';lastDraw='';redraw();});
+        m.on('error',event=>{if(!loaded&&node.isConnected&&!event.sourceId&&m===map){if(navigator.onLine&&window.L)fallback();else coordinateOnly();}});
+        adopt(m);
+      }).catch(()=>{if(node.isConnected){if(navigator.onLine&&window.L)fallback();else coordinateOnly();}});
+    });
+    observer.observe(node);
+    const controller={node,redraw,activate:id=>{
+      const entry=getRows().find(x=>x.item.id===id);
+      const point=entry&&geo(trip,entry.item).place;
+      if(!point || !map) return false;
+      focus(point);show(entry.item);node.scrollIntoView({block:'start'});return true;
+    },forceRedraw:()=>{lastDraw='';redraw();},destroy:()=>{observer.disconnect();if(gpsWatch!==undefined)navigator.geolocation.clearWatch(gpsWatch);map?.remove();}};
+    panels.add(controller);
+    return controller;
+  }
+
+  const pages = [['foods','foodWishlist','.v3-food-row'],['ideas','ideaPlaces','.ideas-card']];
+  for (const [page,key,selector] of pages) {
+    const original=U.pages[page];
+    if(!original) continue;
+    U.pages[page]=box=>{
+      original(box);
+      clock();
+      const trip=U.current();
+      const cards=[...box.querySelectorAll(selector)];
+      const items=trip[key]||[];
+      const get=()=>items.map((item,i)=>({item,row:cards[i]}));
+      const controller=makePanel(trip,get,key);
+      const collection=page==='ideas'?box.querySelector('.ideas-grid'):box.querySelector('.voyage-food-grid')||cards[0]||box.querySelector('.v1-notice');
+      if(collection) collection.before(controller.node);
+      else box.append(controller.node);
+      controller.redraw();
+    };
+  }
+
+  let itineraryPanel,currentTrip,requestedDay;
+  function dailyItems(t) {
+    const events=t.days?.[typeof day==='number'?day:0]||[];
+    const cards=[...document.querySelectorAll('#itinerary .v3-schedule-event')].filter(x=>x.getClientRects().length);
+    return events.filter(item=>!['transport','flight'].includes(item.type))
+      .sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0)||
+        String(a.name).localeCompare(String(b.name))).map(item=>{
+      const original=t[item.sourceCollection]?.find?.(x=>x.id===item.sourceItemId && link(x)===link(item));
+      return {item:original?{...item,address:item.address||original.address,kind:original.kind,region:original.region}:item,row:cards.find(x=>x.dataset.eventId===item.id)};
+    });
+  }
+  function updateDaily() {
+    const timeline=document.getElementById('events');
+    if(!timeline) return;
+    const t=U.current();
+    const dayNow=typeof day==='number'?day:0;
+    if(itineraryPanel?.node.isConnected && t===currentTrip && requestedDay===dayNow){itineraryPanel.forceRedraw();return;}
+    itineraryPanel?.node.remove();
+    currentTrip=t;requestedDay=dayNow;
+    itineraryPanel=makePanel(t,()=>dailyItems(t));
+    timeline.before(itineraryPanel.node);
+    itineraryPanel.redraw();
+  }
+  function scheduleCollections(){
+    const t=U.current();
+    if(!t||service?.activity&&country(t)!=='TH')return;
+    for(const key of ['foodWishlist','ideaPlaces'])for(const item of t[key]||[])schedule(t,item);
+    scannedTrips.add(t);
+  }
+  const saveBefore=U.save;
+  U.save=function(...args){const value=saveBefore.apply(this,args);scheduleCollections();return value;};
+  const renderBefore=render;
+  render=function(){renderBefore();scheduleCollections();updateDaily();clock();};
+  document.addEventListener('voyage-trip-changed',()=>{scheduleCollections();updateDaily();clock();});
+  window.VoyageCollectionMap={focusEvent:id=>itineraryPanel?.activate(id)===true};
+  scheduleCollections();
+  updateDaily();
+  setInterval(()=>{if(!document.hidden)resumePending();},5000);
+  setInterval(()=>{if(!document.hidden){scheduleCollections();resumePending();}},15000);
+})();
