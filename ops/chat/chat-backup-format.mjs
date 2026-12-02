@@ -9,7 +9,7 @@ function validUid(x){return typeof x==="string"&&UID.test(x)}
 function stamp(x){if(!x||!Number.isSafeInteger(x.seconds)||x.seconds<0||!Number.isInteger(x.nanoseconds)||x.nanoseconds<0||x.nanoseconds>=1000000000)fail();return {seconds:x.seconds,nanoseconds:x.nanoseconds}}
 function exact(x,keys){return x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(x,k))}
 export function canonicalMessage(roomId,docId,record){
- if(!validId(roomId)||!validId(docId)||!exact(record,["id","roomId","senderId","displayName","text","replyTo","serverTime"])||record.id!==docId||record.roomId!==roomId||!validUid(record.senderId)||typeof record.displayName!=="string"||!record.displayName.trim()||Array.from(record.displayName).length>30||typeof record.text!=="string"||!record.text.trim()||Array.from(record.text).length>4000||!(record.replyTo===null||validId(record.replyTo)))fail();
+ if(!validId(roomId)||!validId(docId)||!exact(record,["id","roomId","senderId","displayName","text","replyTo","serverTime"])||record.id!==docId||record.roomId!==roomId||!validUid(record.senderId)||typeof record.displayName!=="string"||!record.displayName.trim()||Array.from(record.displayName).length>30||typeof record.text!=="string"||!record.text.trim()||Array.from(record.text).length>2000||!(record.replyTo===null||validId(record.replyTo)))fail();
  return {id:docId,roomId,senderId:record.senderId,displayName:record.displayName,text:record.text,replyTo:record.replyTo,serverTime:stamp(record.serverTime)};
 }
 export function canonicalReader(roomId,uid,record){
