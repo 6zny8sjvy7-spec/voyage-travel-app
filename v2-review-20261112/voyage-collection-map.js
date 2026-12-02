@@ -398,9 +398,10 @@
   }
   function makePanel(trip, getRows, collection) {
     const daily=!collection;
+    const weekly=()=>daily&&typeof weekMode==='boolean'&&weekMode;
     const node = make('section');
     node.className = 'voyage-collection-map v1-box';
-    node.setAttribute('aria-label','收藏地圖');
+    node.setAttribute('aria-label',daily?'行程地圖':'收藏地圖');
     const toolbar = make('div'), canvas = make('div'), detail = make('section'), choices = make('div'), status = make('p');
     toolbar.className='voyage-map-toolbar';
     canvas.className='voyage-map-canvas';
@@ -411,7 +412,7 @@
     detail.hidden=true;
     choices.hidden=true;
     let map, isBright = true, markers = [], center, radius = Infinity, selected, selectedUrl, movementError='', lastDraw='';
-    let mapError = '', building = false;
+    let mapError = '', building = false, pendingId=null;
     let gpsWatch, fitOnLoad=true, latestPoints=[], orderedPoints=[], roadKey='';
     const roadStatus=make('p');
     roadStatus.className='v1-sub';
@@ -470,7 +471,7 @@
       },{timeout:10000,maximumAge:15000});
     });
     const ranges = [1,3,5,Infinity].map(n=>{
-      const b=button(Number.isFinite(n)?n+' 公里':'全部收藏',()=>{
+      const b=button(Number.isFinite(n)?n+' 公里':daily?'全部行程地標':'全部收藏',()=>{
         radius=n;
         fitOnLoad=!Number.isFinite(n);
         if(fitOnLoad){selected=null;selectedUrl=null;detail.hidden=true;choices.hidden=true;updateSelection();}
@@ -583,7 +584,7 @@
       if(node.closest('#itinerary')&&roadButton.isConnected){
         const rows=getRows().map(({item})=>({country:country(trip),url:link(item)}));
         const key=JSON.stringify(rows);
-        roadButton.hidden=rows.length<2;
+        roadButton.hidden=weekly()||rows.length<2;
         if(key!==roadKey){
           roadKey=key;
           roadStatus.textContent='';
@@ -605,7 +606,7 @@
       const positioned = currentRows.filter(x=>x.value.place).length;
       status.textContent=[mapError,movementError,positioned+'／'+currentRows.length+' 筆有圖釘',
         Number.isFinite(radius)?(center?filtered.length+' 筆在 '+radius+' 公里內':'請先開啟「我的位置」'):'',
-        daily?'依行程時間連線':center?'依直線距離排序':''].filter(Boolean).join(' · ');
+        daily?(weekly()?'整趟旅行地標':'依行程時間連線'):center?'依直線距離排序':''].filter(Boolean).join(' · ');
       for (const b of ranges) b.setAttribute('aria-pressed',String(Number(b.dataset.radius)===radius));
       for (const [i,{item,row,value,dist}] of currentRows.entries()) {
         if (!row) continue;
@@ -632,7 +633,7 @@
           if(collection==='foodWishlist'&&count)metadata.append(make('small','已加入每日行程 '+count+' 次'));
           metadata.hidden=!metadata.childElementCount;
         }
-        row.hidden=Boolean(value.place)&&!filtered.includes(currentRows[i]);
+        if(!daily)row.hidden=Boolean(value.place)&&!filtered.includes(currentRows[i]);
         if (!node.closest('#itinerary')) row.onclick=e=>{if(!value.place||e.target.closest('button,a,input,textarea,select,summary,[role=button]'))return;focus(value.place);show(item);node.scrollIntoView({block:'nearest'});};
       }
       if (center && sorted.length && !node.closest('#itinerary') && sourceRows.every(x=>x.row?.parentElement===sourceRows[0].row?.parentElement)) {
@@ -649,7 +650,7 @@
           // The overview must include every saved point, including distant day trips.
           fit(latestPoints);
         }
-        if(daily)drawOrder(currentRows.flatMap(x=>x.value.place?[x.value.place]:[]));
+        if(daily)drawOrder(weekly()?[]:currentRows.flatMap(x=>x.value.place?[x.value.place]:[]));
         markers.forEach(m=>m.remove());
         markers=[];
         const groups=groupLocatedRows(sorted,(map.getZoom()||0)>=17);
@@ -688,6 +689,7 @@
         }
       }
       updateSelection();
+      if(pendingId&&map){const pending=currentRows.find(x=>x.item.id===pendingId);if(pending?.value.place){pendingId=null;focus(pending.value.place);show(pending.item);}}
       if (selected) {
         const row=filtered.find(x=>x.item.id===selected && link(x.item)===selectedUrl);
         if(row) show(row.item);
@@ -785,8 +787,10 @@
     const controller={node,redraw,activate:id=>{
       const entry=getRows().find(x=>x.item.id===id);
       const point=entry&&geo(trip,entry.item).place;
-      if(!point || !map) return false;
-      focus(point);show(entry.item);node.scrollIntoView({block:'start'});return true;
+      if(!entry)return false;
+      pendingId=point&&map?null:id;
+      if(point&&map)focus(point);
+      show(entry.item);node.scrollIntoView({block:'start'});return true;
     },forceRedraw:()=>{lastDraw='';redraw();},destroy:()=>{observer.disconnect();if(gpsWatch!==undefined)navigator.geolocation.clearWatch(gpsWatch);map?.remove();}};
     panels.add(controller);
     return controller;
@@ -811,13 +815,14 @@
     };
   }
 
-  let itineraryPanel,currentTrip,requestedDay;
+  let itineraryPanel,currentTrip,requestedScope;
+  const isWeekly=()=>typeof weekMode==='boolean'&&weekMode;
   function dailyItems(t) {
-    const events=t.days?.[typeof day==='number'?day:0]||[];
+    const events=isWeekly()?(t.days||[]).flatMap(items=>(items||[]).slice().sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0))):t.days?.[typeof day==='number'?day:0]||[];
     const cards=[...document.querySelectorAll('#itinerary .v3-schedule-event')].filter(x=>x.getClientRects().length);
-    return events.filter(item=>!['transport','flight'].includes(item.type))
-      .sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0)||
-        String(a.name).localeCompare(String(b.name))).map(item=>{
+    const eligible=events.filter(item=>!['transport','flight'].includes(item.type));
+    if(!isWeekly())eligible.sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0)||String(a.name).localeCompare(String(b.name)));
+    return eligible.map(item=>{
       const original=t[item.sourceCollection]?.find?.(x=>x.id===item.sourceItemId && link(x)===link(item));
       return {item:original?{...item,address:item.address||original.address,kind:original.kind,region:original.region}:item,row:cards.find(x=>x.dataset.eventId===item.id)};
     });
@@ -826,12 +831,14 @@
     const timeline=document.getElementById('events');
     if(!timeline) return;
     const t=U.current();
-    const dayNow=typeof day==='number'?day:0;
-    if(itineraryPanel?.node.isConnected && t===currentTrip && requestedDay===dayNow){itineraryPanel.forceRedraw();return;}
-    itineraryPanel?.node.remove();
-    currentTrip=t;requestedDay=dayNow;
+    const scope=isWeekly()?'all':'day:'+(typeof day==='number'?day:0);
+    if(itineraryPanel?.node.isConnected && t===currentTrip && requestedScope===scope){itineraryPanel.forceRedraw();return;}
+    if(itineraryPanel){itineraryPanel.destroy();panels.delete(itineraryPanel);itineraryPanel.node.remove();}
+    currentTrip=t;requestedScope=scope;
     itineraryPanel=makePanel(t,()=>dailyItems(t));
-    timeline.before(itineraryPanel.node);
+    const heading=make('h3',isWeekly()?'行程地圖 · 全部旅程':'行程地圖 · 當日');
+    itineraryPanel.node.prepend(heading);
+    (document.getElementById('week')||timeline).before(itineraryPanel.node);
     itineraryPanel.redraw();
   }
   function scheduleCollections(){
@@ -847,6 +854,9 @@
   render=function(){renderBefore();scheduleCollections();updateDaily();clock();};
   document.addEventListener('voyage-trip-changed',()=>{scheduleCollections();updateDaily();clock();});
   window.VoyageCollectionMap={focusEvent:id=>itineraryPanel?.activate(id)===true};
+  const oldSyncView=syncView;
+  syncView=function(...args){const value=oldSyncView.apply(this,args);updateDaily();return value;};
+  window.VoyageCalendar?.disableLegacyMap?.();
   scheduleCollections();
   updateDaily();
   setInterval(()=>{if(!document.hidden)resumePending();},5000);
