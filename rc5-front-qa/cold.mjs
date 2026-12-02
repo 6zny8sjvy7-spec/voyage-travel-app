@@ -83,6 +83,7 @@ try{
   await image(p,'cold-offline');
   await a.setOffline(false);
   await q.waitForFunction(()=>VoyageUI.current().ideaPlaces.some(i=>i.id==='I0'&&i.notes==='QA 離線編輯待同步'),null,{timeout:25000});
+  await show(q,'ideas');
   await checkPin(q,'I0',original);
   return {shell,coordinates:original,peerSynced:true};
  });
