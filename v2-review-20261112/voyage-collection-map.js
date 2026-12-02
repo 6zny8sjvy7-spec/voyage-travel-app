@@ -606,7 +606,7 @@
         return {item,row,value,dist:value.place&&center?km(value.place,center):null};
       });
       const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
-      if (signature===lastDraw) return;
+      if (signature===lastDraw && (!daily || currentRows.every(x=>!x.row||x.row.querySelector('.voyage-location-badge')))) return;
       lastDraw=signature;
       const filtered = currentRows.filter(x=>!Number.isFinite(radius)||!center||(x.dist!==null&&x.dist<=radius));
       const sorted = daily?filtered:[...filtered].sort((a,b)=>(a.dist??Infinity)-(b.dist??Infinity));
@@ -833,7 +833,7 @@
   const isWeekly=()=>typeof weekMode==='boolean'&&weekMode;
   function dailyItems(t) {
     const events=isWeekly()?(t.days||[]).flatMap(items=>(items||[]).slice().sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0))):t.days?.[typeof day==='number'?day:0]||[];
-    const cards=[...document.querySelectorAll('#itinerary .v3-schedule-event')].filter(x=>x.getClientRects().length);
+    const cards=[...document.querySelectorAll(isWeekly()?'#week .v3-schedule-event':'#events .v3-schedule-event')];
     const eligible=events.filter(item=>!['transport','flight'].includes(item.type));
     if(!isWeekly())eligible.sort((a,b)=>(window.VoyageCalendar?.timeInfo(a).start??0)-(window.VoyageCalendar?.timeInfo(b).start??0)||String(a.name).localeCompare(String(b.name)));
     return eligible.map(item=>{
@@ -867,6 +867,15 @@
   const renderBefore=render;
   render=function(){renderBefore();scheduleCollections();updateDaily();clock();};
   document.addEventListener('voyage-trip-changed',()=>{scheduleCollections();updateDaily();clock();});
+  // A late calendar render may replace cards without changing trip or pin data.
+  // Refresh the existing panel only when a newly rendered schedule card needs its status.
+  const badgeObserver=new MutationObserver(records=>{
+    if(records.some(record=>[...record.addedNodes].some(n=>n.nodeType===1&&(n.matches('.v3-schedule-event')||n.querySelector('.v3-schedule-event')))))updateDaily();
+  });
+  for(const id of ['events','week']){
+    const host=document.getElementById(id);
+    if(host)badgeObserver.observe(host,{childList:true,subtree:true});
+  }
   window.VoyageCollectionMap={focusEvent:id=>itineraryPanel?.activate(id)===true};
   const oldSyncView=syncView;
   syncView=function(...args){const value=oldSyncView.apply(this,args);updateDaily();return value;};
