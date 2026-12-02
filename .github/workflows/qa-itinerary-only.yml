@@ -24,3 +24,10 @@ jobs:
         run: |
           node --check v2-review-20261112/voyage-collection-map.js
           node --test ops/maps/itinerary-single-map.test.mjs ops/maps/collection-ui.test.mjs
+
+      - name: Install isolated browser runtimes
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium webkit
+      - name: Test mobile DOM using synthetic trips and map doubles
+        run: node ops/maps/itinerary-single-map-browser.mjs
