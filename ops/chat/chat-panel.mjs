@@ -9,7 +9,10 @@ export function createBubbleVisibility(){
   const complete=[];
   for(const s of samples){
    if(!s||typeof s.id!=="string"||!Number.isFinite(s.height)||s.height<=0||!Number.isFinite(s.width)||s.width<=0||!Number.isFinite(s.start)||!Number.isFinite(s.end)||s.end<=s.start)continue;
-   const start=Math.max(0,s.start),end=Math.min(s.height,s.end);if(end<=start)continue;
+   // CSS layout and integer scroll offsets can differ by a fractional pixel in WebKit.
+   // Only tolerate a single CSS pixel at the outer edges; never bridge interior gaps.
+   const clippedStart=Math.max(0,s.start),clippedEnd=Math.min(s.height,s.end);if(clippedEnd<=clippedStart)continue;
+   const start=clippedStart<=1?0:clippedStart,end=s.height-clippedEnd<=1?s.height:clippedEnd;
    let p=partial.get(s.id);if(!p||p.height!==s.height||p.width!==s.width)p={height:s.height,width:s.width,ranges:[]};
    const ranges=[...p.ranges,[start,end]].sort((a,b)=>a[0]-b[0]),joined=[];
    for(const x of ranges){const prev=joined.at(-1);if(prev&&x[0]<=prev[1])prev[1]=Math.max(prev[1],x[1]);else joined.push([...x])}
