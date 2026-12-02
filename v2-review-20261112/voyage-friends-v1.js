@@ -405,6 +405,11 @@ pages.collab=box=>{
  if(conflictFor(t))panel.append(E("p",{class:"v1-warning",text:"這趟旅行有同步衝突；本機修改已保留，其他旅行可繼續同步。請勿清除網站資料。"}),button("重新嘗試安全合併",()=>action(async()=>{markConflict(t,false);uiStatus("重新核對雲端版本；仍有衝突會再次暫停。")}),"secondary"),button("匯出本機旅行備份",()=>U.backup(),"secondary"),button("保留本機備份並載入雲端",()=>action(async()=>{if(!confirm("本機尚未同步的修改不會送出。將先保存當下的完整本機備份，再載入雲端版本。確定繼續？"))return;const row=await getRow(t.cloudId);archiveBeforeCloud(t,row);replace(t,row);markConflict(t,false);uiStatus("已保存本機衝突備份並讀取雲端版本")})));
 };
 window.VoyageLocationToken=()=>auth?token():null;
+// Read-only restoration records are scoped by the existing travel RLS policy.
+window.VoyageVerifiedBookmarkRecovery=async(tripId,country)=>{
+ if(!auth||!tripId)throw Error("尚未完成旅行登入");
+ return request("/rest/v1/voyage_verified_bookmarks?select=url_hash,result&trip_id=eq."+encodeURIComponent(tripId)+"&country=eq."+encodeURIComponent(country),null,await token(),"GET");
+};
 window.VoyageFriendsIdentity={name:()=>member(),userId:()=>identityId(),isShared:t=>!!(t?.cloudId&&auth)};
 function compactNames(prefix,names,total){const wrap=E("div",{class:"v1-sub"});const shown=names.length>2?names.slice(0,2).join("、")+" 等 "+names.length+" 人":names.join("、");wrap.append(E("span",{text:prefix+(shown||"尚無")+(total?" · "+names.length+"/"+total+" 人":"")}));if(names.length>2){const d=E("details");d.append(E("summary",{text:"查看全部姓名"}),E("div",{text:names.join("、")}));wrap.append(d)}return wrap}
 const foods=pages.foods;if(foods)pages.foods=box=>{foods(box);const t=current(),who=member();if(!t.cloudId||!who)return;[...box.querySelectorAll(".v3-food-row")].forEach((row,i)=>{const x=t.foodWishlist[i],main=row.querySelector(".v1-item-main");if(!x||!main)return;const by=x.visitedBy||{},names=Object.keys(by).filter(k=>by[k]);const b=[...row.querySelectorAll("button")].find(n=>/已吃過|標記未吃/.test(n.textContent));if(!b)return;const title=main.querySelector("strong");if(title)title.textContent=(by[who]?"✓ ":"")+x.name;b.textContent=by[who]?"取消我的已吃過":"✓ 我已吃過";main.append(compactNames("已吃過：",names,(t.people||[]).length));if(x.visited&&!names.length)main.append(E("div",{class:"v1-sub",text:"舊完成紀錄（未記姓名）"}));b.onclick=()=>{x.visitedBy=x.visitedBy||{};x.visitedBy[who]=!x.visitedBy[who];save();U.renderMore();sync()}})};

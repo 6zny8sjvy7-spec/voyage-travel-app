@@ -41,12 +41,12 @@
     'identity-no-coordinate':'已確認地點身分，公開資料尚無座標',
     'unsupported-identifier':'此類地點識別碼尚未取得可靠座標',
     'provider-unavailable':'定位來源暫時無法連線',
-    'verification':'Google 要求驗證，請確認或更換 Google Maps 連結',
+    'verification':'Google 暫時要求驗證，並不表示你貼錯網址；定位服務將保留原連結',
     network:'暫時無網路或定位服務無法連線'
   };
   function statusLabel(value){
     if(value.place)return '已定位';
-    if(['network','provider-unavailable','rate-limited','authentication-required'].includes(value.reason))return '待重新定位';
+    if(['network','provider-unavailable','rate-limited','authentication-required','verification'].includes(value.reason))return '待重新定位';
     if(value.reason==='google-coordinate-license-unverified'||value.reason==='location-service-unconfigured')return '定位服務待確認';
     if(value.reason==='background-check'||value.status==='loading')return '定位中…';
     if(value.reason==='destination-coordinate-unverified'||value.reason==='no-explicit-destination-coordinate')return '尚未取得座標';
@@ -72,7 +72,7 @@
     if(value?.status!=='located'||value.previewOnly||value.place?.previewOnly)return false;
     const p=value.place;
     if(!p||!Number.isFinite(p.lat)||Math.abs(p.lat)>90||!Number.isFinite(p.lon)||Math.abs(p.lon)>180)return false;
-    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin);
+    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&(['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin)||(['prior-verified-redirect','prior-verified-same-identity'].includes(p.bookmarkOrigin)&&value.recoveredFrom==='v83-20261130'));
     const policy={
       Wikidata:['CC0-1.0'],OpenStreetMap:['ODbL-1.0'],'Taiwan Government Open Data':['TW-OGL-1.0'],
       'Overture Places':['CC0-1.0','CDLA-Permissive-2.0','ODbL-1.0','Apache-2.0','MIT']
@@ -195,6 +195,52 @@
       if (!panel.node.isConnected) {panel.destroy();panels.delete(panel);}
       else panel.redraw();
     }
+  }
+  // Restore only exact prior verified bookmarks for the current shared trip.
+  // This is separate from travel payloads and the normal resolver.
+  const recoveryStates=new Map();
+  const collectionItems=t=>[...(t.foodWishlist||[]),...(t.ideaPlaces||[]),...(t.days||[]).flat()];
+  function recoveryCanonical(raw){
+    try{const u=new URL(raw);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.hostname==='maps.app.goo.gl'&&/^\/[A-Za-z0-9_-]+$/.test(u.pathname))return u.origin+u.pathname;}catch{}
+    return null;
+  }
+  async function recoveryHash(raw){
+    const u=recoveryCanonical(raw);if(!u)return null;
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(u))),n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  async function recoverTripPins(trip,records){
+    const isCurrent=()=>U.current()?.cloudId===trip.cloudId&&country(U.current())===country(trip);
+    if(!trip.cloudId||!Array.isArray(records)||!isCurrent())return 0;
+    const valid=new Map(records.filter(r=>/^[a-f0-9]{64}$/.test(r.url_hash)&&savable(r.result)&&r.result.recoveredFrom==='v83-20261130').map(r=>[r.url_hash,r.result]));
+    if(!valid.size)return 0;
+    let count=0;
+    for(const item of collectionItems(U.current())){
+      const key=requestKey(trip,item),shared=positionKey(trip,item);
+      if(results.get(key)?.value.status==='located')continue;
+      const recovered=valid.get(await recoveryHash(link(item)));
+      if(!recovered||!isCurrent()||!collectionItems(U.current()).some(i=>requestKey(U.current(),i)===key))continue;
+      const current=results.get(key);
+      if(current?.value.status==='located')continue;
+      const value=storedResult(shared)||{...recovered,place:{...recovered.place}};
+      const entry=current||{key,positionKey:shared};entry.value=value;entry.nextCheck=0;
+      results.set(key,entry);
+      try{localStorage.setItem(storageKey(shared),JSON.stringify(value));}catch{}
+      for(const other of results.values())if(other.positionKey===shared&&other.value.status!=='located'){other.value=value;other.nextCheck=0;}
+      count++;
+    }
+    if(count)clock();
+    return count;
+  }
+  function loadRecovery(trip){
+    if(!trip?.cloudId||navigator.onLine===false||!window.VoyageVerifiedBookmarkRecovery||!globalThis.crypto?.subtle)return;
+    const key=JSON.stringify([trip.cloudId,country(trip)]),state=recoveryStates.get(key);
+    if(state?.records){return recoverTripPins(trip,state.records).catch(()=>{});}
+    if(state?.inFlight||state?.retryAt>Date.now())return;
+    const next={inFlight:true};recoveryStates.set(key,next);
+    return Promise.resolve().then(()=>window.VoyageVerifiedBookmarkRecovery(trip.cloudId,country(trip))).then(records=>{
+      if(!Array.isArray(records))throw Error('invalid recovery response');
+      next.records=records;return recoverTripPins(trip,records);
+    }).catch(()=>{next.retryAt=Date.now()+30000;}).finally(()=>{next.inFlight=false;});
   }
   function schedule(trip,item) {
     const key = requestKey(trip,item);
@@ -768,6 +814,7 @@
     if(!t||!['TH','KR','JP','TW'].includes(country(t)))return;
     for(const key of ['foodWishlist','ideaPlaces'])for(const item of t[key]||[])schedule(t,item);
     scannedTrips.add(t);
+    loadRecovery(t);
   }
   const saveBefore=U.save;
   U.save=function(...args){const value=saveBefore.apply(this,args);scheduleCollections();return value;};

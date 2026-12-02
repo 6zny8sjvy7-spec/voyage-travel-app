@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {webcrypto,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 class Node {
@@ -23,11 +24,11 @@ function harness(store=new Map()){
  let currentTime=1;
  const pending=[];
  let current;
- const ctx={URL,AbortSignal,Date:{now:()=>currentTime},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
+ const ctx={crypto:webcrypto,TextEncoder,Uint8Array,URL,AbortSignal,Date:{now:()=>currentTime},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
  vm.createContext(ctx);
  const cutoff=mapSource.indexOf('  function makePanel(');assert.ok(cutoff>0);
- vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips};\n})();',ctx);
- return {qa:ctx.qa,pending,store,setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
+ vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery};\n})();',ctx);
+ return {qa:ctx.qa,pending,store,window:ctx.window,setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
 }
 test('actual frontend queue and badge: editing clears prior warning, late old reply cannot replace new point, share links remain neutral',async()=>{
  const {qa,pending,setCurrent}=harness(),trip={id:'qa',countryCode:'TH'},item={id:'food-1',name:'Synthetic',url:old,notes:'one\ntwo'};
@@ -36,7 +37,7 @@ test('actual frontend queue and badge: editing clears prior warning, late old re
  const redraw=()=>qa.renderLocationBadge(row,item,qa.geo(trip,item),null,()=>{});
  const badge=()=>row.querySelector('.voyage-location-badge'),reason=()=>row.querySelector('.voyage-location-reason');
  qa.schedule(trip,item);await tick();assert.equal(pending.length,1);pending[0].respond({status:'unknown',reason:'verification'});await tick();redraw();
- assert.equal(badge().textContent,'網址待確認 ⓘ');assert.equal(reason().hidden,true);badge().onclick({stopPropagation(){}});assert.equal(reason().hidden,false);
+ assert.equal(badge().textContent,'待重新定位 ⓘ');assert.equal(reason().hidden,true);badge().onclick({stopPropagation(){}});assert.equal(reason().hidden,false);
  item.url=exact;qa.schedule(trip,item);redraw();assert.equal(badge().textContent,'定位中…');assert.equal(reason().hidden,true);assert.equal(reason().textContent,'');
  await tick();pending[1].respond(point);await tick();redraw();assert.equal(badge().textContent,'已定位');assert.equal(reason().hidden,true);assert.equal(qa.geo(trip,item).place.lat,point.place.lat);
  item.url=old;qa.schedule(trip,item);await tick();assert.equal(pending.length,3);item.url=exact;qa.schedule(trip,item);pending[2].respond({status:'unknown',reason:'verification'});await tick();redraw();assert.equal(badge().textContent,'已定位');
@@ -118,4 +119,25 @@ test('actual frontend: match refresh failure cannot erase or replace saved origi
  const initial={status:'located',enrichmentPending:true,enrichmentUntil:45001,place:{id:'url-point',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'submitted-url'}};
  qa.schedule(trip,item);await tick();pending[0].respond(initial);await tick();advance(3000);qa.resumePending();await tick();pending[1].respond({status:'pending',reason:'provider-unavailable'});await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
  advance(3000);qa.resumePending();await tick();pending[2].respond({...initial,place:{...initial.place,lat:0}});await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
+});
+
+test('private exact-url recovery: shared mall cards, late Worker verification and reload retain verified coordinates',async()=>{
+ const h=harness(),{qa,pending,setCurrent,store}=h;
+ const url='https://maps.app.goo.gl/syntheticMall';
+ const items=[{id:'A',name:'Shop A',url:url+'?g_st=ic',notes:'keep A'},{id:'B',name:'Shop B',url:url+'?g_st=ic',notes:'keep B'}];
+ const trip={id:'qa',cloudId:'qa-private',countryCode:'TH',foodWishlist:[],ideaPlaces:items,days:[]};
+ setCurrent(trip);for(const item of items)qa.schedule(trip,item);await tick();assert.equal(pending.length,2);
+ const value={status:'located',final:true,recoveredFrom:'v83-20261130',place:{id:'cid:123',lat:13.750123456,lon:100.520123456,level:'mall',source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'}};
+ const rows=[{url_hash:createHash('sha256').update(url).digest('hex'),result:value}];
+ h.window.VoyageVerifiedBookmarkRecovery=async(id,country)=>{assert.equal(id,trip.cloudId);assert.equal(country,'TH');return rows;};
+ await qa.loadRecovery(trip);for(const item of items)assert.equal(qa.geo(trip,item).place.lat,value.place.lat);
+ for(const req of pending)req.respond({status:'pending',reason:'verification',retryable:true,final:false});await tick();
+ for(const item of items)assert.equal(qa.geo(trip,item).place.lat,value.place.lat);assert.equal(items[0].notes,'keep A');
+ const cold=harness(store);cold.setCurrent(trip);for(const item of items)cold.qa.schedule(trip,item);await tick();assert.equal(cold.pending.length,0);assert.equal(cold.qa.geo(trip,items[1]).place.lon,value.place.lon);
+ items[0].url='https://maps.app.goo.gl/newUnverified';cold.qa.schedule(trip,items[0]);await cold.qa.recoverTripPins(trip,rows);await tick();assert.equal(cold.qa.geo(trip,items[0]).status,'loading');assert.equal(cold.pending.length,1);
+});
+test('recovery cannot override existing successful point or match another trip',async()=>{
+ const h=harness(),{qa,pending,setCurrent}=h;const url='https://maps.app.goo.gl/syntheticFood',item={id:'A',name:'Food',url};const trip={cloudId:'qa-one',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);qa.schedule(trip,item);await tick();pending[0].respond(point);await tick();
+ const rows=[{url_hash:createHash('sha256').update(url).digest('hex'),result:{status:'located',recoveredFrom:'v83-20261130',place:{id:'cid:123',lat:14,lon:101,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-redirect'}}}];
+ assert.equal(await qa.recoverTripPins(trip,rows),0);assert.equal(qa.geo(trip,item).place.lat,point.place.lat);setCurrent({...trip,cloudId:'qa-two'});assert.equal(await qa.recoverTripPins(trip,rows),0);
 });
