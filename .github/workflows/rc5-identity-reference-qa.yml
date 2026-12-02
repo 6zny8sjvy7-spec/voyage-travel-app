@@ -1,0 +1,46 @@
+name: RC5 autonomous identity and reference QA
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Full isolated regressions
+        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+      - name: Verify standalone build
+        run: |
+          node ops/maps/thai-worker/build-standalone.mjs /tmp/locator.mjs
+          node --check /tmp/locator.mjs
+          sha256sum /tmp/locator.mjs
+      - name: Actual public-source discovery for known public landmark (no live service writes)
+        run: |
+          cat > live-public-reference-qa.mjs <<'JS'
+          import {publicReference} from './ops/maps/thai-worker/public-reference.mjs';
+          import {termLanguage} from './ops/maps/thai-worker/translation.mjs';
+          const rows=[
+            {name:'洽圖洽市集',identity:'cid:10516346959717498187',expected:[13.8001134,100.5510401]},
+            {name:'Chatuchak Weekend Market',identity:'cid:10516346959717498187',expected:[13.8001134,100.5510401]},
+          ];
+          for(const row of rows){
+            const start=performance.now(),calls=[];
+            const fetcher=async(u,i)=>{const r=await fetch(u,i);calls.push([new URL(u).hostname,r.status]);return r;};
+            const v=await publicReference({...row,country:'TH',language:'th',languageOf:termLanguage,translate:async({names})=>{
+              const u=new URL('https://api.mymemory.translated.net/get');u.searchParams.set('q',names[0]);u.searchParams.set('langpair',termLanguage(names[0])+'|th');
+              const r=await fetcher(u,{redirect:'manual',signal:AbortSignal.timeout(4500)});
+              if(!r.ok)return [];
+              const j=await r.json();return Number(j.responseStatus)===200&&j.responseData?.translatedText?[j.responseData.translatedText]:[];
+            },fetcher,userAgent:'VOYAGE public reference QA (https://github.com/6zny8sjvy7-spec/voyage-travel-app)'});
+            console.log('REAL_PUBLIC_RESULT',JSON.stringify({name:row.name,status:v?.status,exact:v?.point?.lat===row.expected[0]&&v?.point?.lon===row.expected[1],source:v?.reference?.publisherUrl,ms:Math.round(performance.now()-start),calls}));
+          }
+          JS
+          node live-public-reference-qa.mjs
