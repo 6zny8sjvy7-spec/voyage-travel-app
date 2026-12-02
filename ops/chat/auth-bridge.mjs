@@ -7,12 +7,13 @@ export function chooseChatIdentity({roomId,trip,profile,identity,membership}){
  if(!uuid.test(roomId)||!trip||trip.id!==roomId||!Array.isArray(trip.people))throw Error("CHAT_ACCESS_DENIED");
  const valid=n=>typeof n==="string"&&n===n.trim()&&n.length>=1&&n.length<=30&&!["我","裝置恢復","裝置配對"].includes(n);
  const canonical=trip.people.filter(valid),fold=n=>n.normalize("NFKC").toLowerCase();
- const nickname=profile??(membership===true?(trip.owner===identity?.id?trip.ownerNickname:identity?.nickname):null);
+ // Do not use mutable auth user_metadata nickname as a chat authorization proof.
+ const nickname=profile??(membership===true&&trip.owner===identity?.id?trip.ownerNickname:null);
  if(!valid(nickname)||!canonical.includes(nickname)||canonical.filter(n=>fold(n)===fold(nickname)).length!==1)throw Error("CHAT_ACCESS_DENIED");
  return {roomId,nickname,members:[...new Set(canonical)].filter(n=>canonical.filter(x=>fold(x)===fold(n)).length===1)};
 }
 export async function loadAuthorizedContext({fetcher,base,publicKey,bearer,roomId,signal}){
- if(base!=="https://jebxjyxpuxgnmowndhqb.supabase.co"||typeof publicKey!=="string"||!publicKey||typeof bearer!=="string"||!bearer||!/^[0-9a-f-]{36}$/.test(roomId))throw Error("CHAT_ACCESS_DENIED");
+ if(base!=="https://jebxjyxpuxgnmowndhqb.supabase.co"||typeof publicKey!=="string"||!publicKey||typeof bearer!=="string"||!bearer||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(roomId))throw Error("CHAT_ACCESS_DENIED");
  const call=async(path,method="GET")=>{
   const res=await fetcher(base+path,{method,headers:{apikey:publicKey,Authorization:"Bearer "+bearer,Accept:"application/json",...(method==="POST"?{"Content-Type":"application/json"}:{})},...(method==="POST"?{body:"{}"}:{}),redirect:"error",signal});
   if(!res.ok)throw Error("CHAT_ACCESS_DENIED");return res.json();
