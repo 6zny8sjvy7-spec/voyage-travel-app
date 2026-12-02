@@ -18,12 +18,22 @@ jobs:
         with:
           node-version: '22'
       - name: Isolated app regression
-        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs ops/chat/auth-safety.test.mjs
+        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs ops/chat/auth-safety.test.mjs ops/chat/chat-archive.test.mjs ops/chat/chat-quota.test.mjs
       - name: Browser chat UI (no production requests)
         if: ${{ !cancelled() }}
         run: |
-          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
           node ops/chat/chat-browser.test.mjs
+      - name: Current app shell and unchanged trip data
+        if: ${{ !cancelled() }}
+        run: |
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/chat-shell.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/chat-shell.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/chat-shell.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/chat/home-shell-browser.mjs
+          node ops/maps/itinerary-single-map-browser.mjs
+          node ops/maps/itinerary-readable-browser.mjs
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
