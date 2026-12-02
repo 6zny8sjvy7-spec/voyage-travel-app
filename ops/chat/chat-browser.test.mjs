@@ -53,6 +53,34 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  const url=page.locator('[data-vc-message-id="url"]');assert.equal(await url.locator("a").count(),1);assert.equal(await url.locator("a").getAttribute("href"),"https://example.com/path");assert.equal(await url.locator("img").count(),0);assert.match(await url.textContent(),/javascript:alert/);cases++;
  await page.locator(".vc-msg").filter({has:url}).getByRole("button",{name:"回覆",exact:true}).click();assert.match(await page.locator(".vc-replybar").textContent(),/回覆：B/);
  await page.getByRole("textbox",{name:"訊息"}).fill("測試 😊");await page.getByRole("button",{name:"送出"}).click();assert.equal(await page.evaluate(()=>qa.sends[0].replyTo),"url");assert.equal(await page.evaluate(()=>qa.pending[0].text),"測試 😊");assert.match(await page.locator(".vc-msg").last().textContent(),/待傳送/);cases++;
+ // Simulate keyboard-height changes; actual iOS IME remains a separate device gate.
+ const input=page.getByRole("textbox",{name:"訊息"});
+ await input.fill("甲".repeat(2001));
+ assert.equal(await page.getByRole("button",{name:"送出"}).isDisabled(),true);
+ assert.equal(await page.locator(".vc-limit").textContent(),"2001 / 2000");
+ await input.fill("😊".repeat(2000));
+ assert.equal(await page.getByRole("button",{name:"送出"}).isEnabled(),true);
+ assert.equal(await page.locator(".vc-limit").textContent(),"2000 / 2000");
+ await input.fill("保留草稿");
+ await input.focus();
+ assert.equal(await input.evaluate(n=>getComputedStyle(n).fontSize),"16px");
+ await page.evaluate(()=>qa.scrollTo("long",120));
+ const anchorOffset=()=>page.locator('[data-vc-message-id="long"]').evaluate(b=>b.getBoundingClientRect().top-document.querySelector(".vc-scroll").getBoundingClientRect().top);
+ const initialOffset=await anchorOffset();
+ for(const height of [420,844,410,844,420]){
+  await page.setViewportSize({width:390,height});await page.waitForTimeout(150);
+  const g=await page.evaluate(()=>{
+   const v=visualViewport,r=document.querySelector(".vc-panel").getBoundingClientRect(),i=document.querySelector(".vc-inputrow textarea").getBoundingClientRect(),b=document.querySelector(".vc-send").getBoundingClientRect();
+   return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,vtop:v.offsetTop,vbottom:v.offsetTop+v.height,vright:v.offsetLeft+v.width,inputBottom:i.bottom,sendBottom:b.bottom,focused:document.activeElement===document.querySelector(".vc-inputrow textarea")};
+  });
+  assert.ok(g.bottom<=g.vbottom+1&&g.top>=g.vtop-1&&g.right<=g.vright+1&&g.left>=-1,JSON.stringify(g));
+  assert.ok(g.inputBottom<=g.vbottom+1&&g.sendBottom<=g.vbottom+1,JSON.stringify(g));
+  assert.ok(g.focused,"composer lost focus after viewport resize");
+  assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"reading position jumped on keyboard resize");
+ }
+ await page.evaluate(()=>qa.panel.render());
+ assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"reading position jumped on rerender");
+ assert.equal(await input.inputValue(),"保留草稿");cases++;
  await page.setViewportSize({width:390,height:420});await page.waitForTimeout(400);
  const bounds=await page.locator(".vc-send").boundingBox();assert.ok(bounds&&bounds.y>=0&&bounds.y+bounds.height<=421);cases++;
  await page.getByRole("button",{name:"載入更早訊息"}).click();assert.equal(await page.evaluate(()=>qa.stats().older),1);assert.equal(await page.locator(".vc-older").isVisible(),false);cases++;
