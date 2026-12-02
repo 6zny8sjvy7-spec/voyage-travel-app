@@ -1,0 +1,153 @@
+name: VOYAGE isolated fresh public URL methods
+on:
+  push:
+    branches: ['qa/rc5-front-20261202']
+    paths: ['.github/workflows/rc5-fresh-url-methods.yml']
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c37126c7f94a24736dd9775c29d53c909f91cc4d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Select unseen public URLs before resolving
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,urllib.error,json,os,re,html,subprocess,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: o=json.load(r)
+              assert o['success']
+              return o['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              try: d=api('/accounts/'+a['id']+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(a['id'])
+          assert len(accounts)==1
+          previous=api('/accounts/'+accounts[0]+'/d1/database/'+db+'/query',{'sql':'SELECT url FROM location_queue LIMIT 5000'})[0]['results']
+          def canonical(u):
+              a=urllib.parse.urlsplit(u);return a.netloc+a.path.rstrip('/')
+          seen={canonical(r['url']) for r in previous}
+          print('Prior queue exclusion count',len(seen))
+          sources=["https://www.tourismthailand.org/Articles/1-day-in-talat-noi","https://www.tourismthailand.org/Articles/wang-lang","https://www.tourismthailand.org/Articles/1-day-at-banglamphu","https://www.tourismthailand.org/Articles/talat-phlu","https://thai.tourismthailand.org/Articles/เส้นทางเดินกิน-ย่านอารีย์","https://thai.tourismthailand.org/Articles/สถานที่มูปังๆ-ต้อนรับปี-2568","https://www.thailandtravel.or.jp/festivalandevent/","https://www.thailandtravel.or.jp/news/129306/","https://www.thailandtravel.or.jp/news/128582/","https://www.thailandtravel.or.jp/heart-shape-mountain-seaview-koh-samui/"]
+          candidates={}
+          for u in sources:
+              safe=urllib.parse.quote(u,safe=':/%?=&')
+              p=subprocess.run(['curl','-L','--silent','--show-error','--max-time','10',safe],capture_output=True,text=True)
+              page=html.unescape(p.stdout).replace('\\/','/')
+              urls=re.findall(r'https://(?:maps\.app\.goo\.gl/[\w-]+|goo\.gl/maps/[\w-]+)',page)
+              for link in urls:
+                  candidates.setdefault(canonical(link),{'url':link,'source':u})
+              print('Publisher page',u,'unique links',len(set(urls)))
+              time.sleep(.5)
+          # Explicit links verified on the same public pages in the research step.
+          for slug in ["42TwgGFGJCZwHi4J7","DnJNSozKPpQ8H6Ka7","zXNQDY92MSWGd6z26","qDAF3xtibLYrHBm4A","sXeXRJUT15g5tnSV6","1pSF8jBpHGk7hAQc8","FRdiaLLK9AvMYWan7","GYgdeeEZzmTnZf4s5","9X7eahHr81eK9jFX6","UqWPWroz4AmjV8cy8","P1k97KQrKmjsHqJH7","VNnxNca2VG4xixLi9","Eb1L8qWQJdNBC7Jb6","Kb9ga8utTAE6i8Hi8","fsJje34dRfQ7JB5dA","FF3anTuFJCFX6hcP6","17FTjMQzteapkN767","A4Kr9HRQhp28Qj1h8","Bf9omSSJyHBknNWP9","nMpViP4o1dVuWUT9A","Tg3zdyjKgXi7wVgCA","8PTrUAqzS8uwu9Y7A","cLkwXhCMeVTpNEfY9","uoRFVskZsCMnN5Xo9","DjojmYDgSCknaPqJ7","yYiQWoj2fcraHPhE9","fXScHKZAcNzorfqz8","8tXoBkYG6nWAfeFz9","xBf3c9EvvBDepXXy6","BNQLDUhJuMRaZt4u5","TEmtzVP3h5a9gUmT7","FNcPU2TaUjoRxTSc6","vuEmqxSWB4qA7LG68","wnRyefNZCADzNAjG6"]:
+              u='https://maps.app.goo.gl/'+slug
+              candidates.setdefault(canonical(u),{'url':u,'source':'TAT public article links verified during research'})
+          for slug in ['2cNsGn7ZgM3ieEr2A','2bfU3Q2waLMenizH8']:
+              u='https://goo.gl/maps/'+slug
+              candidates.setdefault(canonical(u),{'url':u,'source':sources[3]})
+          chosen=[v for k,v in candidates.items() if k not in seen][:50]
+          for i,r in enumerate(chosen):r['id']=i+1
+          print('Fresh relative to live D1 URL keys:',len(chosen))
+          assert chosen
+          with open('/tmp/manifest.json','w') as f:json.dump(chosen,f)
+          PY
+      - name: Ordinary HTTP and browser pilot (no challenge bypass)
+        run: |
+          npm install --prefix /tmp/voyage-test --no-audit --no-fund playwright-core@1.65.1
+          cat > fresh-qa.mjs <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {performance} from 'node:perf_hooks';
+          import {destination,parse,isMaps,explicitSharePoint,identityKey,placeIdentifier,singlePlace} from './ops/maps/map-url.mjs';
+          import {chromium} from '/tmp/voyage-test/node_modules/playwright-core/index.mjs';
+          const rows=JSON.parse(readFileSync('/tmp/manifest.json'));
+          const delay=ms=>new Promise(r=>setTimeout(r,ms));
+          function point(u){
+            const p=parse(u);
+            if(!p||!isMaps(p)||!singlePlace(p))return null;
+            const x=explicitSharePoint(p);
+            return x&&x.lat>=5.5&&x.lat<=20.8&&x.lon>=97.25&&x.lon<=105.65?x:null;
+          }
+          const identity=u=>{const p=parse(u);return p&&isMaps(p)?identityKey(placeIdentifier(p)):''};
+          const results=[];
+          // Browser pilot uses an independently preselected subset; do not retry
+          // a URL after an explicit denial or attempt to solve any challenge.
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+          let browserDenied=false;
+          try {
+            for(const row of rows.slice(0,10)){
+              if(browserDenied)break;
+              const context=await browser.newContext();
+              const page=await context.newPage();const t=performance.now();
+              let status='no-destination',p=null,id='';
+              try{
+                const response=await page.goto(row.url,{waitUntil:'domcontentloaded',timeout:12000});
+                await delay(1000);
+                const url=page.url();const title=await page.title();
+                if([403,429].includes(response?.status())||/\/sorry(?:\/|\?|$)|consent\.google\./i.test(url)||/captcha|unusual traffic|verify you are human/i.test(title)){
+                  status='verification-or-consent';browserDenied=true;
+                }else{p=point(url);id=identity(url);status=p?'explicit-url-coordinate':id?'identity-only':'no-destination';}
+              }catch(e){status='navigation-error';}
+              await context.close();
+              row.browser={status,ms:Math.round(performance.now()-t),identity:id,point:p};
+              console.log('BROWSER_RESULT',JSON.stringify({id:row.id,...row.browser}));
+              await delay(500);
+            }
+          }finally{await browser.close();}
+          let httpDenied=false;
+          for(const row of rows){
+            if(httpDenied||row.browser?.status==='verification-or-consent'){
+              results.push({...row,http:{status:'not-run-after-denial'}});
+              continue;
+            }
+            const t=performance.now();let trace=[],blocked=false;
+            const fetcher=async(u,init)=>{
+              const r=await fetch(u,init);
+              const loc=r.headers.get('location')||'';
+              trace.push({status:r.status,identity:identity(loc)});
+              if([403,429].includes(r.status)||/\/sorry(?:\/|\?|$)/i.test(loc))blocked=true;
+              return r;
+            };
+            try{
+              const d=await destination(row.url,fetcher);
+              const p=d.url?point(d.url.href):null;
+              const id=d.url?identity(d.url.href):'';
+              const reason=d.lookupReason||d.result?.reason||'';
+              const status=p?'explicit-url-coordinate':blocked?'verification':id?'identity-only':reason||'no-destination';
+              const http={status,ms:Math.round(performance.now()-t),identity:id,point:p,reason,trace};
+              results.push({...row,http});
+              console.log('HTTP_RESULT',JSON.stringify({id:row.id,...http}));
+              // Stop the batch if the provider explicitly denies further access.
+              if(blocked)httpDenied=true;
+            }catch(e){results.push({...row,http:{status:'network-error',ms:Math.round(performance.now()-t)}});}
+            await delay(750);
+          }
+          const counts=method=>Object.fromEntries([...new Set(results.map(r=>r[method]?.status||'not-run'))].map(k=>[k,results.filter(r=>(r[method]?.status||'not-run')===k).length]));
+          console.log('SAMPLE_SUMMARY',JSON.stringify({selected:rows.length,http:counts('http'),browser:counts('browser'),httpDenied,browserDenied,cloudflareBrowserSeconds:0,productionWrites:0}));
+          writeFileSync('/tmp/results.json',JSON.stringify(results,null,2));
+          JS
+          node fresh-qa.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-fresh-public-url-results
+          path: /tmp/results.json
+          if-no-files-found: warn
