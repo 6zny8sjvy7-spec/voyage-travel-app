@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><title>VOYAGE 聊天室手機驗收</title><style>body{margin:0;background:#f6f6fa;color:#27324c;font:16px/1.5 system-ui,sans-serif;padding:16px}main{max-width:560px;margin:auto}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:20px}button{font:inherit;cursor:pointer}#open{width:100%;padding:14px;border:0;border-radius:12px;background:#27324c;color:white}small{color:#65728b}li{margin:8px 0}#status{background:#fff;padding:12px;border-radius:10px}</style></head><body><main><header><h1>VOYAGE 手機驗收</h1><div id="entry"></div></header><p>這是實際候選版聊天室介面，內含合成訊息；不讀取旅行帳號、不連接資料庫、不傳送網路請求。</p><button id="open">開始聊天室操作測試</button><ol><li>點選輸入框，確認鍵盤彈出後仍看得到輸入框及送出。</li><li>試打文字，垂直翻閱、在訊息氣泡內向左滑，確認回覆而非離開頁面。</li><li>長按自己的訊息，試編輯及收回；點擊引用及已讀數字。</li><li>開啟後 20 秒模擬新訊息。若正在翻閱舊訊息，畫面應保留閱讀位置。</li><li>點返回，確認聊天室可以關閉。</li></ol><p id="status">尚未開始。</p><small>測試訊息只存在本頁記憶體，重新整理即清除。此頁不是正式聊天室，也不能驗證實際旅伴登入。</small></main><div id="host"></div><script type="module">
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><title>VOYAGE 聊天室手機驗收</title><style>body{margin:0;background:#f6f6fa;color:#27324c;font:16px/1.5 system-ui,sans-serif;padding:16px}main{max-width:560px;margin:auto}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:20px}button{font:inherit;cursor:pointer}#open{width:100%;padding:14px;border:0;border-radius:12px;background:#27324c;color:white}small{color:#65728b}li{margin:8px 0}#status{background:#fff;padding:12px;border-radius:10px}</style></head><body><main><header><h1>VOYAGE 手機驗收・精簡版 2</h1><div id="entry"></div></header><p>這是實際候選版聊天室介面，內含合成訊息；不讀取旅行帳號、不連接資料庫、不傳送網路請求。</p><button id="open">開始聊天室操作測試</button><ol><li>點選輸入框，確認鍵盤彈出後仍看得到輸入框及送出。</li><li>試打文字，垂直翻閱、在訊息氣泡內向左滑，確認回覆而非離開頁面。</li><li>長按後放開才顯示操作選單；按住再左滑則直接回覆。試編輯、收回及點已讀數字。</li><li>開啟後 20 秒模擬新訊息。若正在翻閱舊訊息，畫面應保留閱讀位置。</li><li>點返回，確認聊天室可以關閉。</li></ol><p id="status">尚未開始。</p><small>測試訊息只存在本頁記憶體，重新整理即清除。此頁不是正式聊天室，也不能驗證實際旅伴登入。</small></main><div id="host"></div><script type="module">
 
 // VOYAGE low-storage chat read state. No message-per-reader receipts. Not production wired.
 // at: exact Firestore timestamp in microseconds; id breaks ties. Client visibility is best-effort, not proof of human reading.
@@ -62,64 +62,61 @@ function splitPlainChatText(value){
  return parts;
 }
 
-// Restrict gesture recognition to message bubbles and let the browser handle vertical scroll and zoom.
+// A stationary hold opens the menu on release; holding then swiping left replies once.
 function bindMessageGestures(node,{reply,menu}) {
  const win=node.ownerDocument.defaultView;
- let point=null,timer=0,suppressClick=false;
+ let point=null,timer=0,suppressClick=false,lastTouch=-Infinity;
  const cancelTimer=()=>{win.clearTimeout(timer);timer=0};
  function reset(){cancelTimer();node.style.removeProperty("translate");node.removeAttribute("data-vc-swipe");point=null;}
+ const interactive=event=>event.target.closest("a,button");
  node.style.touchAction="pan-y pinch-zoom";
+ node.style.userSelect="none";node.style.webkitUserSelect="none";node.style.webkitTouchCallout="none";
+ node.tabIndex=0;node.setAttribute("aria-label","訊息，長按或按 Enter 開啟操作，向左滑回覆");
  node.addEventListener("pointerdown",event=>{
-  // A second touch cancels a pending long press or swipe rather than replying during a pinch.
-  if(!event.isPrimary){if(event.pointerType==="touch"&&point){suppressClick=true;reset()}return;}
+  if(!event.isPrimary){if(event.pointerType==="touch"&&point){suppressClick=true;reset()}return}
   suppressClick=false;
-  if(event.pointerType==="mouse"||event.button!==0||event.target.closest("a,button"))return;
-  const viewport=win.visualViewport;
-  const left=viewport?.offsetLeft??0,right=left+(viewport?.width??win.innerWidth);
-  if(event.clientX-left<28||right-event.clientX<28)return;
-  reset();
-  point={id:event.pointerId,x:event.clientX,y:event.clientY,mode:"pending",distance:0};
-  timer=win.setTimeout(()=>{
-   if(point?.mode!=="pending")return;
-   point.mode="menu";suppressClick=true;menu();
-  },475);
+  if(event.pointerType==="mouse"||event.button!==0||interactive(event))return;
+  lastTouch=Date.now();
+  const viewport=win.visualViewport,left=viewport?.offsetLeft??0,right=left+(viewport?.width??win.innerWidth);
+  // Reserve the native screen edge; do not reject the whole left-aligned bubble.
+  if(event.clientX-left<20||right-event.clientX<20)return;
+  reset();point={id:event.pointerId,x:event.clientX,y:event.clientY,mode:"pending",distance:0,held:false};
+  timer=win.setTimeout(()=>{if(point?.mode==="pending")point.held=true},475);
  });
  node.addEventListener("pointermove",event=>{
   if(point?.id!==event.pointerId)return;
   const dx=event.clientX-point.x,dy=event.clientY-point.y;
-  if(Math.hypot(dx,dy)>9)cancelTimer();
+  if(Math.hypot(dx,dy)>9){cancelTimer();point.held=false}
   if(point.mode==="pending"){
    if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)*0.60){point.mode="vertical";return}
-   if(dx<-14&&-dx>Math.abs(dy)*1.75){
-    point.mode="reply";
-    try{node.setPointerCapture(event.pointerId)}catch{}
-   }else if(dx>14)point.mode="vertical";
+   if(dx<-12&&-dx>Math.abs(dy)*1.75){point.mode="reply";try{node.setPointerCapture(event.pointerId)}catch{}}
+   else if(dx>14)point.mode="vertical";
   }
-  if(point.mode==="reply"){
-   point.distance=Math.max(0,-dx);
-   node.style.translate=Math.max(-57,Math.min(0,dx))+"px 0";
-   node.dataset.vcSwipe=point.distance>=48?"ready":"drag";
-  }
+  if(point.mode==="reply"){point.distance=Math.max(0,-dx);node.style.translate=Math.max(-48,Math.min(0,dx))+"px 0";node.dataset.vcSwipe=point.distance>=36?"ready":"drag"}
  });
  node.addEventListener("pointerup",event=>{
   if(point?.id!==event.pointerId)return;
-  const activate=point.mode==="reply"&&point.distance>=48&&Math.abs(event.clientY-point.y)*1.75<point.distance;
-  suppressClick=point.mode==="reply"||point.mode==="menu";
-  reset();
-  if(activate)reply();
+  const dx=event.clientX-point.x,dy=event.clientY-point.y;
+  const activate=point.mode==="reply"&&dx<=-36&&-dx>Math.abs(dy)*1.75;
+  const hold=point.mode==="pending"&&point.held&&Math.hypot(dx,dy)<=9;
+  suppressClick=activate||hold||point.mode==="reply";lastTouch=Date.now();reset();
+  if(activate)reply();else if(hold)menu();
  });
  node.addEventListener("pointercancel",reset);
  node.addEventListener("lostpointercapture",reset);
- node.addEventListener("pointerleave",()=>{if(point?.mode==="pending")reset()});
  node.addEventListener("contextmenu",event=>{
-  if(event.target.closest("a,button"))return;
-  event.preventDefault();
-  if(point?.mode==="menu")return;
+  if(interactive(event))return;event.preventDefault();
+  // iOS may dispatch contextmenu before the finger has lifted. Do not interrupt a swipe.
+  if(point||Date.now()-lastTouch<1000)return;
   reset();menu();
  });
+ node.addEventListener("keydown",event=>{
+  if(interactive(event)||event.target!==node)return;
+  if(event.key==="Enter"||event.key===" "||event.key==="ContextMenu"||(event.shiftKey&&event.key==="F10")){event.preventDefault();menu()}
+ });
  node.addEventListener("click",event=>{
-  if(!suppressClick)return;
-  suppressClick=false;event.preventDefault();event.stopImmediatePropagation();
+  if(suppressClick){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();return}
+  if(!interactive(event)&&event.pointerType==="mouse"&&Date.now()-lastTouch>=1000)menu();
  },true);
  return reset;
 }
@@ -155,10 +152,10 @@ function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoad
  const doc=host.ownerDocument;
  const e=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
  const root=e("section","vc-panel"),style=e("style");root.setAttribute("role","dialog");root.setAttribute("aria-label","旅伴聊天室");root.setAttribute("aria-modal","true");style.textContent=`
- .vc-panel{position:fixed;inset:auto;top:var(--vc-top,0px);left:var(--vc-left,0px);width:var(--vc-width,100%);height:var(--vc-height,100dvh);box-sizing:border-box;z-index:2147483000;display:flex;flex-direction:column;min-height:0;background:var(--card,#fff);color:var(--ink,#27324c);border:1px solid var(--line,#eae3dc);border-radius:0;overflow:hidden;font:inherit}.vc-unread{display:flex;align-items:center;gap:8px;color:var(--muted,#777e98);font-size:12px;margin:14px 0}.vc-unread:before,.vc-unread:after{content:"";height:1px;flex:1;background:#b4c3dc}.vc-read-detail{padding:12px;border:1px solid var(--line,#eae3dc);border-radius:12px;max-width:90%;background:var(--card,#fff);font-size:12px;white-space:pre-wrap}.vc-panel .vc-read-count{padding:3px 7px;font-size:11px}.vc-panel .vc-head{padding-top:max(14px,env(safe-area-inset-top))}
+ .vc-panel{position:fixed;inset:auto;top:var(--vc-top,0px);left:var(--vc-left,0px);width:var(--vc-width,100%);height:var(--vc-height,100dvh);box-sizing:border-box;z-index:2147483000;display:flex;flex-direction:column;min-height:0;background:var(--card,#fff);color:var(--ink,#27324c);border:1px solid var(--line,#eae3dc);border-radius:0;overflow:hidden;font:inherit}.vc-unread{display:flex;align-items:center;gap:8px;color:var(--muted,#777e98);font-size:12px;margin:14px 0}.vc-unread:before,.vc-unread:after{content:"";height:1px;flex:1;background:#b4c3dc}.vc-read-detail{padding:12px;border:1px solid var(--line,#eae3dc);border-radius:12px;max-width:90%;background:var(--card,#fff);font-size:12px;white-space:pre-wrap}.vc-panel .vc-read-count{padding:1px 4px;font-size:11px;background:transparent;color:var(--muted,#777e98)}.vc-panel .vc-head{padding-top:max(14px,env(safe-area-inset-top))}
  .vc-panel *{box-sizing:border-box}.vc-head{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line,#eae3dc)}.vc-heading{flex:1;min-width:0}.vc-heading strong{display:block;overflow-wrap:anywhere}.vc-caption,.vc-meta,.vc-status{font-size:12px;color:var(--muted,#777e98)}
  .vc-panel button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:8px 12px;color:var(--ink,#27324c);background:var(--soft,#f0f0fa)}.vc-panel button:disabled{opacity:.5;cursor:default}.vc-panel button:focus-visible,.vc-panel textarea:focus-visible{outline:2px solid var(--blue,#4469dd)}
- .vc-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;padding:10px 12px;background:linear-gradient(160deg,#edf2fb88,#faf2e988)}.vc-older{display:block;margin:0 auto 8px}.vc-msg{display:flex;flex-direction:column;align-items:flex-start;margin:10px 0;max-width:100%}.vc-msg.mine{align-items:flex-end}.vc-bubble{max-width:85%;background:#fff;border:1px solid var(--line,#eae3dc);border-radius:4px 17px 17px 17px;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#27324c}.mine .vc-bubble{background:#e2eaff;border-color:#d3def8;border-radius:17px 4px 17px 17px}.vc-bubble a{color:#2453b2;text-decoration:underline;overflow-wrap:anywhere}.vc-meta{margin:3px 2px}.vc-panel .vc-reply{font-size:11px;padding:3px 7px}.vc-quote{border-left:3px solid #8ca6d9;padding:3px 7px;margin-bottom:5px;font-size:12px;white-space:normal;overflow:hidden}.vc-composer{padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line,#eae3dc)}.vc-inputrow{display:flex;align-items:flex-end;gap:8px}.vc-inputrow textarea{flex:1;min-width:0;resize:none;max-height:110px;min-height:44px;border:1px solid var(--line,#eae3dc);border-radius:14px;padding:9px;font:inherit;font-size:16px;background:var(--card,#fff);color:inherit}.vc-panel .vc-send{background:var(--blue,#4469dd);color:#fff;min-height:44px}.vc-status{min-height:18px;margin-bottom:4px}.vc-limit{font-size:11px;color:var(--muted,#777e98);text-align:right}.vc-limit[data-over=true]{color:#a33b33}.vc-empty{text-align:center;color:var(--muted,#777e98);padding:36px 0;font-size:13px}.vc-replybar{display:flex;align-items:center;gap:8px;margin-bottom:6px}.vc-replybar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vc-new{position:absolute;right:14px;bottom:8px;z-index:2;box-shadow:0 2px 10px #26334c33}.vc-feed-wrap{position:relative;display:flex;flex:1;min-height:0;flex-direction:column}.vc-panel [hidden]{display:none!important}.vc-bubble[data-vc-swipe]{position:relative}.vc-bubble[data-vc-swipe=ready]::after{content:"↶";position:absolute;left:100%;top:35%;padding-left:8px;color:#4469dd}.vc-menu{display:flex;gap:5px;flex-wrap:wrap;padding:4px 0}.vc-panel .vc-quote{display:block;text-align:left;max-width:100%}.vc-highlight{outline:2px solid #8ca6d9;border-radius:9px}.vc-scroll{overscroll-behavior-x:contain}`;
+ .vc-scroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;padding:10px 12px;background:linear-gradient(160deg,#edf2fb88,#faf2e988)}.vc-older{display:block;margin:0 auto 8px}.vc-msg{display:flex;flex-direction:column;align-items:flex-start;margin:7px 0;max-width:100%}.vc-msg.mine{align-items:flex-end}.vc-bubble{max-width:85%;background:#fff;border:1px solid var(--line,#eae3dc);border-radius:4px 17px 17px 17px;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#27324c}.mine .vc-bubble{background:#e2eaff;border-color:#d3def8;border-radius:17px 4px 17px 17px}.vc-bubble a{color:#2453b2;text-decoration:underline;overflow-wrap:anywhere}.vc-meta{margin:2px 2px}.vc-quote{border-left:3px solid #8ca6d9;padding:3px 7px;margin-bottom:5px;font-size:12px;white-space:normal;overflow:hidden}.vc-composer{padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line,#eae3dc)}.vc-inputrow{display:flex;align-items:flex-end;gap:8px}.vc-inputrow textarea{flex:1;min-width:0;resize:none;max-height:110px;min-height:44px;border:1px solid var(--line,#eae3dc);border-radius:14px;padding:9px;font:inherit;font-size:16px;background:var(--card,#fff);color:inherit}.vc-panel .vc-send{background:var(--blue,#4469dd);color:#fff;min-height:44px}.vc-status{min-height:18px;margin-bottom:4px}.vc-limit{font-size:11px;color:var(--muted,#777e98);text-align:right}.vc-limit[data-over=true]{color:#a33b33}.vc-empty{text-align:center;color:var(--muted,#777e98);padding:36px 0;font-size:13px}.vc-replybar{display:flex;align-items:center;gap:8px;margin-bottom:6px}.vc-replybar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vc-new{position:absolute;right:14px;bottom:8px;z-index:2;box-shadow:0 2px 10px #26334c33}.vc-feed-wrap{position:relative;display:flex;flex:1;min-height:0;flex-direction:column}.vc-panel [hidden]{display:none!important}.vc-bubble[data-vc-swipe]{position:relative}.vc-bubble[data-vc-swipe=ready]::after{content:"↶";position:absolute;left:100%;top:35%;padding-left:8px;color:#4469dd}.vc-menu{display:flex;gap:5px;flex-wrap:wrap;padding:6px;background:var(--card,#fff);border:1px solid var(--line,#eae3dc);border-radius:12px;box-shadow:0 3px 12px #27324c18;max-width:100%}.vc-panel .vc-menu button{font-size:14px;min-height:40px}.vc-bubble:focus-visible{outline:2px solid var(--blue,#4469dd)}.vc-panel .vc-quote{display:block;text-align:left;max-width:100%}.vc-highlight{outline:2px solid #8ca6d9;border-radius:9px}.vc-scroll{overscroll-behavior-x:contain}`;
  const head=e("header","vc-head"),heading=e("div","vc-heading");
  heading.append(e("strong","",String(roomName||"旅伴聊天室")),e("div","vc-caption","旅伴聊天室 · 文字、Emoji、網址"));
  const close=e("button","","‹ 返回");close.type="button";head.append(close,heading);
@@ -198,7 +195,7 @@ function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoad
  scroller.addEventListener("scroll",onScroll,{passive:true});doc.addEventListener("visibilitychange",resetScan);win.addEventListener("focus",scheduleScan);win.addEventListener("blur",resetScan);win.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("scroll",queueViewport);
  const cleanup=()=>{gestureCleanup.forEach(fn=>fn());win.clearTimeout(highlightTimer);cancelScan();visibility.clear();scroller.removeEventListener("scroll",onScroll);doc.removeEventListener("visibilitychange",resetScan);win.removeEventListener("focus",scheduleScan);win.removeEventListener("blur",resetScan);win.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("scroll",queueViewport);if(viewportFrame!==null)win.cancelAnimationFrame(viewportFrame);doc.body.style.overflow=oldOverflow;root.remove()};
  const setReply=m=>{if(editing)return;reply=m?.id??null;replyText.textContent=m?"回覆："+resolveName(m.senderId)+"｜"+m.text.slice(0,150):"";replybar.hidden=!m};
- function selectReply(m){setReply(m);input.focus({preventScroll:true})}
+ function selectReply(m){activeMenu?.remove();activeMenu=null;setReply(m);input.focus({preventScroll:true})}
  function edit(m){
   setReply(null);draftBeforeEdit=input.value;editing=m;input.value=m.text;
   replyText.textContent="編輯訊息";replybar.hidden=false;input.focus({preventScroll:true});updateLimit();
@@ -262,8 +259,6 @@ function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴",onLoad
    wrap.append(bubble,e("div","vc-meta",time(m)+(isPending?" · 待傳送":m.revision&&!m.retracted?" · 已編輯":"")));
    if(mine&&!isPending&&Number.isSafeInteger(m.at)){const detail=readDetails(m,getMembers(),getReceipts());const button=e("button","vc-read-count",receiptsReady()?"已讀 "+detail.read.length:"已讀確認中");button.type="button";button.setAttribute("aria-expanded",String(openDetails===m.id));button.addEventListener("click",()=>{openDetails=openDetails===m.id?null:m.id;render()});wrap.append(button);if(openDetails===m.id&&receiptsReady())wrap.append(e("div","vc-read-detail","已讀："+(detail.read.map(x=>x.name).join("、")||"尚無")+"\n尚未確認已讀："+(detail.unread.map(x=>x.name).join("、")||"無")))}
    if(!isPending&&!m.retracted){
-    const b=e("button","vc-reply","回覆");b.type="button";b.addEventListener("click",()=>selectReply(m));wrap.append(b);
-    const actions=e("button","vc-reply","訊息操作");actions.type="button";actions.onclick=()=>menuFor(wrap,m,mine);wrap.append(actions);
     gestureCleanup.push(bindMessageGestures(bubble,{reply:()=>selectReply(m),menu:()=>menuFor(wrap,m,mine)}));
    }
    feed.append(wrap);
