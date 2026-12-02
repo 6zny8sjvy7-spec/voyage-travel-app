@@ -355,9 +355,9 @@
 
   function renderLocationBadge(row,item,value,dist,activate){
     let inline=row.querySelector('.voyage-location-badge');
-    if (!inline) {inline=make('button');inline.type='button';inline.className='voyage-location-badge';const main=row.querySelector('.v1-item-main')||row;const title=main.querySelector('strong');if(title)title.after(inline);else main.append(inline);}
+    if (!inline) {inline=make('button');inline.type='button';inline.className='voyage-location-badge';const main=row.querySelector('.v1-item-main')||row;const heading=row.querySelector('.v3-event-title'),title=main.querySelector('strong');if(heading)heading.append(inline);else if(title)title.after(inline);else main.append(inline);}
     let why=row.querySelector('.voyage-location-reason');
-    if(!why){why=make('small');why.className='voyage-location-reason';why.hidden=true;inline.after(why);}
+    if(!why){why=make('small');why.className='voyage-location-reason';why.hidden=true;const heading=row.querySelector('.v3-event-title');if(heading)heading.after(why);else inline.after(why);}
     const explanation=statusDetail(value);
     const statusKey=JSON.stringify([link(item),value.status,value.reason,value.identityLookup]);
     if(inline.dataset.statusKey!==statusKey)why.hidden=true;
@@ -637,7 +637,13 @@
           const venue=venueText(value.place);
           if(venue&&!item.venueName&&!item.mall&&!item.floor&&!item.unit)metadata.append(make('small',venue));
           const count=eventCount(trip,item,collection);
-          if(collection==='foodWishlist'&&count)metadata.append(make('small','已加入每日行程 '+count+' 次'));
+          if(collection==='foodWishlist'){
+            let badge=row.querySelector('.voyage-scheduled-status');
+            if(count){
+              if(!badge){badge=make('span');badge.className='ideas-status voyage-scheduled-status';const main=row.querySelector('.v1-item-main');if(main)main.after(badge);else row.append(badge);}
+              badge.textContent='已安排到行程 '+count+' 次';
+            }else if(badge)badge.remove();
+          }
           metadata.hidden=!metadata.childElementCount;
         }
         if(!daily)row.hidden=Boolean(value.place)&&!filtered.includes(currentRows[i]);
