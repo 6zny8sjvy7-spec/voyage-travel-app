@@ -1,0 +1,59 @@
+name: RC5 complementary 13 real public share samples
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-identity-reference-extra.yml']
+permissions:
+  contents: read
+jobs:
+  cold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Cold candidate Worker, genuine public shares, no production writes
+        run: |
+          cat > cold-diverse.mjs <<'JS'
+          import {qaD1} from './ops/maps/qa-d1.mjs';
+          import worker from './ops/maps/thai-worker/worker.mjs';
+          import {parse,isMaps,placeIdentifier,identityKey,explicitSharePoint} from './ops/maps/map-url.mjs';
+          const samples=[["sight","EmSphere","https://maps.app.goo.gl/yLF6nRD6CPw2ZgUk8","bkk phrom phong"],["sight","EmQuartier","https://maps.app.goo.gl/XEYECM4gq8i8nJM48","bkk phrom phong"],["sight","班哲希利公園","https://maps.app.goo.gl/fyfySyDidkTAR3Yv5","bkk phrom phong"],["sight","帕拉邁伊卡瓦寺","https://maps.app.goo.gl/xxWfL1cZN7NyXr2KA","bkk koh kret"],["sight","Pa Tum Pottery Factory","https://maps.app.goo.gl/WM7VBz3ufPwnfzSC8","bkk koh kret"],["sight","Onnuch Fresh Mart","https://maps.app.goo.gl/rFzQUyS4oqDTp7xt8","bkk on nut"],["sight","Century The Movie Plaza","https://maps.app.goo.gl/FYvazttiYreEFTJq7","bkk on nut"],["food","KobeTonteki","https://maps.app.goo.gl/bn1bBFhb1Wio8jbMA","bkk phrom phong"],["food","Everyday Thai Tea","https://maps.app.goo.gl/fPYr6ejqZ8RmMc8d7","bkk banthat thong"],["food","HAAB.BKK Bantadthong","https://maps.app.goo.gl/UeT1uxZ15ZscPSms5","bkk banthat thong"],["food","Lek Yai Traditional Tom Yum Noodles Sam Yan","https://maps.app.goo.gl/Cy2EqkhTCsRrAhdT7","bkk banthat thong"],["food","Toe Jung Aong Noodle Bar","https://maps.app.goo.gl/UchQoGqMh3AXEkRx6","bkk banthat thong"],["food","Saneh Larb Koi","https://maps.app.goo.gl/K5oQA7bUBhg8YLQ7A","bkk banthat thong"]];
+          const {db,sqlite}=qaD1();
+          const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,DATA_USER_AGENT:'VOYAGE public reference QA (https://github.com/6zny8sjvy7-spec/voyage-travel-app)',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',NEARBY_OSM:'0'};
+          const nativeFetch=globalThis.fetch;
+          const blocked=new Set();
+          let trace=[];
+          globalThis.fetch=async(input,init)=>{
+            const u=new URL(input instanceof Request?input.url:input);
+            if(blocked.has(u.hostname)){trace.push({host:u.hostname,skipped:true});return new Response(null,{status:429});}
+            const res=await nativeFetch(input,init);
+            const raw=res.headers.get('location');
+            let target=null;
+            try{if(raw)target=parse(new URL(raw,u).href);}catch{}
+            if([403,429].includes(res.status))blocked.add(u.hostname);
+            if(target&&isMaps(target)&&/^\/sorry(?:\/|$)/.test(target.pathname))blocked.add(target.hostname);
+            trace.push({host:u.hostname,status:res.status,identity:target&&isMaps(target)?identityKey(placeIdentifier(target)):undefined,point:target&&isMaps(target)?explicitSharePoint(target):undefined});
+            return res;
+          };
+          const rows=[];
+          for(const [category,name,url,source] of samples){
+            trace=[];const t=performance.now();
+            const response=await worker.fetch(new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name,url})}),env);
+            const v=await response.json();
+            const p=v.place;const located=v.status==='located'&&!v.previewOnly&&!p?.previewOnly&&Number.isFinite(p?.lat)&&Number.isFinite(p?.lon);
+            const original=trace.find(t=>t.host===new URL(url).hostname&&t.identity);
+            const exact=original?.point?located&&p.lat===original.point.lat&&p.lon===original.point.lon:null;
+            const identity=original?.identity?located&&p.destinationIdentity===original.identity:null;
+            const row={category,name,source,url,status:v.status,reason:v.reason,located,method:v.recoveredFrom||p?.source,exact,identity,ms:Math.round(performance.now()-t),trace};
+            rows.push(row);console.log('SAMPLE_RESULT',JSON.stringify(row));
+            await new Promise(r=>setTimeout(r,1000));
+          }
+          console.log('DIVERSE_SUMMARY',JSON.stringify({n:rows.length,located:rows.filter(r=>r.located).length,byCategory:Object.fromEntries([...new Set(rows.map(r=>r.category))].map(c=>[c,{n:rows.filter(r=>r.category===c).length,located:rows.filter(r=>r.category===c&&r.located).length}])),methods:Object.fromEntries([...new Set(rows.filter(r=>r.located).map(r=>r.method))].map(m=>[m,rows.filter(r=>r.located&&r.method===m).length])),coordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,identityMismatch:rows.filter(r=>r.identity===false&&r.located).length,blocked:[...blocked],cloudflareBrowserSeconds:0,productionWrites:0}));
+          sqlite.close();
+          JS
+          node cold-diverse.mjs
