@@ -149,3 +149,14 @@ test('same verified mall across mixed provenance and exact coincident points sta
  assert.equal(JSON.stringify(qa.groupLocatedRows(rows,true).map(g=>g.map(x=>x.item.id))),JSON.stringify([['A','B','C'],['D'],['E']]));
  assert.equal(qa.knownMetadata('尚未取得',''), '');assert.equal(qa.knownMetadata('未知',' Bangkok '),'Bangkok');
 });
+
+test('verified public reference accepts exact matching identity, preserves earlier recovery and rejects mismatches',async()=>{
+ const {qa,setCurrent}=harness(),url='https://maps.app.goo.gl/publicReferenceQA',item={id:'new-reference',name:'Synthetic new reference',url},trip={cloudId:'reference-trip',countryCode:'TH',ideaPlaces:[item],foodWishlist:[],days:[]};setCurrent(trip);
+ const point={status:'located',final:true,recoveredFrom:'verified-public-reference-v1',place:{id:'cid:123',destinationIdentity:'cid:123',lat:13.8001134,lon:100.5510401,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-same-identity'},reference:{identity:'cid:123',publisherUrl:'https://example.org/place',verifiedAt:'2026-12-02T05:21:00Z'}};
+ const hash=createHash('sha256').update(url).digest('hex');
+ assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result:{...point,reference:{...point.reference,identity:'cid:999'}}}]),0);
+ assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result:point}]),1);
+ assert.equal(qa.geo(trip,item).place.lat,point.place.lat);
+ assert.equal(qa.geo(trip,item).place.lon,point.place.lon);
+ assert.equal(item.url,url);
+});

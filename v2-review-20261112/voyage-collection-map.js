@@ -68,11 +68,17 @@
   const positionKey = (trip,item) => JSON.stringify([country(trip),link(item)]);
   const requestKey = (trip,item) => JSON.stringify([country(trip),link(item),String(item.name||'').trim(),String(item.address||'').trim()]);
   const storageKey=key=>'voyage-open-position-v1:'+key;
+  function verifiedRecovery(value){
+    if(value?.recoveredFrom==='v83-20261130')return true;
+    const p=value?.place,ref=value?.reference;
+    if(value?.recoveredFrom!=='verified-public-reference-v1'||p?.bookmarkOrigin!=='prior-verified-same-identity'||!ref||ref.identity!==p.destinationIdentity||p.id!==ref.identity||!/^cid:\d{1,20}$/.test(ref.identity))return false;
+    try{const u=new URL(ref.publisherUrl);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname&&Number.isFinite(Date.parse(ref.verifiedAt));}catch{return false;}
+  }
   function savable(value){
     if(value?.status!=='located'||value.previewOnly||value.place?.previewOnly)return false;
     const p=value.place;
     if(!p||!Number.isFinite(p.lat)||Math.abs(p.lat)>90||!Number.isFinite(p.lon)||Math.abs(p.lon)>180)return false;
-    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&(['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin)||(['prior-verified-redirect','prior-verified-same-identity'].includes(p.bookmarkOrigin)&&value.recoveredFrom==='v83-20261130'));
+    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&(['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin)||(['prior-verified-redirect','prior-verified-same-identity'].includes(p.bookmarkOrigin)&&verifiedRecovery(value)));
     const policy={
       Wikidata:['CC0-1.0'],OpenStreetMap:['ODbL-1.0'],'Taiwan Government Open Data':['TW-OGL-1.0'],
       'Overture Places':['CC0-1.0','CDLA-Permissive-2.0','ODbL-1.0','Apache-2.0','MIT']
@@ -211,7 +217,7 @@
   async function recoverTripPins(trip,records){
     const isCurrent=()=>U.current()?.cloudId===trip.cloudId&&country(U.current())===country(trip);
     if(!trip.cloudId||!Array.isArray(records)||!isCurrent())return 0;
-    const valid=new Map(records.filter(r=>/^[a-f0-9]{64}$/.test(r.url_hash)&&savable(r.result)&&r.result.recoveredFrom==='v83-20261130').map(r=>[r.url_hash,r.result]));
+    const valid=new Map(records.filter(r=>/^[a-f0-9]{64}$/.test(r.url_hash)&&savable(r.result)&&verifiedRecovery(r.result)).map(r=>[r.url_hash,r.result]));
     if(!valid.size)return 0;
     let count=0;
     for(const item of collectionItems(U.current())){
