@@ -27,7 +27,7 @@ function harness(store=new Map()){
  const ctx={crypto:webcrypto,TextEncoder,Uint8Array,URL,AbortSignal,Date:{now:()=>currentTime},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
  vm.createContext(ctx);
  const cutoff=mapSource.indexOf('  function makePanel(');assert.ok(cutoff>0);
- vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery};\n})();',ctx);
+ vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery,groupLocatedRows,knownMetadata};\n})();',ctx);
  return {qa:ctx.qa,pending,store,window:ctx.window,setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
 }
 test('actual frontend queue and badge: editing clears prior warning, late old reply cannot replace new point, share links remain neutral',async()=>{
@@ -140,4 +140,12 @@ test('recovery cannot override existing successful point or match another trip',
  const h=harness(),{qa,pending,setCurrent}=h;const url='https://maps.app.goo.gl/syntheticFood',item={id:'A',name:'Food',url};const trip={cloudId:'qa-one',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);qa.schedule(trip,item);await tick();pending[0].respond(point);await tick();
  const rows=[{url_hash:createHash('sha256').update(url).digest('hex'),result:{status:'located',recoveredFrom:'v83-20261130',place:{id:'cid:123',lat:14,lon:101,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'prior-verified-redirect'}}}];
  assert.equal(await qa.recoverTripPins(trip,rows),0);assert.equal(qa.geo(trip,item).place.lat,point.place.lat);setCurrent({...trip,cloudId:'qa-two'});assert.equal(await qa.recoverTripPins(trip,rows),0);
+});
+
+test('same verified mall across mixed provenance and exact coincident points stay independently selectable',()=>{
+ const {qa}=harness(),row=(id,lat,lon,level,destinationIdentity)=>({item:{id},value:{place:{lat,lon,level,destinationIdentity}}});
+ const rows=[row('A',13.75,100.52,'mall','mall:one'),row('B',13.75,100.52,'coordinate','mall:one'),row('C',13.75,100.52,'coordinate','unknown'),row('D',13.7501,100.52,'coordinate','mall:one'),row('E',14.49,100.72,'coordinate','other')];
+ assert.equal(JSON.stringify(qa.groupLocatedRows(rows,false).map(g=>g.map(x=>x.item.id))),JSON.stringify([['A','B','C','D'],['E']]));
+ assert.equal(JSON.stringify(qa.groupLocatedRows(rows,true).map(g=>g.map(x=>x.item.id))),JSON.stringify([['A','B','C'],['D'],['E']]));
+ assert.equal(qa.knownMetadata('尚未取得',''), '');assert.equal(qa.knownMetadata('未知',' Bangkok '),'Bangkok');
 });

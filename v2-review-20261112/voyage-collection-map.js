@@ -369,6 +369,27 @@
   function knownMetadata(...values){
     return values.map(v=>typeof v==='string'?v.trim():'').find(v=>v&&!/^(?:尚未取得|未取得|未知|未提供|無資料|待確認|unknown|n\/?a|[-—])$/i.test(v))||'';
   }
+  // Exact coincident points must be one clickable group even when their
+  // provenance differs. At overview zoom, a verified mall identity may
+  // additionally group its associated entrance/tenant coordinates.
+  function groupLocatedRows(rows,detailed){
+    const points=rows.filter(x=>x.value.place);
+    const mallIds=new Set(points.map(x=>x.value.place).filter(p=>p.level==='mall'&&p.destinationIdentity).map(p=>p.destinationIdentity));
+    const groups=[];
+    for(const x of points){
+      const p=x.value.place;
+      const matches=groups.filter(g=>g.some(y=>{
+        const q=y.value.place;
+        return p.lat===q.lat&&p.lon===q.lon||!detailed&&p.destinationIdentity&&p.destinationIdentity===q.destinationIdentity&&mallIds.has(p.destinationIdentity);
+      }));
+      if(!matches.length)groups.push([x]);
+      else{
+        const first=matches[0];first.push(x);
+        for(const g of matches.slice(1)){first.push(...g);groups.splice(groups.indexOf(g),1);}
+      }
+    }
+    return groups;
+  }
   function makePanel(trip, getRows, collection) {
     const daily=!collection;
     const node = make('section');
@@ -625,16 +646,8 @@
         if(daily)drawOrder(currentRows.flatMap(x=>x.value.place?[x.value.place]:[]));
         markers.forEach(m=>m.remove());
         markers=[];
-        const groups=new Map();
-        for (const x of sorted.filter(x=>x.value.place)) {
-          const p=x.value.place;
-          const coordinate=p.lat+','+p.lon;
-          const venue=p.level==='mall'&&p.destinationIdentity;
-          const key=venue&&(map.getZoom()||0)<17?'venue:'+venue:coordinate;
-          if(!groups.has(key)) groups.set(key,[]);
-          groups.get(key).push(x);
-        }
-        for (const group of groups.values()) {
+        const groups=groupLocatedRows(sorted,(map.getZoom()||0)>=17);
+        for (const group of groups) {
           const x=group[0];
           const type=collectionType(x.item,collection||x.item.sourceCollection,x.value.place);
           const p=group[0].value.place;
