@@ -8,6 +8,7 @@ import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
+const addressRoute='/v1/address';
 const cursor=n=>Number.isSafeInteger(n)&&n>=0?n:0;
 const regions={TH:{language:'th',qid:'Q869',bounds:[5.5,20.8,97.25,105.65]},KR:{language:'ko',qid:'Q884',bounds:[32.9,39,124.3,132.2]},JP:{language:'ja',qid:'Q17',bounds:[20.3,46,122.8,154.2]},TW:{language:'zh-TW',qid:'Q865',bounds:[21.8,25.4,118,122.2]}};
 const withinRegion=(p,country)=>{const b=regions[country]?.bounds;return Boolean(b&&p&&p.lat>=b[0]&&p.lat<=b[1]&&p.lon>=b[2]&&p.lon<=b[3]);};
@@ -58,6 +59,18 @@ function startEnrichment(env,ctx,value,name,id,country='TH'){
   })().catch(()=>{});
   if(ctx?.waitUntil)ctx.waitUntil(task);
   return task;
+}
+// Metadata-only lookup: no location_queue write, no new coordinate, no random nearest address.
+async function lookupAddress(env,{country,name,lat,lon,destinationIdentity}){
+  if(!Object.hasOwn(regions,country)||typeof name!=='string'||!name.trim()||name.length>300||!Number.isFinite(lat)||!Number.isFinite(lon)||!withinRegion({lat,lon},country))return {status:'invalid-input'};
+  const point={lat,lon,...(typeof destinationIdentity==='string'&&destinationIdentity.length<=150?{destinationIdentity}:{})};
+  const language=regions[country].language;
+  const {match}=await enrichDestination({names:[name.trim()],language,search:nearbySearch(env,point),translate:thaiTranslator(env,language)});
+  if(!match||!isSavablePlace(match)||!withinRegion(match,country)||match.destinationIdentity&&match.destinationIdentity!==point.destinationIdentity)return {status:'unavailable'};
+  const metadata={};
+  for(const key of ['address','region','venueName','floor','unit'])if(typeof match[key]==='string'&&match[key].trim())metadata[key]=match[key].trim().slice(0,500);
+  if(!metadata.address&&!metadata.region)return {status:'unavailable'};
+  return {status:'found',...metadata,source:match.source,sourceUrl:match.sourceUrl,precision:match.level==='mall'?'商場地址':match.level==='building'?'建物地址':'地點地址'};
 }
 async function authenticate(req,env,canonical=false){
   const authorization=req.headers.get('authorization');
@@ -185,6 +198,7 @@ async function locate(url,env,name='',country='TH'){
   return {...published,nativeNames:result.names||[]};
 }
 
+export {lookupAddress};
 export default {
   async fetch(req,env,ctx){
     const origin=req.headers.get('origin');
@@ -192,7 +206,7 @@ export default {
     const headers={'Access-Control-Allow-Origin':origin,'Vary':'Origin','Cache-Control':'no-store'};
     const json=(body,status=200)=>Response.json(body,{status,headers});
     const path=new URL(req.url).pathname;
-    if(path!==route&&path!==activityRoute)return json(failure('route'),404);
+    if(path!==route&&path!==activityRoute&&path!==addressRoute)return json(failure('route'),404);
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...headers,
       'Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'authorization,content-type'}});
     if(req.method!=='POST')return json(failure('method'),405);
@@ -203,6 +217,7 @@ export default {
       if(payload.length>6000)return json(failure('invalid-input'),400);
       const data=JSON.parse(payload)||{};
       if(path===activityRoute)return json(await activity(env.LOCATIONS,actor,data));
+      if(path===addressRoute){if(!await allowed(env,actor))return json({status:'rate-limited'},429);return json(await lookupAddress(env,data));}
       const {url,country,name,address,recheck}=data;
       if(!Object.hasOwn(regions,country))return json(failure('unsupported-region'));
       if(typeof url!=='string')return json(failure('invalid-input'),400);
