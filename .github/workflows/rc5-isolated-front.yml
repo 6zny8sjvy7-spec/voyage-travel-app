@@ -25,7 +25,7 @@ jobs:
       - name: Install isolated browser and runtime
         working-directory: rc5-front-qa
         run: |
-          npm install --no-audit --no-fund playwright-core@1.57.0 miniflare@4.20251125.0 leaflet@1.9.4
+          npm install --no-audit --no-fund playwright-core@1.65.1 miniflare@4.20251125.0 leaflet@1.9.4
           ./node_modules/.bin/playwright-core install --with-deps webkit
       - name: Cold restart with app shell, retained pin and peer synchronization
         run: |
@@ -52,11 +52,11 @@ jobs:
           s=s[:start]+s[end:]
           p.with_name('cold-webkit.mjs').write_text(s)
           PY
-          node rc5-front-qa/cold-webkit.mjs
+          node rc5-front-qa/cold-webkit.mjs || { cat "$QA_OUT/results.json"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-webkit-cold-evidence
+          name: rc5-webkit-1651-cold-evidence
           path: |
             ${{ runner.temp }}/rc5-cold-output/*.png
             ${{ runner.temp }}/rc5-cold-output/results.json
