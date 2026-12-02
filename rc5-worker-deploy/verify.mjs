@@ -57,6 +57,15 @@ try{
   const worker=readFileSync(join(temp,'worker.mjs'));
   assert.equal(worker.length,49427);
   assert.equal(createHash('sha256').update(worker).digest('hex'),'cf4d93de99e14e25b107470e15608313258e6995566793d77e8c8adac3862550','Restaurant match Worker mismatch');
-  writeFileSync(new URL('./worker.mjs',import.meta.url),worker);
+  // Apply the exact multilingual delta from successful browser QA run 46806170077.
+  const local=gunzipSync(Buffer.from(readFileSync(new URL('./artifact/local2-followup.b64',import.meta.url),'utf8'),'base64'));
+  assert.equal(createHash('sha256').update(local).digest('hex'),'0da0cbd985b863d15eec2825f31c9fc7dea87e183c6fb0584b8d6107b6da5123');
+  writeFileSync(join(temp,'local2.diff'),local);
+  execFileSync('git',['apply','--unidiff-zero','--check','local2.diff'],{cwd:temp});
+  execFileSync('git',['apply','--unidiff-zero','local2.diff'],{cwd:temp});
+  const finalWorker=readFileSync(join(temp,'worker.mjs'));
+  assert.equal(finalWorker.length,51176);
+  assert.equal(createHash('sha256').update(finalWorker).digest('hex'),'d62d3a9ebdbaa3b74bf593254431b704e199233d056a131d6ab0f5c3465d7ff7');
+  writeFileSync(new URL('./worker.mjs',import.meta.url),finalWorker);
 }finally{rmSync(temp,{recursive:true,force:true});}
-console.log('Exact reviewed 20261202-match1 Worker reconstructed; existing Builds uploads inactive version only.');
+console.log('Exact reviewed 20261202-local2 Worker reconstructed; existing Builds uploads inactive version only.');
