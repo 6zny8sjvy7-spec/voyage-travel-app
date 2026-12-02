@@ -41,7 +41,7 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
  const composer=e("form","vc-composer"),status=e("div","vc-status",""),replybar=e("div","vc-replybar"),replyText=e("span",""),cancel=e("button","","取消回覆");cancel.type="button";replybar.append(replyText,cancel);replybar.hidden=true;
  const inputrow=e("div","vc-inputrow"),input=e("textarea","","");input.rows=1;input.placeholder="輸入訊息或貼上網址…";input.setAttribute("aria-label","訊息");input.maxLength=4000; // UTF-16 ceiling; enforce 2000 Unicode code points below without cutting emoji.
  const send=e("button","vc-send","送出");send.type="submit";inputrow.append(input,send);const limit=e("div","vc-limit");limit.hidden=true;limit.setAttribute("aria-live","polite");composer.append(replybar,status,inputrow,limit);root.append(style,head,feedWrap,composer);host.append(root);
- let reply=null,closed=false,working=false,firstRender=true,openDetails=null;const oldOverflow=doc.body.style.overflow;doc.body.style.overflow="hidden";const win=doc.defaultView,visibility=createBubbleVisibility();let visibleTimer=null,viewportFrame=null,knownLatest=null,unseenArrival=false;
+ let reply=null,closed=false,working=false,firstRender=true,openDetails=null;const oldOverflow=doc.body.style.overflow;doc.body.style.overflow="hidden";const win=doc.defaultView,visibility=createBubbleVisibility();let visibleTimer=null,viewportFrame=null,knownLatest=null,unseenArrival=0;
  const countText=()=>Array.from(input.value).length;
  function updateLimit(){const count=countText();limit.hidden=count<1800;limit.textContent=count+" / 2000";limit.dataset.over=String(count>2000);send.disabled=working||count>2000;}
  input.addEventListener("input",updateLimit);
@@ -65,8 +65,9 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
  }
  function scheduleScan(){cancelScan();if(!closed&&doc.visibilityState==="visible")visibleTimer=win.setTimeout(scan,300)}
  function resetScan(){visibility.clear();scheduleScan()}
- function onScroll(){if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64){unseenArrival=false;newer.hidden=true;}scheduleScan()}
- newer.addEventListener("click",()=>{unseenArrival=false;newer.hidden=true;scroller.scrollTop=scroller.scrollHeight;scheduleScan()});
+ function updateNewer(){newer.hidden=unseenArrival===0;newer.textContent=unseenArrival?"↓ "+unseenArrival+" 則新訊息":"↓ 新訊息";}
+ function onScroll(){if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64){unseenArrival=0;updateNewer();}scheduleScan()}
+ newer.addEventListener("click",()=>{unseenArrival=0;updateNewer();scroller.scrollTop=scroller.scrollHeight;scheduleScan()});
  scroller.addEventListener("scroll",onScroll,{passive:true});doc.addEventListener("visibilitychange",resetScan);win.addEventListener("focus",scheduleScan);win.addEventListener("blur",resetScan);win.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("resize",queueViewport);win.visualViewport?.addEventListener("scroll",queueViewport);
  const cleanup=()=>{cancelScan();visibility.clear();scroller.removeEventListener("scroll",onScroll);doc.removeEventListener("visibilitychange",resetScan);win.removeEventListener("focus",scheduleScan);win.removeEventListener("blur",resetScan);win.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("resize",queueViewport);win.visualViewport?.removeEventListener("scroll",queueViewport);if(viewportFrame!==null)win.cancelAnimationFrame(viewportFrame);doc.body.style.overflow=oldOverflow;root.remove()};
  const setReply=m=>{reply=m?.id??null;replyText.textContent=m?"回覆："+resolveName(m.senderId)+"｜"+m.text:"";replybar.hidden=!m};
@@ -75,7 +76,7 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
   if(closed)return;
   const anchor=scrollAnchor();
   const snap=core.snapshot(),known=new Map(snap.messages.map(m=>[m.id,m]));
-  const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const ready=timelineReady(),cursor=getReadCursor(),unread=unreadState(confirmed,cursor,uid,hasGap());const latest=confirmed.at(-1);if(ready&&knownLatest&&latest&&compareCursor(latest,knownLatest)>0&&confirmed.some(m=>m.senderId!==uid&&compareCursor(m,knownLatest)>0)&&!anchor.near)unseenArrival=true;if(ready&&latest)knownLatest={id:latest.id,at:latest.at};const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];feed.replaceChildren();let marker=null;
+  const confirmed=snap.messages.filter(m=>Number.isSafeInteger(m.at));const ready=timelineReady(),cursor=getReadCursor(),unread=unreadState(confirmed,cursor,uid,hasGap());const latest=confirmed.at(-1);if(ready&&latest&&(!knownLatest||compareCursor(latest,knownLatest)>0)){if(knownLatest&&!anchor.near)unseenArrival+=confirmed.filter(m=>m.senderId!==uid&&compareCursor(m,knownLatest)>0).length;knownLatest={id:latest.id,at:latest.at};}const rows=[...snap.messages,...snap.pending.filter(m=>!known.has(m.id))];feed.replaceChildren();let marker=null;
   if(!rows.length)feed.append(e("div","vc-empty","和旅伴打聲招呼吧 👋"));
   for(const m of rows){
    const mine=m.senderId===uid,isPending=!known.has(m.id),wrap=e("article","vc-msg"+(mine?" mine":"")),bubble=e("div","vc-bubble");
@@ -92,8 +93,8 @@ export function mountChatPanel({host,core,uid,roomName,resolveName=()=> "旅伴"
   }
   if(firstRender&&ready&&marker){scroller.scrollTop+=marker.getBoundingClientRect().top-scroller.getBoundingClientRect().top-8}else if(firstRender&&ready&&cursor){const last=[...feed.children].find(n=>n.dataset.vcRowId===cursor.id);if(last)scroller.scrollTop+=last.getBoundingClientRect().top-scroller.getBoundingClientRect().top-8;else restoreAnchor(anchor,bottom)}else if(preserve){restoreAnchor({...anchor,near:false})}else restoreAnchor(anchor,bottom);
   if(ready)firstRender=false;
-  if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64)unseenArrival=false;
-  newer.hidden=!unseenArrival;
+  if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<64)unseenArrival=0;
+  updateNewer();
   scheduleScan();
   // Only the session controller may certify contiguous coverage; never advance from render or scroll-to-bottom alone.
  }
