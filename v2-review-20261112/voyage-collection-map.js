@@ -366,6 +366,9 @@
     inline.onclick=e=>{e.stopPropagation();if(value.place){activate();}else if(explanation){why.hidden=!why.hidden;inline.setAttribute('aria-expanded',String(!why.hidden));}};
   }
 
+  function knownMetadata(...values){
+    return values.map(v=>typeof v==='string'?v.trim():'').find(v=>v&&!/^(?:尚未取得|未取得|未知|未提供|無資料|待確認|unknown|n\/?a|[-—])$/i.test(v))||'';
+  }
   function makePanel(trip, getRows, collection) {
     const daily=!collection;
     const node = make('section');
@@ -442,7 +445,8 @@
     const ranges = [1,3,5,Infinity].map(n=>{
       const b=button(Number.isFinite(n)?n+' 公里':'全部收藏',()=>{
         radius=n;
-        fitOnLoad=false;
+        fitOnLoad=!Number.isFinite(n);
+        if(fitOnLoad){selected=null;selectedUrl=null;detail.hidden=true;choices.hidden=true;updateSelection();}
         redraw();
         fit(Number.isFinite(n)&&center?[center,...latestPoints]:latestPoints);
       });
@@ -509,8 +513,10 @@
       detail.replaceChildren(row);
       const summary=make('p',[typeLabels[type],center&&place?distanceText(km(center,place)):'',place?levelLabel(place.level):statusLabel(value)].filter(Boolean).join(' · '));
       summary.className='voyage-location-summary';
-      detail.append(summary,make('p','區域：'+(item.region||place?.region||'尚未取得')),
-        make('p','地址：'+(item.address||place?.address||'尚未取得')));
+      detail.append(summary);
+      const region=knownMetadata(item.region,place?.region),address=knownMetadata(item.address,place?.address);
+      if(region)detail.append(make('p','區域：'+region));
+      if(address)detail.append(make('p','地址：'+address));
       const venue=venueText(place);
       if(venue)detail.append(make('p',venue));
       const count=daily?1:eventCount(trip,item,collection);
@@ -589,8 +595,8 @@
             if(!metadata.isConnected)main.append(metadata);
           }
           metadata.replaceChildren();
-          const region=!item.region&&value.place?.region;
-          const address=!item.address&&value.place?.address;
+          const region=!knownMetadata(item.region)&&knownMetadata(value.place?.region);
+          const address=!knownMetadata(item.address)&&knownMetadata(value.place?.address);
           if(region)metadata.append(make('span','區域：'+region));
           if(address)metadata.append(make('span','地址：'+address));
           const venue=venueText(value.place);
@@ -613,8 +619,8 @@
       latestPoints=sorted.flatMap(x=>x.value.place?[x.value.place]:[]);
       if (map) {
         if (fitOnLoad&&latestPoints.length) {
-          const nearby=latestPoints.filter(p=>km(p,{lat:tripPoint[1],lon:tripPoint[0]})<=25);
-          fit(nearby.length>=2?nearby:latestPoints);
+          // The overview must include every saved point, including distant day trips.
+          fit(latestPoints);
         }
         if(daily)drawOrder(currentRows.flatMap(x=>x.value.place?[x.value.place]:[]));
         markers.forEach(m=>m.remove());
