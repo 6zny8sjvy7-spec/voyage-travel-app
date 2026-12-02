@@ -1,4 +1,4 @@
-name: RC5 all-collection viewport and detail acceptance
+name: RC5 new public reference recovery acceptance
 on:
   push:
     branches: ['qa/rc5-front-20261202']
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/release/20261202-rc5-mapview1
+          ref: refs/heads/release/20261202-rc5-reference1
           path: app
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -30,7 +30,7 @@ jobs:
         working-directory: app
         run: |
           set -eu
-          test "$(git rev-parse HEAD^{tree})" = 4a96082165605ff9396a7bbc34c2b8e26241fba3
+          test "$(git rev-parse HEAD^{tree})" = 2b5bb21af41c0840c9b684d4505b6812d6e28b91
           node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
           mkdir -p rc5-front-qa
           cp ../qa/rc5-front-qa/{cold.mjs,worker-harness.mjs} rc5-front-qa/
@@ -70,6 +70,11 @@ jobs:
           trip.ideaPlaces=[recoverFixture('I0','QA 初始行程',13.74),...Array.from({length:9},(_,j)=>recoverFixture('I'+(j+1),'QA 收藏 '+(j+1),j===8?14.4942742:j<=6?13.75:13.76+j/1000,j>=1&&j<=4?'Mall':j<=6?'Mall'+j:'I'+(j+1)))];
           trip.foodWishlist=[...Array.from({length:12},(_,i)=>recoverFixture('F'+i,'QA 美食 '+i,13.7345+i/1000)),{id:'NoMap',name:'非地圖收藏',url:'https://example.org/shared',notes:'保留'},{id:'Missing',name:'未提供網址',url:'',notes:'保留'}];
           const recoveryRecords=[...recordsByUrl.values()];assert.equal(recoveryRecords.length,19);
+          const refRecord=recordsByUrl.get(trip.ideaPlaces[0].url.split('?')[0]);
+          refRecord.result.recoveredFrom='verified-public-reference-v1';
+          refRecord.result.place.id='cid:123';refRecord.result.place.destinationIdentity='cid:123';
+          refRecord.result.reference={identity:'cid:123',publisherUrl:'https://example.org/official-fixture',verifiedAt:'2026-12-02T05:21:00Z'};
+
           const expectedPoint=item=>{const r=recordsByUrl.get(item.url.split('?')[0]);return [r.result.place.lon,r.result.place.lat];};
           """
           s=s[:start]+fixture+s[start:]
@@ -144,7 +149,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc5-mapview1-browser-evidence
+          name: rc5-reference1-browser-evidence
           path: |
             ${{ runner.temp }}/rc5-recovery-output/*.png
             ${{ runner.temp }}/rc5-recovery-output/results.json
