@@ -29,7 +29,7 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
   const entry=mountChatEntry({host:document.querySelector("#header"),initialBadge:"3",onOpen:()=>{opened++}});
   const mount=()=>mountChatPanel({host:document.querySelector("#host"),core,uid:"a",roomName:"合成旅行",resolveName:id=>members.find(m=>m.id===id)?.name||"旅伴",onLoadOlder:async()=>{older++;return false},onClose:()=>closed++,onSend:()=>sends.push(pending.at(-1)),onVisibleIds:ids=>seen.push(...ids),getMembers:()=>members,getReceipts:()=>new Map([["b",{id:"url",at:base+3}]]),getReadCursor:()=>read,receiptsReady:()=>ready,hasGap:()=>false,timelineReady:()=>timelineReady});
   let panel=mount();
-  window.qa={entry,get panel(){return panel},seen,sends,pending,receive(){for(let i=0;i<3;i++)messages.push(row("new"+i,"c","新訊息 "+i,base+4+i));panel.render()},reopen(){panel.dispose();timelineReady=false;read={id:"first",at:base};panel=mount();timelineReady=true;panel.render()},stats:()=>({closed,opened,older}),markReady(){ready=true;panel.render()},markRead(){read={id:"url",at:base+3};panel.render()},scrollTo(id,offset=0){const sc=document.querySelector(".vc-scroll"),b=document.querySelector('[data-vc-message-id="'+id+'"]');sc.scrollTop+=b.getBoundingClientRect().top-sc.getBoundingClientRect().top+offset}};
+  window.qa={entry,get panel(){return panel},seen,sends,pending,receive(count=3,sender="c"){for(let i=0;i<count;i++){const n=messages.length;messages.push(row("new"+n,sender,"新訊息 "+n,base+n))}panel.render()},reopen(){panel.dispose();timelineReady=false;read={id:"first",at:base};panel=mount();timelineReady=true;panel.render()},stats:()=>({closed,opened,older}),markReady(){ready=true;panel.render()},markRead(){read={id:"url",at:base+3};panel.render()},scrollTo(id,offset=0){const sc=document.querySelector(".vc-scroll"),b=document.querySelector('[data-vc-message-id="'+id+'"]');sc.scrollTop+=b.getBoundingClientRect().top-sc.getBoundingClientRect().top+offset}};
  });
  let cases=0;
  const click=selector=>page.locator(selector).click();
@@ -84,8 +84,19 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await page.evaluate(()=>qa.receive());
  assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"incoming messages displaced old history");
  assert.equal(await page.locator(".vc-new").isVisible(),true);
+ assert.equal(await page.locator(".vc-new").textContent(),"↓ 3 則新訊息");
+ await page.evaluate(()=>qa.panel.render());
+ assert.equal(await page.locator(".vc-new").textContent(),"↓ 3 則新訊息","rerender must not double count");
+ await page.evaluate(()=>qa.receive(2));
+ assert.equal(await page.locator(".vc-new").textContent(),"↓ 5 則新訊息");
+ await page.evaluate(()=>qa.receive(1,"a"));
+ assert.equal(await page.locator(".vc-new").textContent(),"↓ 5 則新訊息","own messages not counted");
+ assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"multiple batches displaced old reading position");
  await page.locator(".vc-new").click();
  assert.ok(await page.locator(".vc-scroll").evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<=2));
+ assert.equal(await page.locator(".vc-new").isVisible(),false);
+ await page.evaluate(()=>qa.receive(1));
+ assert.ok(await page.locator(".vc-scroll").evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<=2),"follow when already at bottom");
  assert.equal(await page.locator(".vc-new").isVisible(),false);cases++;
  assert.equal(await input.inputValue(),"保留草稿");
  await page.evaluate(()=>qa.reopen());
