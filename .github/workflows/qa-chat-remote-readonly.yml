@@ -26,3 +26,10 @@ jobs:
           status="$(curl -sS --max-time 20 -o "$tmp/firestore" -w '%{http_code}' 'https://firestore.googleapis.com/v1/projects/voyage-chat-3de0a/databases/(default)/documents/rooms/qa-readonly-probe/messages/nonexistent')"
           echo "Anonymous Firestore synthetic-path GET HTTP $status"
           test "$status" = 403 || test "$status" = 401
+
+      - name: Verify closed issuer rejects unauthenticated POST after rules deployment
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' 'https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-chat-auth')"
+          echo "Closed issuer POST HTTP $status"
+          test "$status" = 503 || test "$status" = 401 || test "$status" = 403
