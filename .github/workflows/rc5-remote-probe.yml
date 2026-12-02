@@ -573,3 +573,56 @@ jobs:
               print(label,'daily aggregate',json.dumps(totals),'records',len(records),'truncated',len(records)>=10000)
           print('Only read operations; unavailable metrics are not treated as zero.')
           PY
+
+  match1-upload-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify match1 upload')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read existing candidate Worker versions and deployment
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ.get('CF_QA_TOKEN','')
+          if not token: raise SystemExit('QA token absent')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k): return None
+          op=urllib.request.build_opener(NoRedirect())
+          base='https://api.cloudflare.com/client/v4'
+          def api(path):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token})
+              with op.open(req,timeout=15) as r: out=json.load(r)
+              if not out.get('success'): raise SystemExit('API unsuccessful')
+              return out['result']
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          matches=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a.get('id','')
+              if not re.fullmatch(r'[0-9a-f]{32}',aid): continue
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location' and d.get('uuid',d.get('id'))==db: matches.append(aid)
+          if len(matches)!=1: raise SystemExit('Account scope mismatch')
+          root='/accounts/'+matches[0]+'/workers/scripts/voyage-location-candidate'
+          old='956ff1a9-a1fd-4e2c-a645-816ca406713e'
+          for attempt in range(9):
+              v=api(root+'/versions')
+              items=v.get('items',v.get('versions',[])) if isinstance(v,dict) else v
+              items=sorted(items,key=lambda x:x.get('metadata',{}).get('created_on',x.get('created_on','')),reverse=True)
+              print('Version summary:',json.dumps([{'id':x.get('id'),'created':x.get('metadata',{}).get('created_on',x.get('created_on')),'tag':x.get('annotations',{}).get('workers/tag'),'message':x.get('annotations',{}).get('workers/message')} for x in items[:3]]),flush=True)
+              if items and items[0].get('id')!=old: break
+              if attempt<8: time.sleep(8)
+          d=api(root+'/deployments')
+          ds=d.get('deployments',[]) if isinstance(d,dict) else d
+          newest=max(ds,key=lambda x:x.get('created_on',''),default={})
+          print('Active deployment versions:',json.dumps(newest.get('versions',[])))
+          if not items or items[0].get('id')==old: raise SystemExit('No newer upload observed yet')
+          latest=api(root+'/versions/'+items[0]['id'])
+          bindings=latest.get('resources',{}).get('bindings',[])
+          ok=any(x.get('name')=='LOCATIONS' and x.get('type')=='d1' and x.get('id',x.get('database_id'))==db for x in bindings)
+          print('New version D1 binding matches:',ok)
+          if not ok: raise SystemExit(1)
+          print('New version exists; confirm Builds commit and artifact checksum before activation.')
+          PY
