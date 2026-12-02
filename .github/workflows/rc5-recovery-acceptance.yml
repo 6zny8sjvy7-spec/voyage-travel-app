@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ca58b61f5bd2990abf1341f9a3f71a9b742f20
+          ref: refs/heads/release/20261202-rc5-recovery1
           path: app
           persist-credentials: false
       - uses: actions/setup-node@v4
