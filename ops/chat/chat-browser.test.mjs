@@ -21,14 +21,15 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  await page.evaluate(async()=>{
   const {mountChatPanel}=await import("/chat-panel.mjs"),{mountChatEntry}=await import("/chat-entry.mjs");
   const messages=[],pending=[],seen=[],sends=[],members=[{id:"a",name:"A"},{id:"b",name:"B"},{id:"c",name:"C"}];
-  let read=null,ready=false,closed=0,opened=0,older=0;
+  let read=null,ready=false,closed=0,opened=0,older=0,timelineReady=true;
   const row=(id,senderId,text,at)=>({id,senderId,text,at,serverTime:Math.floor(at/1000),replyTo:null});
   const base=Date.now()*1000;
   messages.push(row("first","b","前面的訊息",base),row("long","b",Array(85).fill("長篇文字需要分段查看").join("\n"),base+1),row("mine","a","我發送的訊息",base+2),row("url","b","你好 😊 https://example.com/path <img src=x onerror=alert(1)> javascript:alert(1)",base+3));
   const core={snapshot:()=>({messages:[...messages],pending:[...pending]}),enqueue:async(text,replyTo)=>{pending.push({id:"pending"+pending.length,senderId:"a",text,replyTo,clientTime:Date.now()})}};
   const entry=mountChatEntry({host:document.querySelector("#header"),initialBadge:"3",onOpen:()=>{opened++}});
-  const panel=mountChatPanel({host:document.querySelector("#host"),core,uid:"a",roomName:"合成旅行",resolveName:id=>members.find(m=>m.id===id)?.name||"旅伴",onLoadOlder:async()=>{older++;return false},onClose:()=>closed++,onSend:()=>sends.push(pending.at(-1)),onVisibleIds:ids=>seen.push(...ids),getMembers:()=>members,getReceipts:()=>new Map([["b",{id:"url",at:base+3}]]),getReadCursor:()=>read,receiptsReady:()=>ready,hasGap:()=>false});
-  window.qa={entry,panel,seen,sends,pending,stats:()=>({closed,opened,older}),markReady(){ready=true;panel.render()},markRead(){read={id:"url",at:base+3};panel.render()},scrollTo(id,offset=0){const sc=document.querySelector(".vc-scroll"),b=document.querySelector('[data-vc-message-id="'+id+'"]');sc.scrollTop+=b.getBoundingClientRect().top-sc.getBoundingClientRect().top+offset}};
+  const mount=()=>mountChatPanel({host:document.querySelector("#host"),core,uid:"a",roomName:"合成旅行",resolveName:id=>members.find(m=>m.id===id)?.name||"旅伴",onLoadOlder:async()=>{older++;return false},onClose:()=>closed++,onSend:()=>sends.push(pending.at(-1)),onVisibleIds:ids=>seen.push(...ids),getMembers:()=>members,getReceipts:()=>new Map([["b",{id:"url",at:base+3}]]),getReadCursor:()=>read,receiptsReady:()=>ready,hasGap:()=>false,timelineReady:()=>timelineReady});
+  let panel=mount();
+  window.qa={entry,get panel(){return panel},seen,sends,pending,receive(){for(let i=0;i<3;i++)messages.push(row("new"+i,"c","新訊息 "+i,base+4+i));panel.render()},reopen(){panel.dispose();timelineReady=false;read={id:"first",at:base};panel=mount();timelineReady=true;panel.render()},stats:()=>({closed,opened,older}),markReady(){ready=true;panel.render()},markRead(){read={id:"url",at:base+3};panel.render()},scrollTo(id,offset=0){const sc=document.querySelector(".vc-scroll"),b=document.querySelector('[data-vc-message-id="'+id+'"]');sc.scrollTop+=b.getBoundingClientRect().top-sc.getBoundingClientRect().top+offset}};
  });
  let cases=0;
  const click=selector=>page.locator(selector).click();
@@ -80,7 +81,20 @@ for(const [name,engine] of [["Chromium",chromium],["WebKit",webkit]]){
  }
  await page.evaluate(()=>qa.panel.render());
  assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"reading position jumped on rerender");
- assert.equal(await input.inputValue(),"保留草稿");cases++;
+ await page.evaluate(()=>qa.receive());
+ assert.ok(Math.abs(await anchorOffset()-initialOffset)<=3,"incoming messages displaced old history");
+ assert.equal(await page.locator(".vc-new").isVisible(),true);
+ await page.locator(".vc-new").click();
+ assert.ok(await page.locator(".vc-scroll").evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<=2));
+ assert.equal(await page.locator(".vc-new").isVisible(),false);cases++;
+ assert.equal(await input.inputValue(),"保留草稿");
+ await page.evaluate(()=>qa.reopen());
+ const marker=page.locator(".vc-unread");
+ assert.equal(await marker.textContent(),"以下為未讀訊息");
+ assert.equal(await marker.evaluate(n=>n.nextElementSibling.dataset.vcRowId),"long");
+ assert.ok(await marker.evaluate(n=>{const a=n.getBoundingClientRect(),b=document.querySelector(".vc-scroll").getBoundingClientRect();return a.top>=b.top-1&&a.top<b.bottom}),"reopen must show own unread boundary");cases++;
+
+ assert.equal(await input.inputValue(),"");cases++;
  await page.setViewportSize({width:390,height:420});await page.waitForTimeout(400);
  const bounds=await page.locator(".vc-send").boundingBox();assert.ok(bounds&&bounds.y>=0&&bounds.y+bounds.height<=421);cases++;
  await page.getByRole("button",{name:"載入更早訊息"}).click();assert.equal(await page.evaluate(()=>qa.stats().older),1);assert.equal(await page.locator(".vc-older").isVisible(),false);cases++;
