@@ -1,0 +1,1 @@
+Run the existing authenticated live coordinate smoke suite against the promoted Worker dad7164c-6c33-49a9-9a7e-3f5583e8b111. No formal travel or membership writes.
