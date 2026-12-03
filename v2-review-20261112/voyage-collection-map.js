@@ -120,11 +120,9 @@
     if(!shortMap&&!(mapsHost&&(/^\/(?:maps|sorry)(?:\/|$)/.test(u.pathname)||u.hostname.startsWith('maps.google.')&&u.pathname==='/')))return {status:'non-map'};
     return null;
   }
-  const nameKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
+  // Position and optional enrichment are different things. A translated name
+  // or nearby POI may describe a bookmark, but must never move its verified pin.
   function displayPosition(value,item){
-    // A same-name match is a separately sourced map position; keep the raw URL
-    // coordinates in the stored result and never reuse another item's name match.
-    if(value?.matchedFor&&value.matchedFor===nameKey(item.name)&&savable({status:'located',place:value.matchedPlace}))return {...value,place:value.matchedPlace};
     return value;
   }
   const geo = (trip,item) => localLinkStatus(link(item)) || displayPosition(results.get(requestKey(trip,item))?.value,item) || {status:'loading'};
