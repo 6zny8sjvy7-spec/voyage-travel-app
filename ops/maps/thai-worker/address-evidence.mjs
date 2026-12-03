@@ -367,7 +367,7 @@ export async function lookupBookmarkName(env,{name,address,country,translate,nat
     }
     const unique=[...new Map(rows.map(r=>[r.source+':'+r.id,r])).values()];
     if(unique.length!==1)return {status:unique.length?'identity-conflict':'no-name-match'};
-    const {names,confidence,postal,country,closed,...place}=unique[0];
+    const {names,confidence,postal:sourcePostal,country:sourceCountry,closed,...place}=unique[0];
     return {status:'verified-independent-name',place:{...place,matchEvidence:'independent-exact-name',positionPrecision:'獨立開放資料同名位置（非 Google 原始座標）'}};
   }
   try{

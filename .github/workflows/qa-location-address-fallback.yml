@@ -18,3 +18,43 @@ jobs:
           node --test ops/maps/*.test.mjs
           node ops/maps/thai-worker/build-standalone.mjs /tmp/vo-worker.mjs
           node --check /tmp/vo-worker.mjs
+
+  real-index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7be70c01019454adbf94a9bd7bca4bf1ca6488d3
+          path: prior-verified
+          sparse-checkout: rc5-worker-deploy
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify original immutable package and construct new licensed name index
+        run: |
+          set -euo pipefail
+          node prior-verified/rc5-worker-deploy/verify.mjs > /tmp/old-verified.log
+          tail -1 /tmp/old-verified.log
+          node ops/maps/thai-worker/package-index-worker.mjs "$PWD/prior-verified/rc5-worker-deploy"
+          python3 - <<'PY'
+          import json,pathlib,hashlib,unicodedata,collections
+          root=pathlib.Path('prior-verified/rc5-worker-deploy/open-index')
+          m=json.loads((root/'manifest.json').read_text())
+          assert m['name_index_files']>0
+          assert m['files']+2<=20000
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',str(s or '')).lower() if unicodedata.category(c)[0] in 'LMN')
+          keys=set(); rows=0
+          for p in (root/'TH'/'names').glob('*.json'):
+              for row in json.loads(p.read_text()):
+                  rows+=1
+                  for name in [row.get('name',''),*row.get('names',[])]:
+                      key=norm(name)
+                      if len(key)>=4 and hashlib.sha256(key.encode()).hexdigest()[:3]==p.stem: keys.add(key)
+          assert len(keys)>1000
+          print('REAL_NAME_INDEX_PASS',len(keys),'normalized public names',rows,'indexed records incl aliases',m['files'],'static files')
+          PY
