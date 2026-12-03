@@ -9,11 +9,13 @@ const model='@cf/meta/m2m100-1.2b';
 const normalize=name=>name.normalize('NFKC').trim();
 // One provider failure must not cause multiple discovery stages to retry a denied service.
 // Isolate-local cooldown only; never remove durable translation or position records.
-const cooldown=new Map();
-const inflight=new Map();
+const cooldownByDatabase=new WeakMap();
+const inflight=new WeakMap();
 
 export function thaiTranslator(env,language='th') {
   const provider=env.TRANSLATOR?'service-binding':language==='th'&&env.THAI_TRANSLATION_PROVIDER==='workers-ai'&&env.AI?'workers-ai':'mymemory';
+  let cooldown=cooldownByDatabase.get(env.LOCATIONS);
+  if(!cooldown){cooldown=new Map();cooldownByDatabase.set(env.LOCATIONS,cooldown);}
   return async ({names})=>{
     const translate=async original=>{
       const name=normalize(original);
@@ -24,6 +26,7 @@ export function thaiTranslator(env,language='th') {
       const key=Array.from(new Uint8Array(raw),n=>n.toString(16).padStart(2,'0')).join('');
       const cached=await env.LOCATIONS.prepare('SELECT term FROM thai_translation WHERE id=?').bind(key).first();
       if(cached)return cached.term;
+      if(provider==='mymemory'&&new TextEncoder().encode(name).length>500)return '';
       if((cooldown.get(provider)||0)>Date.now())throw Error('Translation provider temporarily unavailable');
       // Share work only inside this environment/database, not across users or projects.
       let active=inflight.get(env.LOCATIONS);
