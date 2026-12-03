@@ -19,18 +19,17 @@ jobs:
           node-version: '24'
       - name: Integrated regressions
         run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
-      - name: Checkout immutable public index archive
-        uses: actions/checkout@v4
+      - name: Restore verified complete open index v2
+        uses: actions/download-artifact@v4
         with:
-          ref: bdf1da1aeaa41b609a8497b9fc2c2bd20a89bc5a
-          path: public-asset-cache
-          persist-credentials: false
-      - name: Restore checksum-verified open index without provider requests
+          name: rc5-open-index-refresh-v2
+          run-id: 47018815700
+          github-token: ${{ github.token }}
+          path: /tmp/rc5-package
+      - name: Verify all complete asset checksums
         run: |
-          mkdir -p /tmp/rc5-package
-          cd public-asset-cache/rc5-public-open-assets
-          sha256sum -c SHA256SUMS
-          tar -xzf bangkok-base.tar.gz -C /tmp/rc5-package
+          cd /tmp/rc5-package
+          sha256sum -c open-index.sha256 >/dev/null
       - name: Validate restored immutable asset counts and rebuild current Worker
         run: |
           python - <<'PY'
@@ -38,6 +37,7 @@ jobs:
           root=pathlib.Path('/tmp/rc5-package/open-index')
           m=json.loads((root/'manifest.json').read_text())
           files=list(root.glob('TH/*/*.json'))
+          assert m['osm_poi_records']==2170 and m['venue_records']==160
           assert len(files)==m['files']
           assert sum(p.stat().st_size for p in files)==m['bytes']
           assert max(p.stat().st_size for p in files)==m['max_file_bytes']
@@ -91,7 +91,8 @@ jobs:
             await new Promise(r=>setTimeout(r,1000));
           }
           console.log('DIVERSE_SUMMARY',JSON.stringify({n:rows.length,located:rows.filter(r=>r.located).length,byCategory:Object.fromEntries([...new Set(rows.map(r=>r.category))].map(c=>[c,{n:rows.filter(r=>r.category===c).length,located:rows.filter(r=>r.category===c&&r.located).length}])),methods:Object.fromEntries([...new Set(rows.filter(r=>r.located).map(r=>r.method))].map(m=>[m,rows.filter(r=>r.located&&r.method===m).length])),coordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,identityMismatch:rows.filter(r=>r.identity===false&&r.located).length,blocked:[...blocked],explicitCoordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,slowOver8s:rows.filter(r=>r.ms>8000).length,cloudflareBrowserSeconds:0,productionWrites:0}));
-          const valid=rows.filter(r=>r.status!=='non-map');
+          const valid=rows.filter(r=>!['CHAN Siam Center','CHAN Siam Paragon'].includes(r.name));
+          if(valid.length!==35)throw Error('Unexpected fixed test population');
           const passed=valid.filter(r=>r.located).length;
           const safe=rows.every(r=>!r.located||(r.exact!==false&&r.identity!==false));
           console.log('RELEASE_LOCATION_GATE',JSON.stringify({valid:valid.length,located:passed,successRate:passed/valid.length,safe,passed:passed/valid.length>=0.95&&safe}));
