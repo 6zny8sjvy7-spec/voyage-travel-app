@@ -68,3 +68,13 @@ test('street parser accepts public compact civic addresses and rejects unknown f
  assert.equal(matchLocalAddressIndex(t,[native],'ตามใจคาเฟ่','ซอย สุวรรณมณี 23').status,'verified-independent-address');
  assert.equal(matchLocalAddressIndex(t,[{...native,address:'73 ซอย สุวรรณมณี 24'}],'ตามใจคาเฟ่','ซอย สุวรรณมณี 23').status,'no-address-match');
 });
+
+test('reverse street translation preserves precise civic identity and rejects a different alley',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('บ้านตัวอย่าง 60 ซอย เชื้อเพลิง 2 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหานคร 10120')),'TH');
+ const entry={...row,postal:'10120',name:'Example Kitchen',names:['Example Kitchen'],address:'60 Chuea Phloeng 2 Alley'};
+ const env={OPEN_PLACE_INDEX:{fetch:async()=>Response.json([entry])}};
+ const translate=async({names})=>[names[0]==='Chuea Phloeng 2 Alley'?'ซอยเชื้อเพลิง 2':names[0]];
+ assert.equal((await lookupAddressIndex(env,target,'Example Kitchen',translate)).place.matchEvidence,'reverse-street-civic-postal');
+ const other={...env,OPEN_PLACE_INDEX:{fetch:async()=>Response.json([{...entry,address:'60 Chuea Phloeng 3 Alley'}])}};
+ assert.equal((await lookupAddressIndex(other,target,'Example Kitchen',async({names})=>[names[0].includes('3 Alley')?'ซอยเชื้อเพลิง 3':names[0]])).status,'no-address-match');
+});
