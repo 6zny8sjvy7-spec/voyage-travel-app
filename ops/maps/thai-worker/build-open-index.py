@@ -55,28 +55,33 @@ def osm_venues(path):
             if not line.strip():continue
             o=json.loads(line.lstrip('\x1e'))
             t=o.get('properties') or {}
-            if not (t.get('shop')=='mall' or t.get('landuse')=='retail'):continue
             if t.get('disused')=='yes' or t.get('abandoned')=='yes' or t.get('construction'):continue
             names=list(dict.fromkeys(v.strip() for k,v in t.items() if (k=='name' or k in ('name:en','name:th','name:zh','name:th-Latn','official_name','alt_name')) and isinstance(v,str) and v.strip()))
             p=postal(t.get('addr:postcode'))
-            if not names or not p:continue
+            if not p:continue
             typ=t.get('@type');ident=t.get('@id')
             if typ not in ('way','relation') or not re.fullmatch(r'\d+',str(ident)):continue
             g=shape(o['geometry'])
             if g.geom_type not in ('Polygon','MultiPolygon') or g.is_empty or not g.is_valid:continue
             pt=g.representative_point()
             if not in_region(pt):continue
-            yield p,'venues',dict(id='osm:'+typ+':'+str(ident),country='TH',postal=p,name=names[0],names=names,
-              address=' '.join(str(t.get(k) or '') for k in ('addr:housenumber','addr:street')).strip(),
-              lat=pt.y,lon=pt.x,level='mall',source='OpenStreetMap',licenses=[['OpenStreetMap contributors','ODbL-1.0']],
-              sourceUrl='https://www.openstreetmap.org/'+typ+'/'+str(ident),venueEvidence='osm-retail-area')
+            number=str(t.get('addr:housenumber') or '').strip()
+            street=str(t.get('addr:street') or '').strip()
+            base=dict(id='osm:'+typ+':'+str(ident),country='TH',postal=p,name=names[0] if names else '',
+              names=names,address=' '.join(v for v in (number,street) if v),
+              lat=pt.y,lon=pt.x,source='OpenStreetMap',licenses=[['OpenStreetMap contributors','ODbL-1.0']],
+              sourceUrl='https://www.openstreetmap.org/'+typ+'/'+str(ident))
+            if names and (t.get('shop')=='mall' or t.get('landuse')=='retail'):
+                yield p,'venues',dict(base,level='mall',venueEvidence='osm-retail-area')
+            if t.get('building') not in (None,'no','ruins','construction','demolished') and re.fullmatch(r'\d+(?:[/-]\d+)*',number) and street:
+                yield p,'a%02d'%(int(re.match(r'\d+',number)[0])%32),dict(base,level='building',houseNumber=number,streetName=street,premiseEvidence='osm-exact-building-address')
 def build(args):
     root=pathlib.Path(args.out);root.mkdir(parents=True,exist_ok=True)
     groups=collections.defaultdict(list)
     for p,k,r in overture(args.places):groups[p,k].append(r)
     if args.osm:
         for p,k,r in osm_venues(args.osm):groups[p,k].append(r)
-    count=size=maximum=venues=0
+    count=size=maximum=venues=premises=0
     for (p,k),rows in sorted(groups.items()):
         rows=sorted({(r['id'],r.get('address','')):r for r in rows}.values(),key=lambda r:(r['id'],r.get('address','')))
         path=root/'TH'/p/(k+'.json');path.parent.mkdir(parents=True,exist_ok=True)
@@ -84,7 +89,8 @@ def build(args):
         if len(data)>2*1024*1024:raise ValueError('shard exceeds conservative runtime size limit: '+str(path))
         path.write_bytes(data);count+=1;size+=len(data);maximum=max(maximum,len(data))
         if k=='venues':venues+=len(rows)
-    manifest={'layout':'civic-v1','region':'TH Bangkok bounding area','bbox':BBOX,'files':count,'bytes':size,'max_file_bytes':maximum,'venue_records':venues,'sources':{'Overture Places':'https://docs.overturemaps.org/attribution/','OpenStreetMap contributors':'https://www.openstreetmap.org/copyright'}}
+        if k.startswith('a'):premises+=len(rows)
+    manifest={'layout':'civic-v1','region':'TH Bangkok bounding area','bbox':BBOX,'files':count,'bytes':size,'max_file_bytes':maximum,'venue_records':venues,'premise_records':premises,'sources':{'Overture Places':'https://docs.overturemaps.org/attribution/','OpenStreetMap contributors':'https://www.openstreetmap.org/copyright'}}
     assert count>0 and count+2<=20000
     (root/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False),encoding='utf8')
     (root/'ATTRIBUTION.txt').write_text('Overture Maps Places data: https://docs.overturemaps.org/attribution/\nSeparate OpenStreetMap retail area records: © OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright . Derived database files available under ODbL; no Google or private travel data included.\n',encoding='utf8')
