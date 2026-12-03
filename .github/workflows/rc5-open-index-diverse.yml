@@ -1,0 +1,113 @@
+name: RC5 diverse open-index cold acceptance
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-open-index-diverse.yml']
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Regression and standalone syntax
+        run: |
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          node ops/maps/thai-worker/build-standalone.mjs /tmp/locator.mjs
+          node --check /tmp/locator.mjs
+      - name: Download public open regional source
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
+          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/bangkok.parquet
+      - name: Build all eligible postal shards, not just eight selected stores
+        run: |
+          python - <<'PY'
+          import pyarrow.parquet as pq, json, pathlib, gzip, collections
+          from shapely import wkb
+          p=pq.ParquetFile('/tmp/bangkok.parquet')
+          out=pathlib.Path('/tmp/open-postal');out.mkdir()
+          shards=collections.defaultdict(list);count=0
+          license_set={'CDLA-Permissive-2.0','Apache-2.0','CC0-1.0','MIT','ODbL-1.0'}
+          cols=['id','geometry','names','addresses','basic_category','confidence','sources','operating_status']
+          for batch in p.iter_batches(columns=cols,batch_size=10000):
+            for row in batch.to_pylist():
+              if row['operating_status'] in ('closed','permanently_closed'):continue
+              n=row.get('names') or {};primary=n.get('primary')
+              if not primary:continue
+              names=[primary];common=n.get('common') or {}
+              if isinstance(common,dict):names+=list(common.values())
+              elif isinstance(common,list):names += [v[1] for v in common if isinstance(v,(list,tuple)) and len(v)==2]
+              names += [x.get('value') for x in n.get('rules') or [] if isinstance(x,dict)]
+              names=list(dict.fromkeys(x for x in names if isinstance(x,str) and x.strip()))
+              sources=row['sources'] or []
+              if not sources or any(x.get('license') not in license_set for x in sources):continue
+              licenses=sorted({(x['dataset'],x['license']) for x in sources if x.get('dataset')})
+              if not licenses:continue
+              g=wkb.loads(row['geometry'])
+              if g.geom_type!='Point' or g.is_empty:continue
+              if not 13.60<=g.y<=13.90 or not 100.40<=g.x<=100.72:continue
+              level='mall' if row['basic_category'] in ('shopping_mall','shopping_center','department_store') else 'place'
+              for a in row['addresses'] or []:
+                postal=str(a.get('postcode') or '').strip()
+                if a.get('country')!='TH' or len(postal)!=5 or not postal.isdigit():continue
+                address=(a.get('freeform') or '').strip()
+                if not address and level!='mall':continue
+                shards[postal].append(dict(id=row['id'],country='TH',postal=postal,name=primary,names=names,address=address,region=a.get('locality') or '',lat=g.y,lon=g.x,level=level,source='Overture Places',licenses=licenses,confidence=row.get('confidence') or 0,sourceUrl='https://explore.overturemaps.org/places/'+row['id']))
+                count+=1
+          sizes=[]
+          for postal,rows in shards.items():
+            data=json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()
+            (out/(postal+'.json')).write_bytes(data)
+            sizes.append((postal,len(rows),len(data),len(gzip.compress(data))))
+          print('INDEX_STATS',json.dumps(dict(source_rows=p.metadata.num_rows,eligible_rows=count,shards=len(sizes),bytes=sum(x[2] for x in sizes),gzip_bytes=sum(x[3] for x in sizes),max_shard_bytes=max(x[2] for x in sizes),max_shard_rows=max(x[1] for x in sizes))))
+          PY
+      - name: Cold candidate Worker, genuine public shares, no production writes
+        run: |
+          cat > cold-diverse.mjs <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {qaD1} from './ops/maps/qa-d1.mjs';
+          import worker from './ops/maps/thai-worker/worker.mjs';
+          import {parse,isMaps,placeIdentifier,identityKey,explicitSharePoint} from './ops/maps/map-url.mjs';
+          const samples=[["food","168 Thai Restaurant","https://maps.app.goo.gl/wS7e9aWmjNSgdFvh9","vocus"],["food","Olá Thai Tapas Bar And Cafe","https://maps.app.goo.gl/c7TV8PcxMJpsysUPA","vocus"],["food","Anya Authentic Thai Cuisine","https://maps.app.goo.gl/pfAESES3U3X9qqj28","vocus"],["cafe","The Village Farm To Café","https://maps.app.goo.gl/9VsPcyrUYPmtSNTe6","vocus"],["food","The Island Bangkok","https://maps.app.goo.gl/4biGWbdpt9E3K1bHA","vocus"],["cafe","Sarnies Roastery","https://maps.app.goo.gl/oLLo7tPfBE8b4vdR9","vocus"],["food","Urai Braised Goose","https://maps.app.goo.gl/oqxwsqv41pkpUeML6","song-wat"],["cafe","F.V Café","https://maps.app.goo.gl/NEX7keYrFKEMBr4VA","song-wat"],["cafe","Arteasia Desserts & Cafe","https://maps.app.goo.gl/ixKJA14bvxPJFzTR7","song-wat"],["cafe","Lost in Songwat","https://maps.app.goo.gl/iEZPc6cUhrYoCsge7","song-wat"],["shop","Oyster and Things Songwat","https://maps.app.goo.gl/EdRzUp111TbGR9Fw6","song-wat"],["shop","PINK PVSSY VINTAGE SONGWAT","https://maps.app.goo.gl/1ZZWuV9Mgvqd78G88","song-wat"],["sight","PLAY art house","https://maps.app.goo.gl/CWoxp9DCfxcZVjeM7","song-wat"],["cafe","AmPm Ari Cafe","https://maps.app.goo.gl/mkhPHJhS9Hy7jmgL9","itravelblog"],["cafe","Flaneur Tea","https://maps.app.goo.gl/vNtNCLkNEHo9fbuS6","itravelblog"],["cafe","Groundwork Specialty Coffee & Workplace","https://maps.app.goo.gl/k5h5BkttaoR6dD3F8","itravelblog"],["food","กูโรตีชาชัก พระราม4","https://goo.gl/maps/M9JFWs7ghW1zxsZx9","itravelblog"],["cafe","Hario Cafe","https://goo.gl/maps/u3ho8WuBG7FWviN99","itravelblog"],["cafe","Hide Away Cafe","https://goo.gl/maps/7aJKGRSqeiuGU2dT6","itravelblog"],["cafe","Meili Cafe","https://goo.gl/maps/9K9YR6UcbdqCzFVa8","itravelblog"],["mall","CHAN Central World","https://maps.app.goo.gl/gdfYbTN8LUsRJ9LDA","chan official"],["mall","CHAN Siam Center","https://share.google/RqWAx8fJYZ8XgCQqj","chan official"],["mall","CHAN Siam Paragon","https://share.google/LFY92MGGQ6q8bWD3Z","chan official"],["mall","CHAN Terminal21 Asok","https://maps.app.goo.gl/p5cTzEa86ZgU76W69","chan official"],["mall","CHAN Icon Siam","https://maps.app.goo.gl/89WqBfTe83yD9hbYA","chan official"],["mall","CHAN Emporium","https://maps.app.goo.gl/MgAnbv81DaxowSZd8","chan official"],["mall","CHAN Central Northville","https://maps.app.goo.gl/dBYTMp2anXXnB1R9A","chan official"],["shop","Wish & Co. Store","https://maps.app.goo.gl/SMtGitgQYN6Ar59T6","wish official"],["cafe","Ayatana Charoen Krung","https://maps.app.goo.gl/mXmgeSs6iBGeDaFe6","trip moments"],["food","Baan Suan Sathon","https://maps.app.goo.gl/6Bq6MpsKreCBHKj47","trip moments"],["cafe","Taamjai Café","https://maps.app.goo.gl/r3RZ3xHjt6SZAG1r5","trip moments"],["cafe","Piccolo Vicolo Café","https://maps.app.goo.gl/pExG6H39BMMjqJL28","trip moments"],["shop","TOFU SKINCARE MEGAMART","https://maps.app.goo.gl/PX8eNqS9bmkfLT9d6","vocus"],["mall","DAISO Standard Products THREEPPY One Bangkok","https://maps.app.goo.gl/gQTUdJkDxDKJKh2C7","trip moments"],["food","陳瑞興餐室","https://maps.app.goo.gl/MFZF6pYxB3W3g1WK7","vocus"],["mall","K.T.S SEACON SQUARE","https://maps.app.goo.gl/zD83okMUYowvmG1m9","trip moments"],["food","Khao Hor Bai Bua Lung Chu","https://maps.app.goo.gl/L9vuGKVNUwj578C49","bkk blog"]];
+          const {db,sqlite}=qaD1();
+          const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,DATA_USER_AGENT:'VOYAGE public reference QA (https://github.com/6zny8sjvy7-spec/voyage-travel-app)',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',NEARBY_OSM:'0',OPEN_PLACE_INDEX:{fetch:async u=>{const p=new URL(u).pathname.match(/^\/TH\/(\d{5})\.json$/);if(!p)return new Response(null,{status:404});try{return new Response(readFileSync('/tmp/open-postal/'+p[1]+'.json'),{headers:{'content-type':'application/json'}})}catch{return new Response(null,{status:404})}}}};
+          const nativeFetch=globalThis.fetch;
+          const blocked=new Set();
+          let trace=[];
+          globalThis.fetch=async(input,init)=>{
+            const u=new URL(input instanceof Request?input.url:input);
+            if(blocked.has(u.hostname)){trace.push({host:u.hostname,skipped:true});return new Response(null,{status:429});}
+            const res=await nativeFetch(input,init);
+            const raw=res.headers.get('location');
+            let target=null;
+            try{if(raw)target=parse(new URL(raw,u).href);}catch{}
+            if([403,429].includes(res.status))blocked.add(u.hostname);
+            if(target&&isMaps(target)&&/^\/sorry(?:\/|$)/.test(target.pathname))blocked.add(target.hostname);
+            trace.push({host:u.hostname,status:res.status,identity:target&&isMaps(target)?identityKey(placeIdentifier(target)):undefined,point:target&&isMaps(target)?explicitSharePoint(target):undefined});
+            return res;
+          };
+          const rows=[];
+          for(const [category,name,url,source] of samples){
+            trace=[];const t=performance.now();
+            const bg=[];const request=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name,url})});
+            const response=await worker.fetch(request.clone(),env,{waitUntil:p=>bg.push(p)});
+            let v=await response.json();const firstMs=Math.round(performance.now()-t);
+            if(v.reason==='background-check'){await Promise.allSettled(bg);v=await(await worker.fetch(request.clone(),env)).json();}
+            const p=v.place;const located=v.status==='located'&&!v.previewOnly&&!p?.previewOnly&&Number.isFinite(p?.lat)&&Number.isFinite(p?.lon);
+            const original=trace.find(t=>t.host===new URL(url).hostname&&t.identity);
+            const exact=original?.point?located&&p.lat===original.point.lat&&p.lon===original.point.lon:null;
+            const identity=original?.identity?located&&p.destinationIdentity===original.identity:null;
+            const row={category,name,source,url,status:v.status,reason:v.reason,located,method:v.recoveredFrom||p?.source,matchEvidence:p?.matchEvidence,precision:p?.positionPrecision,firstMs,exact,identity,ms:Math.round(performance.now()-t),trace};
+            rows.push(row);console.log('SAMPLE_RESULT',JSON.stringify(row));
+            await new Promise(r=>setTimeout(r,1000));
+          }
+          console.log('DIVERSE_SUMMARY',JSON.stringify({n:rows.length,located:rows.filter(r=>r.located).length,byCategory:Object.fromEntries([...new Set(rows.map(r=>r.category))].map(c=>[c,{n:rows.filter(r=>r.category===c).length,located:rows.filter(r=>r.category===c&&r.located).length}])),methods:Object.fromEntries([...new Set(rows.filter(r=>r.located).map(r=>r.method))].map(m=>[m,rows.filter(r=>r.located&&r.method===m).length])),coordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,identityMismatch:rows.filter(r=>r.identity===false&&r.located).length,blocked:[...blocked],explicitCoordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,slowOver8s:rows.filter(r=>r.ms>8000).length,cloudflareBrowserSeconds:0,productionWrites:0}));
+          sqlite.close();
+          JS
+          node cold-diverse.mjs
