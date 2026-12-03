@@ -172,3 +172,17 @@ test('local explicit URL parser agrees with backend; never pin camera center, di
  const cases=[exact,'https://www.google.com/maps/place/Example/@13.5,100.1,12z/data=!4m5!3m4!1s0x1:0x499602d2!8m2!3d13.750123456!4d100.520123456','https://www.google.com/maps/place/Example/@13.5,100.1,12z','https://www.google.com/maps/dir/?origin=13,100&query=13,100','https://maps.google.com/?cid=1234567890&q=13,100','https://www.google.com/maps/place/Example/data=!3d13!4d100!1s0x1:0x499602d2','https://www.google.com/maps/place/Example/data=!3d13!4d100!3d14!4d101','https://www.google.com/maps?q=99,100','https://www.google.com.evil.test/maps?q=13,100'];
  for(const url of cases){const h=harness(),item={id:'x',name:'Fixture',url},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};h.setCurrent(trip);h.offline();h.qa.schedule(trip,item);const expected=explicitSharePoint(parse(url));const actual=h.qa.geo(trip,item);assert.equal(actual.status==='located',Boolean(expected),url);if(expected){assert.equal(actual.place.lat,expected.lat);assert.equal(actual.place.lon,expected.lon);}}
 });
+
+test('independent verified registry restores only exact URL, preserves original card and survives blocked worker plus reload',async()=>{
+ const h=harness(),{qa,pending,setCurrent,store}=h,url='https://maps.app.goo.gl/qaIndependent',item={id:'a',name:'Original',url:url+'?g_st=ic',notes:'keep',address:'503–505 test street'},trip={cloudId:'qa-independent',countryCode:'TH',foodWishlist:[item],days:[]};
+ setCurrent(trip);qa.schedule(trip,item);await tick();assert.equal(pending.length,1);
+ const place={id:'synthetic-id',destinationIdentity:'cid:123456789',name:'Example',source:'Overture Places',sourceUrl:'https://explore.overturemaps.org/places/synthetic-id',licenses:[['Overture','CDLA-Permissive-2.0']],lat:13.77413046,lon:100.50629961,level:'place',bookmarkOrigin:'prior-verified-same-identity',matchEvidence:'local-name-civic-postal'};
+ const result={status:'located',final:true,recoveredFrom:'verified-independent-address-v1',place,reference:{kind:'independent-address',identity:place.destinationIdentity,sourceId:place.id,sourceUrl:place.sourceUrl,verifiedAt:'2026-12-03T07:09:28Z'}};
+ const hash=createHash('sha256').update(url).digest('hex');
+ for(const invalid of [{...result,reference:{...result.reference,identity:'cid:999'}},{...result,place:{...place,licenses:[]}}, {...result,reference:{...result.reference,sourceId:'other'}}])assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result:invalid}]),0);
+ assert.equal(await qa.recoverTripPins(trip,[{url_hash:hash,result}]),1);
+ pending[0].respond({status:'pending',reason:'verification',retryable:true,final:false});await tick();
+ assert.equal(qa.geo(trip,item).place.lat,place.lat);assert.equal(qa.geo(trip,item).place.source,'Overture Places');assert.equal(item.notes,'keep');assert.equal(item.url,url+'?g_st=ic');
+ const cold=harness(store);cold.setCurrent(trip);cold.offline();cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lon,place.lon);assert.equal(cold.pending.length,0);
+ item.url='https://maps.app.goo.gl/other';cold.qa.schedule(trip,item);assert.equal(await cold.qa.recoverTripPins(trip,[{url_hash:hash,result}]),0);
+});
