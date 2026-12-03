@@ -108,3 +108,19 @@ test('a store address can map to a retail complex only at the exact civic addres
  for(const patch of [{address:'112 Ratchadamri Road'},{address:'111 Different Road'},{postal:'10300'},{level:'building'}])assert.equal(matchVenueLayer(target,[{...mall,...patch}]).status,'no-address-match');
  assert.equal(matchVenueLayer({...target,title:target.title.replace('Example Cosmetics','Example Cosmetics - Different Mall')},[mall]).status,'no-address-match');
 });
+
+test('independent named OSM business survives a missing Overture record and does not depend on translation',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café, 73 Sam Sen Rd, Bangkok 10330')),'TH');
+ const place={...row,id:'osm:node:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],name:'Example Café',names:['Example Café'],postal:'10330',address:'73 Sam Sen Road',level:'place',poiEvidence:'osm-named-business-address'};
+ const env={OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_OSM_POIS:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/o09.json')?Response.json([place]):new Response(null,{status:404})}};
+ const result=await lookupAddressIndex(env,target,'Example Café',async()=>{throw Error('offline translation')});
+ assert.equal(result.place.id,place.id);assert.equal(result.place.lat,place.lat);
+ const wrong={...env,OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/o09.json')?Response.json([{...place,address:'74 Sam Sen Road'}]):new Response(null,{status:404})}};
+ assert.equal((await lookupAddressIndex(wrong,target,'Example Café',async()=>{throw Error('offline translation')})).status,'no-address-match');
+});
+test('mall fallback is not blocked by unavailable translation',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Cosmetics, 111 Ratchadamri Rd, Bangkok 10330')),'TH');
+ const mall={...row,id:'osm:way:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],name:'Example Retail Center',names:['Example Retail Center'],level:'mall',postal:'10330',address:'111 Ratchadamri Road',venueEvidence:'osm-retail-area'};
+ const env={OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/venues.json')?Response.json([mall]):new Response(null,{status:404})}};
+ assert.equal((await lookupAddressIndex(env,target,'Example Cosmetics',async()=>{throw Error('offline translation')})).place.level,'mall');
+});
