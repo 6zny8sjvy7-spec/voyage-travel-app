@@ -260,6 +260,40 @@ async function lookupOSMBusinesses(env,target){
   }));
   return [...new Map(parts.flat().map(r=>[r.id+':'+r.address,r])).values()];
 }
+// Offline RTGS aliases are derived from the public regional index, not
+// from particular bookmark examples or a remote translation provider.
+export function matchOfflineStreetAliases(target,name,rows,aliases){
+  if(!target||!Array.isArray(rows)||!aliases||typeof aliases!=='object')return {status:'no-address-match'};
+  const terms=localQueryTerms(target);if(!terms)return {status:'no-address-match'};
+  const requested=road(terms.street);
+  const forms=k=>new Set([k,...(Array.isArray(aliases[k])?aliases[k].filter(x=>typeof x==='string'):[])]);
+  const wanted=forms(requested),submitted=norm(name);
+  const found=rows.filter(r=>{
+    if(!r||r.level!=='place'||r.closed||r.country!==target.country||r.postal!==target.postal||!validPoint(r)||!isSavablePlace(r))return false;
+    if(!nameSet(r).some(n=>norm(n).length>=5&&(norm(n)===submitted||literalIn(terms.name,n))))return false;
+    const civic=civicParts(target.title,r.address);if(!civic)return false;
+    const local=road(civic.street);
+    // The complete road name, including alley number, must match an
+    // unambiguous offline form. No substring or nearest-address guess.
+    return local.length>=4&&[...forms(local)].some(k=>wanted.has(k));
+  });
+  const unique=new Map(found.map(r=>[r.id,r]));
+  if(unique.size!==1)return {status:unique.size?'identity-conflict':'no-address-match'};
+  const {names,postal,country,closed,confidence,...place}=[...unique.values()][0];
+  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,matchEvidence:'offline-street-alias-civic-postal',positionPrecision:'獨立開放資料同名店家及離線雙語街道門牌郵區吻合（非 Google 原始座標）'}};
+}
+async function lookupOfflineAliases(env,target,name,rows,osm){
+  if(env.OPEN_INDEX_ALIASES!=='1'||!localQueryTerms(target))return null;
+  const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/'+target.postal+'/street-aliases.json',{redirect:'manual',signal:AbortSignal.timeout(3000)});
+  if(!r.ok||Number(r.headers.get('content-length'))>250000)return null;
+  const aliases=await r.json();
+  if(!aliases||Array.isArray(aliases)||Object.keys(aliases).length>4000)return null;
+  for(const candidates of [rows,osm]){
+    const match=matchOfflineStreetAliases(target,name,candidates,aliases);
+    if(match.status!=='no-address-match')return match;
+  }
+  return null;
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
@@ -269,6 +303,8 @@ export async function lookupAddressIndex(env,target,name,translate){
     const osm=await lookupOSMBusinesses(env,target);
     const osmDirect=matchAddressIndex(target,name,osm);
     if(osmDirect?.status!=='no-address-match')return osmDirect;
+    const offline=await lookupOfflineAliases(env,target,name,rows,osm).catch(()=>null);
+    if(offline?.status==='verified-independent-address'||offline?.status==='identity-conflict')return offline;
     // Independent sources are matched separately. Duplicate records from
     // different catalogues cannot manufacture an ambiguity or choose a point.
     if(typeof translate==='function'){
