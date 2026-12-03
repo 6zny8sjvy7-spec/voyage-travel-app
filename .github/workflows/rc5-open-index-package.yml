@@ -8,7 +8,7 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,10 +24,12 @@ jobs:
           overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/places.parquet
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
-          curl --fail --location --max-time 120 --retry 1 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
+          curl --fail --location --continue-at - --max-time 480 --retry 2 --retry-max-time 650 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
+          osmium fileinfo /tmp/th.osm.pbf
+          sha256sum /tmp/th.osm.pbf /tmp/places.parquet
           osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/th.osm.pbf -o /tmp/bkk.osm.pbf
-          osmium tags-filter /tmp/bkk.osm.pbf w/building r/building w/shop=mall r/shop=mall w/landuse=retail r/landuse=retail -o /tmp/retail.osm.pbf
-          osmium export /tmp/retail.osm.pbf --attributes=type,id --geometry-types=polygon -f geojsonseq -o /tmp/retail.geojsonseq
+          osmium tags-filter /tmp/bkk.osm.pbf w/building r/building n/shop w/shop r/shop n/amenity=restaurant,cafe,fast_food w/amenity=restaurant,cafe,fast_food r/amenity=restaurant,cafe,fast_food w/landuse=retail r/landuse=retail -o /tmp/retail.osm.pbf
+          osmium export /tmp/retail.osm.pbf --attributes=type,id --geometry-types=point,polygon -f geojsonseq -o /tmp/retail.geojsonseq
       - name: Build actual static index and existing Worker package
         run: |
           python ops/maps/thai-worker/build-open-index.py --places /tmp/places.parquet --osm /tmp/retail.geojsonseq --out /tmp/rc5-package/open-index
