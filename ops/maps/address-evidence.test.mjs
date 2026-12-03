@@ -130,6 +130,9 @@ test('offline public street alias finds the same civic place without online tran
  const place={...row,postal:'10120',name:'Example Kitchen',names:['Example Kitchen'],address:'60 Chuea Phloeng 2 Alley'};
  const aliases={'เชื้อเพลิง2':['chueaphloeng2'],'chueaphloeng2':['เชื้อเพลิง2']};
  assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[place],aliases).place.lat,place.lat);
+ const roots={'เชื้อเพลิง':['chueaphloeng'],'chueaphloeng':['เชื้อเพลิง']};
+ assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[place],roots).place.lat,place.lat);
+ assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[{...place,address:'60 Chuea Phloeng 3 Alley'}],roots).status,'no-address-match');
  for(const patch of [{address:'60 Chuea Phloeng 3 Alley'},{address:'61 Chuea Phloeng 2 Alley'},{postal:'10330'},{name:'Different',names:['Different']}])assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[{...place,...patch}],aliases).status,'no-address-match');
  assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[place,{...place,id:'duplicate'}],aliases).status,'identity-conflict');
  const env={OPEN_INDEX_ALIASES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('street-aliases.json')?Response.json(aliases):Response.json([place])}};
