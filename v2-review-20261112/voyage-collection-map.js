@@ -468,6 +468,92 @@ function explicitSharePoint(url) {
   function knownMetadata(...values){
     return values.map(v=>typeof v==='string'?v.trim():'').find(v=>v&&!/^(?:尚未取得|未取得|未知|未提供|無資料|待確認|unknown|n\/?a|[-—])$/i.test(v))||'';
   }
+  // Display-only district names. Exact address components, never guessed from
+  // the name, ZIP code, nearby station, or map camera centre.
+  const thaiRegions=[
+    ['律實區','Dusit','ดุสิต'],['沙吞區','Sathon','สาทร','Sathorn'],
+    ['巴吞旺區','Pathum Wan','ปทุมวัน','Pathumwan'],
+    ['瓦他那區','Watthana','วัฒนา','Wattana'],
+    ['邦柯蓮區','Bang Kho Laem','บางคอแหลม'],
+    ['挽叻區','Bang Rak','บางรัก','Bangrak','banrak'],
+    ['披耶泰區','Phaya Thai','พญาไท'],
+    ['三攀他旺區','Samphanthawong','สัมพันธวงศ์'],
+    ['空堤區','Khlong Toei','คลองเตย','Klong Toey'],
+    ['匯權區','Huai Khwang','ห้วยขวาง'],
+    ['拉差貼威區','Ratchathewi','ราชเทวี'],
+    ['拍那空區','Phra Nakhon','พระนคร'],
+    ['曼谷蓮區','Bangkok Yai','บางกอกใหญ่'],
+    ['曼谷諾伊區','Bangkok Noi','บางกอกน้อย'],
+    ['吞武里區','Thon Buri','ธนบุรี','Thonburi'],
+    ['乍都節區','Chatuchak','จตุจักร'],
+    ['拉拋區','Lat Phrao','ลาดพร้าว'],
+    ['席隆','Si Lom','สีลม','Silom'],
+    ['小市場','Talat Noi','ตลาดน้อย','Talad Noi'],
+    ['大城府','Phra Nakhon Si Ayutthaya','พระนครศรีอยุธยา','Ayutthaya']
+  ];
+  const regionKey=v=>String(v||'').normalize('NFKC').trim().replace(/^(?:Khet\s+|เขต\s*)/iu,'').replace(/\s+District$/iu,'').replace(/[\s.-]+/gu,'').toLowerCase();
+  function thaiRegion(value){
+    const key=regionKey(value);
+    const entry=thaiRegions.find(row=>row.some(v=>regionKey(v)===key));
+    return entry?entry[0]+'（'+entry[1]+'）':'';
+  }
+  function addressRegion(address,code){
+    const raw=knownMetadata(address);
+    if(!raw)return '';
+    const parts=raw.split(/[,，]/u).map(p=>p.trim()).filter(Boolean);
+    if(code==='TH'){
+      // A full postal address usually ends in district, city and postal code.
+      // Recognize exact components only; do not infer a branch from a street.
+      const city=parts.findLastIndex(p=>/^(?:Bangkok|กรุงเทพมหานคร)(?:\s|$)/iu.test(p));
+      if(city>0){
+        const district=parts[city-1];
+        const known=thaiRegion(district);
+        if(known)return known;
+        if(/^(?:Khet\s+|เขต\s*)/iu.test(district)||/\s+District$/iu.test(district))return district;
+      }
+      for(const part of parts.slice(1).reverse()){
+        const clean=part.replace(/\s+\d{5}(?:\s*(?:Thailand|泰國))?\s*$/iu,'').trim();
+        const known=thaiRegion(clean);
+        if(known)return known;
+      }
+    }
+    // Only explicit administrative designations in other countries.
+    if(code==='TW')return raw.match(/(?:[\u4e00-\u9fff]{2,3}[縣市])[\u4e00-\u9fff]{1,4}[區鄉鎮市]/u)?.[0]||'';
+    if(code==='KR')return parts.find(p=>/^[\p{L}\s-]+-(?:gu|si|gun)$/iu.test(p))||'';
+    if(code==='JP')return parts.find(p=>/^[\p{L}\s-]+-(?:ku|shi)$/iu.test(p))||'';
+    return '';
+  }
+  function displayRegion(item,place,code){
+    const saved=knownMetadata(item.region),provided=knownMetadata(place?.region);
+    const format=v=>code==='TH'?thaiRegion(v)||v:v;
+    return saved?format(saved):addressRegion(item.address,code)||addressRegion(place?.address,code)||(provided?format(provided):'');
+  }
+  // Preserve each literal character of the note. Only HTTP(S) links become
+  // anchors; no HTML parsing, script schemes, or automatic navigation.
+  function noteParts(raw){
+    const input=String(raw??''),parts=[];let start=0;
+    for(const match of input.matchAll(/https?:\/\/[^\s<>"'，。；！？、（）【】「」『』《》]+/giu)){
+      let candidate=match[0];
+      while(/[.,;:!?]$/u.test(candidate)||candidate.endsWith(')')&&(candidate.match(/\)/g)||[]).length>(candidate.match(/\(/g)||[]).length||candidate.endsWith(']')&&(candidate.match(/\]/g)||[]).length>(candidate.match(/\[/g)||[]).length)candidate=candidate.slice(0,-1);
+      let href;
+      try{const u=new URL(candidate);if(['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password)href=u.href;}catch{}
+      if(!href)continue;
+      if(match.index>start)parts.push({text:input.slice(start,match.index)});
+      parts.push({text:candidate,href});start=match.index+candidate.length;
+    }
+    if(start<input.length)parts.push({text:input.slice(start)});
+    return parts;
+  }
+  function renderNote(node,raw){
+    if(!node)return;
+    const input=String(raw??'');
+    if(node.dataset.voyageNote===input)return;
+    node.dataset.voyageNote=input;
+    node.replaceChildren(...noteParts(input).map(part=>{
+      if(!part.href)return document.createTextNode(part.text);
+      const a=anchor(part.href,part.text);a.className='voyage-note-link';return a;
+    }));
+  }
   // Exact coincident points must be one clickable group even when their
   // provenance differs. At overview zoom, a verified mall identity may
   // additionally group its associated entrance/tenant coordinates.
@@ -642,7 +728,7 @@ function explicitSharePoint(url) {
       const summary=make('p',[typeLabels[type],center&&place?distanceText(km(center,place)):'',place?levelLabel(place.level):statusLabel(value)].filter(Boolean).join(' · '));
       summary.className='voyage-location-summary';
       detail.append(summary);
-      const region=knownMetadata(item.region,place?.region),address=knownMetadata(item.address,place?.address);
+      const region=displayRegion(item,place,country(trip)),address=knownMetadata(item.address,place?.address);
       if(region)detail.append(make('p','區域：'+region));
       if(address)detail.append(make('p','地址：'+address));
       const venue=venueText(place);
@@ -653,7 +739,8 @@ function explicitSharePoint(url) {
       if (item.notes) {
         const notes = make('details');
         notes.open = true;
-        const body = make('p',item.notes);
+        const body = make('p');
+        renderNote(body,item.notes);
         body.className='voyage-location-notes';
         notes.append(make('summary','備註'),body);
         detail.append(notes);
@@ -698,7 +785,7 @@ function explicitSharePoint(url) {
         const value = position(item);
         return {item,row,value,dist:value.place&&center?km(value.place,center):null};
       });
-      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
+      const signature = JSON.stringify([currentRows.map(x=>[x.item.id,link(x.item),x.item.name,x.item.notes,x.item.address,x.item.region,x.item.type,x.value.status,x.value.reason,x.value.identityLookup,x.value.place?.id,x.value.place?.lat,x.value.place?.lon,x.value.place?.destinationIdentity,x.value.place?.region,x.value.place?.address,daily?0:eventCount(trip,x.item,collection)]),center,radius,mapError,movementError]);
       if (signature===lastDraw && (!daily || currentRows.every(x=>!x.row||x.row.querySelector('.voyage-location-badge')))) return;
       lastDraw=signature;
       const filtered = currentRows.filter(x=>!Number.isFinite(radius)||!center||(x.dist!==null&&x.dist<=radius));
@@ -723,9 +810,12 @@ function explicitSharePoint(url) {
             if(!metadata.isConnected)main.append(metadata);
           }
           metadata.replaceChildren();
-          const region=!knownMetadata(item.region)&&knownMetadata(value.place?.region);
+          const region=displayRegion(item,value.place,country(trip));
+          const originalRegion=[...row.querySelectorAll('.voyage-original-address')].find(n=>n.textContent.startsWith('區域：'));
+          if(originalRegion&&region)originalRegion.textContent='區域：'+region;
+          renderNote(row.querySelector('.voyage-food-notes p,.ideas-note p'),item.notes);
           const address=!knownMetadata(item.address)&&knownMetadata(value.place?.address);
-          if(region)metadata.append(make('span','區域：'+region));
+          if(region&&!originalRegion)metadata.append(make('span','區域：'+region));
           if(address)metadata.append(make('span','地址：'+address));
           const venue=venueText(value.place);
           if(venue&&!item.venueName&&!item.mall&&!item.floor&&!item.unit)metadata.append(make('small',venue));
