@@ -52,12 +52,19 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await button.click();await page.locator('.vc-panel').waitFor();
   await page.evaluate(()=>qaHome.change({id:'synthetic-room-b',memberId:'qa-user',authorized:true}));await page.locator('.vc-panel').waitFor({state:'detached'});
   assert.equal(await button.getAttribute('aria-label'),'旅伴聊天室');
-  await page.locator('[data-tablink=itinerary]').click();await button.waitFor({state:'hidden'});
-  await page.locator('[data-tablink=trips]').click();await button.waitFor({state:'visible'});
+  for(const tab of ['itinerary','transport','expenses','more','trips']){
+   await page.locator('[data-tablink='+tab+']').click();await button.waitFor({state:'visible'});
+   await page.evaluate(()=>qaHome.home.setBadge('synthetic-room-b','qa-user','2'));
+   assert.match(await button.getAttribute('aria-label'),/2$/);
+   const before=await page.evaluate(()=>{const f=document.getElementById('transitFrom');if(document.body.dataset.tab==='transport')f.value='Unsubmitted route';return {tab:document.body.dataset.tab,value:f.value,y:scrollY}});
+   await button.click();await page.locator('.vc-panel').waitFor();
+   await page.getByRole('button',{name:'‹ 返回',exact:true}).click();await page.locator('.vc-panel').waitFor({state:'detached'});
+   assert.deepEqual(await page.evaluate(()=>({tab:document.body.dataset.tab,value:document.getElementById('transitFrom').value,y:scrollY})),before);
+  }
   await page.evaluate(()=>qaHome.change({id:'synthetic-room-b',memberId:'qa-user',authorized:false}));await button.waitFor({state:'hidden'});
   await page.evaluate(()=>qaHome.home.dispose());
   const result=await page.evaluate(()=>({same:qaHome.payload===JSON.stringify(VoyageUI.current()),legacy:qaHome.legacy===localStorage.getItem('voyage-v02'),...qaHome.stats()}));
-  assert.deepEqual(result,{same:true,legacy:true,opens:2,closes:2});
+  assert.deepEqual(result,{same:true,legacy:true,opens:7,closes:7});
   console.log(name+': actual travel shell, real notification anchor, synthetic chat open/close/switch, badge isolation and unchanged travel payload PASS');
  }finally{await browser.close()}
 }

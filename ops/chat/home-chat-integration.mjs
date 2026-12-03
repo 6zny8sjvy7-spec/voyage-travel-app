@@ -33,7 +33,7 @@ export function mountHomeChat({doc=document,getRoom,openRoom,onError=()=>{}}){
    generation++;active=scope;entry.setBadge("");
    if(controller){const previous=controller;controller=null;void Promise.resolve(previous.close()).catch(()=>{});}
   }
-  const shown=Boolean(scope&&room.authorized===true&&(!doc.body.dataset.tab||doc.body.dataset.tab==="trips"));
+  const shown=Boolean(scope&&room.authorized===true);
   host.hidden=!shown;
   const nextBell=doc.getElementById("voyageActivityBell");
   if(nextBell!==bell){if(bell)resize?.unobserve(bell);bell=nextBell;if(bell)resize?.observe(bell);}
