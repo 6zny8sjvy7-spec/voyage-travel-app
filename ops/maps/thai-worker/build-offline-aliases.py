@@ -31,10 +31,16 @@ def main(root):
                 a=str(row.get('address') or '')
                 m=STREET.match(a.strip())
                 if not m:continue
-                native=key(m[1]); translit=latin(m[1])
-                if not translit:skipped+=1;continue
-                if len(native)>=4 and len(translit)>=4 and not TH.search(translit) and re.findall(r'\d+',native)==re.findall(r'\d+',translit):
-                    groups[translit].add(native)
+                # Derive the base street too, so unseen alley numbers can use
+                # the same verified bilingual road spelling, without changing
+                # their explicit numeric suffix.
+                raw=m[1]
+                base=re.sub(r'\s+\d+(?:[/-]\d+)*$','',raw).strip()
+                for term in set([raw,base]):
+                    native=key(term); translit=latin(term)
+                    if not translit:skipped+=1;continue
+                    if len(native)>=4 and len(translit)>=4 and not TH.search(translit) and re.findall(r'\d+',native)==re.findall(r'\d+',translit):
+                        groups[translit].add(native)
         aliases={}
         for translit,native_set in groups.items():
             if len(native_set)!=1:continue
