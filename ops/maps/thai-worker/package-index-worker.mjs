@@ -20,7 +20,7 @@ const config={
  name:'voyage-location-candidate',main:'worker.mjs',compatibility_date:'2026-03-01',
  workers_dev:true,keep_vars:true,preview_urls:false,
  triggers:{crons:['*/5 * * * *']},
- vars:{NEARBY_OSM:'1',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',
+ vars:{NEARBY_OSM:'1',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_INDEX_OSM_POIS:'1',
   // Building-address precision is separate from verified store/mall precision.
   // Keep disabled in release packaging until the broader precision is accepted.
   OPEN_INDEX_PREMISES:'0'},
@@ -28,4 +28,4 @@ const config={
  assets:{directory:'./open-index',binding:'OPEN_PLACE_INDEX',run_worker_first:true}
 };
 writeFileSync(resolve(out,'wrangler.jsonc'),JSON.stringify(config,null,2)+'\n');
-console.log('PACKAGE_READY',JSON.stringify({worker:config.name,assets:manifest.files+2,bytes:manifest.bytes,venueRecords:manifest.venue_records,premiseRecords:manifest.premise_records,existingD1:true,liveWrites:0}));
+console.log('PACKAGE_READY',JSON.stringify({worker:config.name,assets:manifest.files+2,bytes:manifest.bytes,venueRecords:manifest.venue_records,premiseRecords:manifest.premise_records,osmPoiRecords:manifest.osm_poi_records,existingD1:true,liveWrites:0}));
