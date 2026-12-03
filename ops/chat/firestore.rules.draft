@@ -25,16 +25,30 @@ service cloud.firestore {
     && d.keys().hasOnly(['id','roomId','senderId','displayName','text','replyTo','serverTime'])
     && validId(id) && d.id == id && d.roomId == room
     && d.senderId == request.auth.uid && d.displayName == request.auth.token.chat_name
-    && d.text is string && d.text.size() > 0 && d.text.size() <= 4000
+    && d.text is string && d.text.size() > 0 && d.text.size() <= 2000
     && d.text.matches('(?s).*[^\\s].*')
     && (d.replyTo == null || validId(d.replyTo))
     && d.serverTime == request.time;
+  }
+  function validMutation() {
+   let old = resource.data;
+   let next = request.resource.data;
+   return old.senderId == request.auth.uid
+    && old.get('retracted', false) == false
+    && next.diff(old).affectedKeys().hasOnly(['text','revision','retracted','changedAt'])
+    && next.keys().hasAll(['text','revision','retracted','changedAt'])
+    && next.revision is int && next.revision == old.get('revision',0) + 1
+    && next.changedAt == request.time && next.retracted is bool
+    && (next.retracted ? next.text == '' :
+       (next.text is string && next.text.size() > 0 && next.text.size() <= 2000
+        && next.text.matches('(?s).*[^\\s].*')));
   }
   match /rooms/{room}/messages/{id} {
    allow get: if roomLease(room);
    allow list: if roomLease(room) && boundedList();
    allow create: if roomLease(room) && validMessage(room,id);
-   allow update, delete: if false;
+   allow update: if roomLease(room) && validMutation();
+   allow delete: if false;
   }
   function validReader(room, uid) {
    let d = request.resource.data;

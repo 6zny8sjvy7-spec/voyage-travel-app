@@ -10,7 +10,7 @@ export function createCoverage({uid,readCursor=null,maxRows=600}){
   for(const m of ordered){const old=rows.get(m.id);if(old&&(cmp(old,m)!==0||old.senderId!==m.senderId))throw Error("CHAT_PAGE_CONFLICT")}
   for(const m of ordered)rows.set(m.id,{id:m.id,at:m.at,senderId:m.senderId});
   for(let i=1;i<ordered.length;i++)edges.set(ordered[i-1].id,ordered[i].id);
-  if(historyEnd&&ordered.length)oldestKnown=ordered[0].id;
+  if(historyEnd&&ordered.length&&(!oldestKnown||cmp(ordered[0],rows.get(oldestKnown))<0))oldestKnown=ordered[0].id;
   if(rows.size>maxRows)throw Error("CHAT_COVERAGE_LIMIT");
  }
  function chain(){
