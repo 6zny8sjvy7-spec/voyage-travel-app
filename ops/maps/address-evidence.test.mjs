@@ -20,3 +20,12 @@ test('explicit mall fallback, no name-only café or wrong mall branch',()=>{
  assert.equal(matchAddressIndex(mallTarget,'Example Store',[{...mall,name:'Example Mall West',names:['Example Mall West']}]).status,'no-address-match');
  assert.equal(matchAddressIndex(mallTarget,'Example Store',[{...mall,level:'place'}]).status,'no-address-match');
 });
+
+test('split house number and spaced street aliases retain exact civic match',()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('503 Example Kitchen, 505 Sam Sen Rd, Dusit, Bangkok 10300')),'TH');
+ const place={...row,name:'Example Kitchen',names:['Example Kitchen'],postal:'10300',address:'503-505 Samsen Road'};
+ assert.equal(matchAddressIndex(target,'Example Kitchen',[place]).status,'verified-independent-address');
+ assert.equal(matchAddressIndex({...target,title:target.title.replace('505','1505')},'Example Kitchen',[place]).status,'no-address-match');
+ assert.equal(matchAddressIndex(target,'Example Kitchen',[{...place,address:'503-505 Dinso Road'}]).status,'no-address-match');
+ assert.equal(matchAddressIndex(target,'Example Kitchen',[{...place,address:'503-506 Samsen Road'}]).status,'no-address-match');
+});
