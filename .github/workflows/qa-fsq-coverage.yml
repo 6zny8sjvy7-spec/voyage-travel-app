@@ -33,3 +33,44 @@ jobs:
                           else: print('HF_CONFIGS',j.get('splits',[])[:10])
               except Exception as e: print('OPEN_SOURCE_ACCESS',label,type(e).__name__,getattr(e,'code',''))
           PY
+
+  parquet-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - run: python -m pip install --disable-pip-version-check pyarrow fsspec aiohttp
+      - run: |
+          python - <<'PY'
+          import json,urllib.request,concurrent.futures,pyarrow.parquet as pq,fsspec
+          base='https://huggingface.co'
+          tree=base+'/api/datasets/foursquare/fsq-os-places/tree/main/release/dt%3D2026-11-17/places/parquet?limit=1000'
+          files=[]
+          for n in range(3):
+              with urllib.request.urlopen(tree,timeout=20) as r:
+                  files.extend(json.load(r)); link=r.headers.get('Link','')
+              import re
+              m=re.search(r'<([^>]+)>; rel="next"',link)
+              if not m:break
+              tree=m.group(1)
+          files=[x for x in files if x.get('path','').endswith('.parquet')]
+          print('FILES',len(files),'bytes',sum(x['size'] for x in files),flush=True)
+          if not files:raise SystemExit('No files')
+          fs=fsspec.filesystem('http',block_size=262144)
+          def inspect(x):
+              try:
+                  url=base+'/datasets/foursquare/fsq-os-places/resolve/main/'+urllib.parse.quote(x['path'],safe='/')
+                  with fs.open(url,'rb',size=x['size']) as f:
+                      m=pq.ParquetFile(f).metadata
+                      out=[]
+                      for i in range(min(3,m.num_row_groups)):
+                          rg=m.row_group(i); cols={}
+                          for k in range(rg.num_columns):
+                              c=rg.column(k);s=c.statistics
+                              if c.path_in_schema in ('country','latitude','longitude','name') and s and s.has_min_max:cols[c.path_in_schema]=[str(s.min)[:80],str(s.max)[:80]]
+                          out.append(cols)
+                      return (x['path'].rsplit('/',1)[-1],m.num_rows,m.num_row_groups,out)
+              except Exception as e:return (x['path'].rsplit('/',1)[-1],type(e).__name__,str(e)[:120])
+          sample=[files[i] for i in sorted(set([0,1,len(files)//4,len(files)//2,3*len(files)//4,len(files)-1]))]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+              for result in ex.map(inspect,sample):print('PARQUET_METADATA',json.dumps(result,ensure_ascii=False),flush=True)
+          PY
