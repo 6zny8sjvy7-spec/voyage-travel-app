@@ -19,17 +19,18 @@ jobs:
           node-version: '24'
       - name: Integrated regressions
         run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
-      - name: Restore verified complete open index v2
-        uses: actions/download-artifact@v4
+      - name: Restore permanent verified complete open index v2
+        uses: actions/checkout@v4
         with:
-          name: rc5-open-index-refresh-v2
-          run-id: 47018815700
-          github-token: ${{ github.token }}
-          path: /tmp/rc5-package
-      - name: Verify all complete asset checksums
+          ref: 7fa2e3919c1a4fddb714d4336514307bd876ed67
+          path: public-asset-cache
+          persist-credentials: false
+      - name: Verify archived complete data and extract
         run: |
-          cd /tmp/rc5-package
-          sha256sum -c open-index.sha256 >/dev/null
+          mkdir -p /tmp/rc5-package
+          cd public-asset-cache/rc5-public-open-assets
+          sha256sum -c SHA256SUMS-v2
+          tar -xzf bangkok-complete-v2.tar.gz -C /tmp/rc5-package
       - name: Validate restored immutable asset counts and rebuild current Worker
         run: |
           python - <<'PY'
