@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 const out=resolve(process.argv[2]||'');
 if(!process.argv[2])throw Error('Specify isolated package directory');
 const assets=resolve(out,'open-index');
+execFileSync('python3',[resolve(dirname(fileURLToPath(import.meta.url)),'build-name-shards.py'),assets],{stdio:'inherit'});
 const manifest=JSON.parse(readFileSync(resolve(assets,'manifest.json'),'utf8'));
 assert.equal(manifest.layout,'civic-v1');
 assert.ok(manifest.files>0&&manifest.files+2<=20000);

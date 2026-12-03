@@ -6,7 +6,7 @@ import {nearbySearch} from './nearby.mjs';
 import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
-import {destinationAddress,lookupAddressIndex} from './address-evidence.mjs';
+import {destinationAddress,lookupAddressIndex,submittedAddress,lookupBookmarkName,localQueryTerms} from './address-evidence.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -157,7 +157,7 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
   }
   return unavailable?{status:'provider-unavailable'}:null;
 }
-async function locate(url,env,name='',country='TH'){
+async function locate(url,env,name='',country='TH',address=''){
   let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
@@ -168,8 +168,7 @@ async function locate(url,env,name='',country='TH'){
   let lockedResult=locked&&publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
     bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:bookmarkOrigin,name:typeof name==='string'?name.trim().slice(0,300):''});
   if(lockedResult?.status==='located')return !lockedResult.previewOnly&&typeof name==='string'&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
-  if(!id)return lockedResult||failure(resolved.lookupReason||'no-explicit-destination-coordinate',['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason));
-  const retained=await retainedIdentity(env.LOCATIONS,id,country);
+  const retained=id?await retainedIdentity(env.LOCATIONS,id,country):null;
   if(retained?.status==='verified-cache'&&withinRegion(retained.place,country)&&env.BOOKMARK_URL_POINTS!=='0'){
     const value=referencePosition(id,retained.place,{kind:'cached-bookmark',identity:id},name);
     if(value)return value;
@@ -183,6 +182,7 @@ async function locate(url,env,name='',country='TH'){
     if(cached)return cached;
   }
   const target=destinationAddress(resolved.url,country);
+  const cardTarget=submittedAddress(name,address,country);
   const translate=thaiTranslator(env,regions[country].language);
   let indexed=null;
   if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
@@ -203,7 +203,13 @@ async function locate(url,env,name='',country='TH'){
       }
     }
   }
-  let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
+  // The verified destination URL always wins. If it supplies no point, the card's
+  // separately licensed name/address can locate the business without inventing a Google identity.
+  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&cardTarget){
+    const matched=await lookupAddressIndex(env,cardTarget,name,translate);
+    const point=publish(matched);if(point)return point;
+  }
+  let result=retained?.status==='verified-independent'?retained:id?await independentLookup(env)(id,country):{status:'identity-not-indexed'};
   if(!locked){
     const point=publish(result);
     if(point)return {...point,nativeNames:result.names||[]};
@@ -226,6 +232,11 @@ async function locate(url,env,name='',country='TH'){
       if(value)return value;
     }
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
+  }
+  if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
+    const fallback=await lookupBookmarkName(env,{name,address,country,translate,nativeNames:[localQueryTerms(target)?.name,...(result.names||[])].filter(Boolean)});
+    const point=publish(fallback);if(point)return point;
+    if(fallback?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
@@ -263,7 +274,7 @@ export default {
       if(!Object.hasOwn(regions,country))return json(failure('unsupported-region'));
       if(typeof url!=='string')return json(failure('invalid-input'),400);
       const canonical=jobURL(url);
-      const resolve=async (url,submittedName=name,jobCountry=country)=>await allowed(env,actor)?locate(url,env,submittedName,jobCountry):failure('rate-limited',true);
+      const resolve=async (url,submittedName=name,jobCountry=country,submittedAddress=address)=>await allowed(env,actor)?locate(url,env,submittedName,jobCountry,typeof submittedAddress==='string'?submittedAddress.trim().slice(0,300):''):failure('rate-limited',true);
       let result;
       if(canonical){
         const id=await enqueue(env.LOCATIONS,canonical,Date.now(),typeof name==='string'?name.trim().slice(0,300):'',typeof address==='string'?address.trim().slice(0,300):'',recheck===true,country);
@@ -286,7 +297,7 @@ export default {
     }
   },
   async scheduled(_event,env,ctx){
-    await runQueue(env.LOCATIONS,(url,name,country)=>locate(url,env,name,country),Date.now(),(result,name,id,country)=>{
+    await runQueue(env.LOCATIONS,(url,name,country,address)=>locate(url,env,name,country,address),Date.now(),(result,name,id,country)=>{
       const task=startEnrichment(env,ctx,result,name,id,country);
       if(!ctx?.waitUntil)return task;
     });

@@ -5,6 +5,14 @@ const clean=s=>String(s||'').normalize('NFKC').trim();
 const postalOf=s=>[...String(s||'').matchAll(/(?:^|[^\d])(\d{5})(?=[^\d]|$)/g)].at(-1)?.[1]||'';
 const nameSet=row=>[...new Set([row.name,...(row.names||[])].map(clean).filter(Boolean))];
 const literalIn=(text,needle)=>norm(needle).length>=4&&norm(text).includes(norm(needle));
+// A card's independently matched address is not proof of its Google identifier.
+export function submittedAddress(name,address,country){
+  if(country!=='TH'||!clean(name)||!clean(address))return null;
+  const postal=postalOf(address);
+  if(!postal||!/(?:กรุงเทพ|Bangkok|กรุงเทพมหานคร)/iu.test(address))return null;
+  if(!/(?:^|[^\d])\d{1,7}(?:[/-]\d+)*\s+\p{L}/u.test(address))return null;
+  return {title:clean(name)+', '+clean(address),postal,country};
+}
 export function destinationAddress(url,country){
   if(country!=='TH'||!url||!isMaps(url)||!singlePlace(url))return null;
   const identity=identityKey(placeIdentifier(url));if(!identity)return null;
@@ -337,5 +345,37 @@ export async function lookupAddressIndex(env,target,name,translate){
     const nested=matchNestedRetailVenue(target,rows);
     if(nested.status!=='no-address-match')return nested;
     return (await lookupPremiseLayer(env,target,translate))||direct;
+  }catch{return {status:'provider-unavailable'};}
+}
+
+/* Read bounded exact-name shards derived solely from the same licensed public index.
+   Names with multiple genuinely different positions are not guessed. */
+export async function lookupBookmarkName(env,{name,address,country,translate,nativeNames=[]}){
+  if(country!=='TH'||!env.OPEN_PLACE_INDEX||!clean(name))return null;
+  const terms=[...new Set([name,...nativeNames].map(clean).filter(Boolean))].slice(0,3);
+  const postal=postalOf(address),full=submittedAddress(name,address,country);
+  async function find(values){
+    const keys=[...new Set(values.map(norm).filter(k=>k.length>=4))];
+    const rows=[];
+    for(const key of keys){
+      const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key)));
+      const shard=Array.from(hash.slice(0,2),x=>x.toString(16).padStart(2,'0')).join('').slice(0,3);
+      const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/names/'+shard+'.json',{signal:AbortSignal.timeout(3500),redirect:'manual'});
+      if(r.status===404)continue;if(!r.ok)throw Error('name index unavailable');
+      const data=await r.json();if(!Array.isArray(data)||data.length>10000)throw Error('name index malformed');
+      rows.push(...data.filter(p=>p.country===country&&p.level!=='building'&&!p.closed&&validPoint(p)&&isSavablePlace(p)&&nameSet(p).some(n=>norm(n)===key)&&(!postal||p.postal===postal)&&(!full||civicMatch(full.title,p.address,[]))));
+    }
+    const unique=[...new Map(rows.map(r=>[r.source+':'+r.id,r])).values()];
+    if(unique.length!==1)return {status:unique.length?'identity-conflict':'no-name-match'};
+    const {names,confidence,postal,country,closed,...place}=unique[0];
+    return {status:'verified-independent-name',place:{...place,matchEvidence:'independent-exact-name',positionPrecision:'獨立開放資料同名位置（非 Google 原始座標）'}};
+  }
+  try{
+    const original=await find(terms);if(original.status!=='no-name-match')return original;
+    if(typeof translate==='function'){
+      let localized=[];try{localized=await translate({names:terms});}catch{}
+      if(localized.length)return await find(localized);
+    }
+    return original;
   }catch{return {status:'provider-unavailable'};}
 }
