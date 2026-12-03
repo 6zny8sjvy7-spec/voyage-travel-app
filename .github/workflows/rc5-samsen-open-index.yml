@@ -1,0 +1,131 @@
+name: RC5 full Samsen automatic open-data acceptance
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-samsen-open-index.yml']
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Regression and standalone syntax
+        run: |
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+          node ops/maps/thai-worker/build-standalone.mjs /tmp/locator.mjs
+          node --check /tmp/locator.mjs
+      - name: Download public open regional source
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
+          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/bangkok.parquet
+      - name: Build all eligible postal shards, not just eight selected stores
+        run: |
+          python - <<'PY'
+          import pyarrow.parquet as pq, json, pathlib, gzip, collections
+          from shapely import wkb
+          p=pq.ParquetFile('/tmp/bangkok.parquet')
+          out=pathlib.Path('/tmp/open-postal');out.mkdir()
+          shards=collections.defaultdict(list);count=0
+          license_set={'CDLA-Permissive-2.0','Apache-2.0','CC0-1.0','MIT','ODbL-1.0'}
+          cols=['id','geometry','names','addresses','basic_category','confidence','sources','operating_status']
+          for batch in p.iter_batches(columns=cols,batch_size=10000):
+            for row in batch.to_pylist():
+              if row['operating_status'] in ('closed','permanently_closed'):continue
+              n=row.get('names') or {};primary=n.get('primary')
+              if not primary:continue
+              names=[primary];common=n.get('common') or {}
+              if isinstance(common,dict):names+=list(common.values())
+              elif isinstance(common,list):names += [v[1] for v in common if isinstance(v,(list,tuple)) and len(v)==2]
+              names += [x.get('value') for x in n.get('rules') or [] if isinstance(x,dict)]
+              names=list(dict.fromkeys(x for x in names if isinstance(x,str) and x.strip()))
+              sources=row['sources'] or []
+              if not sources or any(x.get('license') not in license_set for x in sources):continue
+              licenses=sorted({(x['dataset'],x['license']) for x in sources if x.get('dataset')})
+              if not licenses:continue
+              g=wkb.loads(row['geometry'])
+              if g.geom_type!='Point' or g.is_empty:continue
+              if not 13.60<=g.y<=13.90 or not 100.40<=g.x<=100.72:continue
+              level='mall' if row['basic_category'] in ('shopping_mall','shopping_center','department_store') else 'place'
+              for a in row['addresses'] or []:
+                postal=str(a.get('postcode') or '').strip()
+                if a.get('country')!='TH' or len(postal)!=5 or not postal.isdigit():continue
+                address=(a.get('freeform') or '').strip()
+                if not address and level!='mall':continue
+                shards[postal].append(dict(id=row['id'],country='TH',postal=postal,name=primary,names=names,address=address,region=a.get('locality') or '',lat=g.y,lon=g.x,level=level,source='Overture Places',licenses=licenses,confidence=row.get('confidence') or 0,sourceUrl='https://explore.overturemaps.org/places/'+row['id']))
+                count+=1
+          sizes=[]
+          for postal,rows in shards.items():
+            data=json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()
+            (out/(postal+'.json')).write_bytes(data)
+            sizes.append((postal,len(rows),len(data),len(gzip.compress(data))))
+          print('INDEX_STATS',json.dumps(dict(source_rows=p.metadata.num_rows,eligible_rows=count,shards=len(sizes),bytes=sum(x[2] for x in sizes),gzip_bytes=sum(x[3] for x in sizes),max_shard_bytes=max(x[2] for x in sizes),max_shard_rows=max(x[1] for x in sizes))))
+          PY
+      - name: Retrieve only selected failed URL without logging it (D1 read only)
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,hashlib,re
+          token=os.environ['CF_QA_TOKEN'];assert token
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              q=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(q,timeout=20) as r: o=json.load(r)
+              assert o['success']
+              return o['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              try:d=api('/accounts/'+a['id']+'/d1/database/'+db)
+              except urllib.error.HTTPError:continue
+              if d.get('name')=='voyage-location':accounts.append(a['id'])
+          assert len(accounts)==1
+          rows=api('/accounts/'+accounts[0]+'/d1/database/'+db+'/query',{'sql':'SELECT url,result FROM location_queue LIMIT 5000'})[0]['results']
+          target='b3f34273c1804db829706dea744c08b6f618b22aa578674a9762d57d51eb0f0c'
+          matches=[r for r in rows if hashlib.sha256(r['url'].split('?')[0].encode()).hexdigest()==target]
+          print('Live queue matching rows:',len(matches))
+          for m in matches:
+              try: v=json.loads(m.get('result') or '{}')
+              except: v={}
+              print('Live result:',json.dumps({k:v.get(k) for k in ['status','reason','identityLookup','identityFallback','final','retryable']}))
+          if not matches: raise SystemExit(0)
+          matches=list(dict.fromkeys(m['url'] for m in matches))
+          assert len(matches)==1
+          fd=os.open('/tmp/qa-private-bookmark',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+          with os.fdopen(fd,'w') as f:f.write(matches[0])
+          print('Selected 1 exact live queue URL by hash; not logged. No D1 mutations.')
+          PY
+      - name: Test actual URL end to end with regional open index and normal local language fallback
+        run: |
+          test -f /tmp/qa-private-bookmark
+          trap 'rm -f /tmp/qa-private-bookmark' EXIT
+          cat > samsen-index.mjs <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {qaD1} from './ops/maps/qa-d1.mjs';
+          import worker from './ops/maps/thai-worker/worker.mjs';
+          import {destinationAddress,matchAddressIndex} from './ops/maps/thai-worker/address-evidence.mjs';
+          import {destination} from './ops/maps/map-url.mjs';
+          const url=readFileSync('/tmp/qa-private-bookmark','utf8');
+          const {db,sqlite}=qaD1();
+          const calls=[],native=globalThis.fetch;
+          globalThis.fetch=async(u,i)=>{const host=new URL(u).hostname;try{const res=await native(u,i);calls.push([host,res.status]);return res}catch{calls.push([host,'network']);throw Error('network')}};
+          const source=await destination(url,fetch);
+          const target=destinationAddress(source.url,'TH');
+          let rows=[];if(target)try{rows=JSON.parse(readFileSync('/tmp/open-postal/'+target.postal+'.json','utf8'))}catch{}
+          const direct=matchAddressIndex(target,'Krua Apsorn @Samsen',rows);
+          const relevant=rows.filter(x=>[x.name,...(x.names||[])].some(n=>/apsorn|apson|อัปษร|อัปสร/i.test(n)));
+          console.log('INDEX_MATCH',JSON.stringify({postal:target?.postal,rows:rows.length,status:direct?.status,related:relevant.map(x=>({name:x.name,names:x.names,address:x.address,postal:x.postal,source:x.source,confidence:x.confidence})).slice(0,12)}));
+          const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,DATA_USER_AGENT:'VOYAGE open location QA (https://github.com/6zny8sjvy7-spec/voyage-travel-app)',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',NEARBY_OSM:'0',OPEN_PLACE_INDEX:{fetch:async u=>{const p=new URL(u).pathname.match(/^\/TH\/(\d{5})\.json$/);if(!p)return new Response(null,{status:404});try{return new Response(readFileSync('/tmp/open-postal/'+p[1]+'.json'),{headers:{'content-type':'application/json'}})}catch{return new Response(null,{status:404})}}}};
+          const start=performance.now();
+          const v=await(await worker.fetch(new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name:'米其林 Krua Apsorn @Samsen',url,address:'503-505 Samsen Rd, Dusit, Bangkok 10300'})}),env)).json();
+          console.log('SAMSEN_FULL',JSON.stringify({status:v.status,reason:v.reason,identityLookup:v.identityLookup,identityFallback:v.identityFallback,source:v.place?.source,precision:v.place?.positionPrecision,matchEvidence:v.place?.matchEvidence,identityMatches:v.place?.destinationIdentity===target?.identity,lat:v.place?.lat,lon:v.place?.lon,ms:Math.round(performance.now()-start),calls,productionWrites:0}));
+          sqlite.close();
+          JS
+          node samsen-index.mjs
