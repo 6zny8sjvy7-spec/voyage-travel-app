@@ -88,6 +88,16 @@ jobs:
           print('CIVIC_ASSET_STATS',json.dumps(dict(files=count,bytes=size,max_file_bytes=maximum,rows=rows_total,within_free_file_count=count<=20000,within_free_file_size=maximum<=25*1024*1024)))
           assert count<=20000 and maximum<=25*1024*1024
           PY
+      - name: Inspect independent retail venue taxonomy (no pin publication)
+        run: |
+          python - <<'PY'
+          import pyarrow.parquet as pq,json,re
+          for batch in pq.ParquetFile('/tmp/bangkok.parquet').iter_batches(columns=['names','basic_category','categories','addresses','confidence','operating_status'],batch_size=10000):
+              for r in batch.to_pylist():
+                  n=(r.get('names') or {}).get('primary') or ''
+                  if re.fullmatch(r'(?:One Bangkok|วัน แบงค็อก|Big C Ratchadamri|Big C Supercenter Ratchadamri|บิ๊กซี ราชดำริ)',n,re.I):
+                      print('VENUE_TAXONOMY',json.dumps(r,ensure_ascii=False,default=str))
+          PY
       - name: Cold candidate Worker, genuine public shares, no production writes
         run: |
           cat > cold-diverse.mjs <<'JS'
