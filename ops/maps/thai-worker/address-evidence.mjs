@@ -94,6 +94,26 @@ function candidate(row,target,name,aliases){
   }
   return null;
 }
+// A shopping centre explicitly identified as part of the named complex
+// is valid at complex precision, not at the individual tenant's precision.
+function nestedRetailVenue(row,target){
+  if(row?.level!=='mall'||Number(row.confidence)<0.7||row.closed||!validPoint(row)||!isSavablePlace(row)||row.country!==target.country||row.postal!==target.postal)return null;
+  if(nameSet(row).some(n=>/\b(?:construction|closed|demolished|proposed)\b|กำลังก่อสร้าง/iu.test(n)))return null;
+  const names=explicitVenueNames(target).map(norm);
+  const parent=nameSet(row).map(n=>n.match(/\s+(?:at|inside|within)\s+(.+)$/iu)?.[1]).find(n=>n&&names.includes(norm(n)));
+  if(!parent)return null;
+  // Do not substitute a distinct civic address for a tenant with an explicit house number.
+  const civic=explicitCivic(target);
+  if(civic&&row.address&&/^\d/u.test(row.address)&&!civicParts(target.title,row.address))return null;
+  const {names:aliases,postal,country,closed,confidence,...place}=row;
+  return {...place,level:'mall',destinationIdentity:target.identity,venueName:parent,matchEvidence:'named-retail-subvenue',positionPrecision:'獨立開放資料同一商場園區位置（非店家精確座標）'};
+}
+export function matchNestedRetailVenue(target,rows){
+  const matches=rows.map(r=>nestedRetailVenue(r,target)).filter(Boolean);
+  const unique=new Map(matches.map(r=>[r.id,r]));
+  if(unique.size!==1)return {status:unique.size?'identity-conflict':'no-address-match'};
+  return {status:'verified-independent-address',place:[...unique.values()][0]};
+}
 export function matchAddressIndex(target,name,rows,aliases=[]){
   if(!target||!Array.isArray(rows))return null;
   const matches=rows.map(row=>candidate(row,target,name,aliases)).filter(Boolean);
@@ -271,6 +291,8 @@ export async function lookupAddressIndex(env,target,name,translate){
     }
     const venue=await lookupVenueLayer(env,target);
     if(venue?.status==='verified-independent-address'||venue?.status==='identity-conflict')return venue;
+    const nested=matchNestedRetailVenue(target,rows);
+    if(nested.status!=='no-address-match')return nested;
     return (await lookupPremiseLayer(env,target,translate))||direct;
   }catch{return {status:'provider-unavailable'};}
 }
