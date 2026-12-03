@@ -31,6 +31,7 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/chat-shell.log"' EXIT
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
           node ops/chat/home-shell-browser.mjs
+          node ops/chat/existing-login-check-browser.mjs
           node ops/maps/itinerary-single-map-browser.mjs
           node ops/maps/itinerary-readable-browser.mjs
           node ops/maps/region-note-links-browser.mjs

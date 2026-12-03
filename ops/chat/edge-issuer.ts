@@ -1,6 +1,6 @@
 // VOYAGE chat authorization staging. Intentionally cannot issue live Firebase tokens.
 // Do not enable until membership mapping, rate limits, Firestore emulator and real token exchange pass.
-import { issueChatLease, loadAuthorizedContext, firebaseChatUid, signFirebaseCustomToken } from "./auth-bridge.mjs";
+import { issueChatLease, loadAuthorizedContext, chooseChatIdentity, firebaseChatUid, signFirebaseCustomToken } from "./auth-bridge.mjs";
 import { lookupFirebaseWebConfig, publicFirebaseConfig } from "./firebase-web-config.mjs";
 const ISSUANCE_ENABLED = false;
 const ORIGIN = "https://6zny8sjvy7-spec.github.io";
@@ -57,7 +57,24 @@ Deno.serve(async req=>{
   return json(ready?200:503,{signerReady:ready,issuanceEnabled:Boolean(config),...(config?{firebase:config}:{})});
  }
  if(req.method!=="POST")return json(405,{code:"CHAT_METHOD_DENIED"});
- // Explicit closed gate. No credential, body, or chat token processed while staged.
+ // A separately scoped read-only readiness check; never grants Firebase access.
+ if(new URL(req.url).searchParams.get("verify")==="existing-session"){
+  if(origin!==ORIGIN)return json(403,{code:"CHAT_ORIGIN_DENIED"});
+  const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(req.headers.get("authorization")||"");
+  if(!bearer)return json(401,{code:"CHAT_ACCESS_DENIED"});
+  try{
+   const raw=await req.text();
+   if(raw.length>256)return json(400,{code:"CHAT_REQUEST_INVALID"});
+   const body=JSON.parse(raw);
+   if(!body||Object.keys(body).length!==1||typeof body.roomId!=="string")return json(400,{code:"CHAT_REQUEST_INVALID"});
+   const context=await loadAuthorizedContext({fetcher:fetch,base:Deno.env.get("SUPABASE_URL"),publicKey:Deno.env.get("SUPABASE_ANON_KEY"),bearer:bearer[1],roomId:body.roomId,signal:AbortSignal.timeout(8000)});
+   const identity=chooseChatIdentity({roomId:body.roomId,...context});
+   const ready=await keyReady(),config=ready?await webConfig():null;
+   if(!ready||!config)return json(503,{code:"CHAT_SIGNER_NOT_READY"});
+   return json(200,{eligible:true,nickname:identity.nickname,memberCount:identity.members.length,signerReady:true,configReady:true,issuanceEnabled:ISSUANCE_ENABLED});
+  }catch{return json(403,{code:"CHAT_ACCESS_DENIED"})}
+ }
+ // Normal chat issuance remains closed until formal release.
  if(!ISSUANCE_ENABLED||!(await webConfig()))return json(503,{code:"CHAT_NOT_RELEASED"});
  // Defense in depth: only authenticated Supabase session and RLS; no service-role client.
  const auth=req.headers.get("authorization")||"";
