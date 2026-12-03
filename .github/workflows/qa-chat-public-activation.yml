@@ -1,0 +1,71 @@
+name: VOYAGE chat public activation verification
+on:
+  push:
+    branches: [qa/chat-current-main-20261203, main]
+    paths: ['.github/workflows/qa-chat-public-activation.yml','index.html']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check live issuer access and exact public shell
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json, time, pathlib, os, re
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          origin='https://6zny8sjvy7-spec.github.io'
+          edge='https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-chat-auth'
+          def req(url,method='GET',headers=None,body=None):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,method=method,headers=headers or {},data=body),timeout=15) as r:
+                      return r.status,r.read(),r.headers
+              except urllib.error.HTTPError as e:
+                  return e.code,e.read(),e.headers
+          for _ in range(12):
+              status,body,_=req(edge,headers={'Origin':origin})
+              try:
+                  data=json.loads(body)
+                  if status==200 and data.get('signerReady') is True and data.get('issuanceEnabled') is True: break
+              except ValueError: pass
+              time.sleep(5)
+          assert status==200 and data['signerReady'] is True and data['issuanceEnabled'] is True
+          assert data['firebase']['projectId']=='voyage-chat-3de0a'
+          assert data['firebase']['authDomain']=='voyage-chat-3de0a.firebaseapp.com'
+          status,body,h=req(edge,'POST',{'Origin':origin,'Content-Type':'application/json'},b'{}')
+          assert status==401 and json.loads(body)['code']=='CHAT_ACCESS_DENIED'
+          status,body,h=req(edge,'POST',{'Origin':origin,'Content-Type':'application/json','Authorization':'Bearer synthetic-invalid-session-abcdefghijklm'},b'{"roomId":"12345678-1234-1234-1234-123456789abc"}')
+          assert status==403 and json.loads(body)['code']=='CHAT_ACCESS_DENIED'
+          status,body,h=req(edge,'POST',{'Origin':'https://invalid.example','Content-Type':'application/json'},b'{}')
+          assert status==403 and json.loads(body)['code']=='CHAT_ORIGIN_DENIED'
+          status,body,h=req(edge,'OPTIONS',{'Origin':origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'})
+          assert status==204 and h.get('Access-Control-Allow-Origin')==origin
+          print('LIVE_ISSUER_PASS public config ready; anonymous, invalid session, foreign origin rejected; CORS valid; zero travel writes')
+          if os.environ.get('GITHUB_REF')=='refs/heads/main':
+              expected=pathlib.Path('index.html').read_bytes()
+              for _ in range(50):
+                  status,body,h=req(root+'?release='+os.environ['GITHUB_SHA'])
+                  if status==200 and body==expected: break
+                  time.sleep(5)
+              assert status==200 and body==expected,'public root mismatch'
+              assert req(root)[1]==expected
+              assert b'20261203-chat1' in expected and b'startHomeChat' in expected
+              for file in ['voyage-sw.js','v2-review-20261112/voyage-thai-hero-current.js','v2-review-20261112/assets/voyage-thai-clean-v5.webp','v2-review-20261112/assets/voyage-thai-airplane-v5.webp']:
+                  assert req(root+file)[1]==pathlib.Path(file).read_bytes(),file
+              pending=['home-runtime.mjs']; seen=set()
+              while pending:
+                  name=pending.pop()
+                  if name in seen: continue
+                  seen.add(name)
+                  assert re.fullmatch(r'[a-z0-9-]+\.mjs',name),name
+                  local=pathlib.Path('ops/chat',name).read_bytes()
+                  status,body,h=req(root+'ops/chat/'+name+'?release='+os.environ['GITHUB_SHA'])
+                  assert status==200 and body==local and ('javascript' in h.get('Content-Type','') or 'ecmascript' in h.get('Content-Type','')),name
+                  pending+=re.findall(r'from\s+["\']\./([a-z0-9-]+\.mjs)["\']',local.decode())
+              print('PUBLIC_CHAT_PASS exact public app, hero, assets, service worker, '+str(len(seen))+' chat modules, valid MIME; no user data touched')
+          PY
