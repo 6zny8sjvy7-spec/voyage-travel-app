@@ -28,7 +28,7 @@ function harness(store=new Map()){
  const ctx={crypto:webcrypto,TextEncoder,Uint8Array,URL,AbortSignal,Date:{now:()=>currentTime,parse:Date.parse},JSON,Map,Set,Number,Object,Array,Math,String,Promise,console,setTimeout, navigator:{onLine:true},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}, document:{addEventListener:()=>{},querySelector:()=>null,baseURI:'https://example.test/',head:new Node('head'),createElement:t=>new Node(t)},window:{VoyageLocation:{endpoint:'/qa/locate'},VoyageUI:{current:()=>current},addEventListener:()=>{}}, fetch:(_url,opts)=>new Promise(resolve=>pending.push({url:JSON.parse(opts.body).url,respond:data=>resolve({json:async()=>data})}))};
  vm.createContext(ctx);
  const cutoff=mapSource.indexOf('  function makePanel(');assert.ok(cutoff>0);
- vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery,groupLocatedRows,knownMetadata};\n})();',ctx);
+ vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery,groupLocatedRows,knownMetadata,displayRegion,addressRegion,noteParts};\n})();',ctx);
  return {qa:ctx.qa,pending,store,window:ctx.window,offline:()=>{ctx.navigator.onLine=false;},setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
 }
 test('actual frontend queue and badge: editing clears prior warning, late old reply cannot replace new point, share links remain neutral',async()=>{
@@ -185,4 +185,37 @@ test('independent verified registry restores only exact URL, preserves original 
  assert.equal(qa.geo(trip,item).place.lat,place.lat);assert.equal(qa.geo(trip,item).place.source,'Overture Places');assert.equal(item.notes,'keep');assert.equal(item.url,url+'?g_st=ic');
  const cold=harness(store);cold.setCurrent(trip);cold.offline();cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lon,place.lon);assert.equal(cold.pending.length,0);
  item.url='https://maps.app.goo.gl/other';cold.qa.schedule(trip,item);assert.equal(await cold.qa.recoverTripPins(trip,[{url_hash:hash,result}]),0);
+});
+
+test('display-only administrative region from existing address, manual metadata or independent map data without modifying input',()=>{
+ const {qa}=harness();
+ const cases=[
+ ['313/7 Chan Rd, Wat Phraya Krai, Bang Kho Laem, Bangkok 10120泰國','邦柯蓮區（Bang Kho Laem）'],
+ ['Tambon Tha Wa Su Kri, Phra Nakhon Si Ayutthaya District, Phra Nakhon Si Ayutthaya 13000泰國','大城府（Phra Nakhon Si Ayutthaya）'],
+ ['58 Ngam Duphli Alley, Thung Maha Mek, Sathon, Bangkok 10120泰國','沙吞區（Sathon）'],
+ ['659 Chulalongkorn 4 Alley, Wang Mai, Pathum Wan, Bangkok 10330泰國','巴吞旺區（Pathum Wan）'],
+ ['112, 1 Ekkamai Rd, Khwaeng Khlong Tan Nuea, Watthana, Bangkok 10110泰國','瓦他那區（Watthana）'],
+ ['150 Silom Soi 3 (Naratiwas Soi 3 or Sathorn, Soi 8, Si Lom, banrak, Bangkok 10500泰國','挽叻區（Bang Rak）'],
+ ['1/7 Ratchawithi Rd, Samsen Nai, Phaya Thai, Bangkok 10400泰國','披耶泰區（Phaya Thai）'],
+ ['342 Sukon 1 Aly, Talat Noi, Samphanthawong, Bangkok 10100泰國','三攀他旺區（Samphanthawong）'],
+ ['503 505 Sam Sen Rd, Dusit, Dusit District, Bangkok 10300泰國','律實區（Dusit）']
+ ];
+ for(const [address,expected] of cases){const item={address,notes:'keep'};const old=JSON.stringify(item);assert.equal(qa.displayRegion(item,null,'TH'),expected);assert.equal(JSON.stringify(item),old);}
+ assert.equal(qa.displayRegion({address:'Tichuca Rooftop Bar（水母酒吧）'},null,'TH'),'');
+ assert.equal(qa.displayRegion({name:'Dusit'},null,'TH'),'');
+ assert.equal(qa.displayRegion({}, {region:'ดุสิต'},'TH'),'律實區（Dusit）');
+ assert.equal(qa.displayRegion({region:'自訂區域',address:cases[0][0]}, {region:'ดุสิต'},'TH'),'自訂區域');
+ assert.equal(qa.displayRegion({address:'台南市中西區中正路1號'},null,'TW'),'台南市中西區');
+ assert.equal(qa.displayRegion({address:'1 Example, Mapo-gu, Seoul'},null,'KR'),'Mapo-gu');
+ assert.equal(qa.displayRegion({address:'1 Example, Shibuya-ku, Tokyo'},null,'JP'),'Shibuya-ku');
+});
+test('note hyperlink parsing retains exact text, query string, punctuation, multiple URLs and line breaks without HTML execution',()=>{
+ const {qa}=harness();
+ const raw='第一行\n（https://example.org/menu?a=1&b=2）。\n第二行 (https://example.net/a_(b)).\n<img src=x onerror=alert(1)> javascript:alert(1)\nhttps://user:pass@example.org/path';
+ const parts=qa.noteParts(raw);
+ assert.equal(parts.map(p=>p.text).join(''),raw);
+ assert.equal(JSON.stringify(parts.filter(p=>p.href).map(p=>p.href)),JSON.stringify(['https://example.org/menu?a=1&b=2','https://example.net/a_(b)']));
+ assert.equal(qa.noteParts('一般文字').map(p=>p.text).join(''),'一般文字');
+ assert.equal(qa.noteParts('').length,0);
+ assert.equal(qa.noteParts('http://example.com/')[0].href,'http://example.com/');
 });
