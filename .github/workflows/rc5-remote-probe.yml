@@ -1334,3 +1334,74 @@ jobs:
                       if u.geturl()==url:break
                       url=u.geturl()
           PY
+
+  public-alias-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: compare public alias link')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing location queue and group recent failure reasons without exposing user URLs
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          print('ALL_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.resolverRevision') revision,count(*) n FROM location_queue GROUP BY 1,2,3")))
+          print('RECENT_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,count(*) n FROM location_queue WHERE next_at>? OR lease_until>? GROUP BY 1,2",[int(time.time()*1000)-180000,int(time.time()*1000)-180000])))
+          targets=['b3495b27910fae40e6b45eb52e96b014396d5d707d8ed537f3556445081be716','82bb787b490e55426a208d31292d6263823fe176ccfd0a114c98af66402228db']
+          import hashlib
+          rows=select("SELECT url,json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.final') final,json_extract(result,'$.identityLookup') identityLookup,json_extract(result,'$.identityFallback') fallback,json_extract(result,'$.resolverRevision') revision,json_extract(result,'$.place.source') source,json_extract(result,'$.place.lat') lat,json_extract(result,'$.place.lon') lon,attempts,next_at,lease_until FROM location_queue LIMIT 20000")
+          for i,h in enumerate(targets):
+              matches=[{k:v for k,v in row.items() if k!='url'} for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==h]
+              print('COLLECTION',i+1,'rows',len(matches))
+          # Normal unauthenticated public redirects only. No challenge bypass.
+          class StopRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(StopRedirect())
+          import urllib.parse
+          def normal_resolve(url):
+              identity=None; point=None
+              for hop in range(5):
+                  try:
+                      with opener.open(urllib.request.Request(url,headers={'Accept':'text/html'}),timeout=8) as res: code=res.status;nxt=res.headers.get('location')
+                  except urllib.error.HTTPError as ex: code=ex.code;nxt=ex.headers.get('location')
+                  except Exception: break
+                  u=urllib.parse.urlsplit(urllib.parse.urljoin(url,nxt or '')); path=urllib.parse.unquote(u.path);q=urllib.parse.parse_qs(u.query)
+                  if '/sorry' in path: break
+                  raw=(q.get('ftid') or q.get('cid') or [''])[0] or (re.search(r'!1s([\w:-]+)',path) or [None,''])[1]
+                  if re.fullmatch(r'0x[0-9a-f]+:0x[0-9a-f]+',raw,re.I): cid=str(int(raw.split(':')[1],16))
+                  elif raw.isdigit():cid=raw
+                  else:cid=None
+                  if cid:
+                      if identity and identity!=cid:return None,None
+                      identity=cid
+                  p=re.findall(r'!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)',path)
+                  if len(p)==1 and '/maps/place/' in path and cid:point=p[0]
+                  if not nxt or u.hostname not in ['maps.app.goo.gl','goo.gl','maps.google.com','www.google.com','google.com','www.google.co.th','maps.google.co.th']:break
+                  if u.geturl()==url:break
+                  url=u.geturl()
+              return identity,point
+          originals=list(set(row['url'] for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==targets[0]))
+          if originals:
+              identity,point=normal_resolve(originals[0])
+              alias,aliaspoint=normal_resolve('https://maps.app.goo.gl/uvh6kiBPbUgLNeSW9')
+              print('PUBLIC_ALIAS_RESULT',bool(identity),bool(alias),bool(identity and identity==alias),bool(aliaspoint),'source point',bool(point))
+          PY
