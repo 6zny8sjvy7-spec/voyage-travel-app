@@ -51,3 +51,17 @@ test('MyMemory uses the Worker-compatible manual redirect mode and never follows
  assert.equal(calls,1);
  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM thai_translation').get().n,0);
 });
+
+test('translation denial stops repeat remote requests but preserves successful cached and native terms',async t=>{
+ const {db,sqlite}=database();t.after(()=>sqlite.close());
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async()=>{calls++;return calls===1?Response.json({responseStatus:200,responseData:{translatedText:'ตลาดน้ำ'}}):new Response(null,{status:429});});
+ const env={LOCATIONS:db},translate=thaiTranslator(env);
+ const native='ตลาดน้ำ'.normalize('NFKC');
+ assert.deepEqual(await translate({names:['Floating Market']}),[native]);
+ await assert.rejects(translate({names:['Other place']}));
+ await assert.rejects(thaiTranslator(env)({names:['Another place']}));
+ assert.deepEqual(await translate({names:['Floating Market','ตลาดน้ำ']}),[native]);
+ assert.equal(calls,2);
+ assert.equal(sqlite.prepare('SELECT count(*) AS n FROM thai_translation').get().n,1);
+});
