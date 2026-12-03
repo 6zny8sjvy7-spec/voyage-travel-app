@@ -20,7 +20,7 @@ for(const [engine,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
  let workerCalls=0;
  await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.pathname.endsWith('/v1/locate')||u.pathname.endsWith('/qa/locate')){workerCalls++;return r.abort()}return u.origin===origin?r.continue():r.abort()});
  await ctx.addInitScript(t=>{Object.defineProperty(navigator,'onLine',{get:()=>false});window.VOYAGE_QA_MARKERS=true;if(!sessionStorage.getItem('qa-seeded')){localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id);sessionStorage.setItem('qa-seeded','1')}},trip);
- const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.stack||e.message));
  await page.goto(app,{waitUntil:'domcontentloaded',timeout:45000});
  await page.waitForFunction(()=>typeof window.VoyageUI?.showPage==='function');
  const baseline=await page.evaluate(()=>JSON.stringify(window.VoyageUI.current()));
@@ -49,6 +49,17 @@ for(const [engine,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   assert.equal(await nearCard.locator('.voyage-food-notes p,.ideas-note p').textContent(),collection[0].notes);
   assert.equal(await page.locator('#v1Content '+cardSelector).filter({hasText:'QA external'}).locator('.voyage-location-address-line').isVisible(),false);
   assert.equal(await nearCard.locator('.voyage-note-link').evaluate(a=>getComputedStyle(a).display),'inline');
+  // Verify clicking really opens the exact note link in a separate tab.
+  await ctx.route('https://example.org/menu?a=1&b=2',r=>r.fulfill({status:200,contentType:'text/plain',body:'isolated note link QA'}));
+  const popup=page.waitForEvent('popup');
+  await nearCard.locator('.voyage-note-link').click();
+  const linked=await popup;
+  await linked.waitForLoadState('domcontentloaded');
+  assert.equal(linked.url(),'https://example.org/menu?a=1&b=2');
+  assert.equal(await linked.locator('body').textContent(),'isolated note link QA');
+  await linked.close();
+  await ctx.unroute('https://example.org/menu?a=1&b=2');
+
   await panel.getByRole('button',{name:/我的位置/}).click();
   await panel.locator('.voyage-location-here').waitFor({state:'attached',timeout:15000});
   for(const [radius,showMid] of [[1,false],[3,true],[5,true]]){
