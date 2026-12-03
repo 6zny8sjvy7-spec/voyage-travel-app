@@ -1202,13 +1202,13 @@ marker.animate([{transform:"translate("+(oldX-targetX)+"px,0)",opacity:.8},{tran
 }}
 function weekday(i){const start=trip().startDate,date=start?D.dayISO(start,i):"";return date?new Intl.DateTimeFormat("zh-TW",{weekday:"short",timeZone:"UTC"}).format(new Date(date+"T12:00:00Z")):""}
 function decorateDates(){const dates=[...dateRow.querySelectorAll(".date")];dates.forEach((b,i)=>{const wd=weekday(i);if(wd)b.prepend(E("small",{class:"v3-weekday",text:wd}));const old=b.onclick;b.onclick=event=>{const previous=day;old(event);focusMarker(previous,day)};});focusMarker(day,day)}
-function ensureMap(){if(legacyMapDisabled||inlineMap||!window.L)return;inlineMap=L.map("v3LeafletMap",{zoomControl:true,scrollWheelZoom:false}).setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],12);
+function ensureMap(){if(legacyMapDisabled||inlineMap||!window.L)return;inlineMap=L.map("v3LeafletMap",{zoomControl:true,scrollWheelZoom:false,zoomAnimation:false,markerZoomAnimation:false}).setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],12);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(inlineMap);
 inlineLayers=L.layerGroup().addTo(inlineMap)}
 function pinPoints(){return (trip().days[day]||[]).filter(x=>x.type!=="transport"&&Number.isFinite(x.lat)&&Number.isFinite(x.lon))}
-function fitMap(){if(!inlineMap)return;const points=pinPoints();if(!points.length){inlineMap.setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],11);return}
-if(points.length===1)inlineMap.setView([points[0].lat,points[0].lon],14);
-else inlineMap.fitBounds(L.latLngBounds(points.map(x=>[x.lat,x.lon])).pad(.22),{maxZoom:14})}
+function fitMap(){if(!inlineMap)return;const points=pinPoints();if(!points.length){inlineMap.setView([Number(trip().lat)||37.5665,Number(trip().lon)||126.978],11,{animate:false});return}
+if(points.length===1)inlineMap.setView([points[0].lat,points[0].lon],14,{animate:false});
+else inlineMap.fitBounds(L.latLngBounds(points.map(x=>[x.lat,x.lon])).pad(.22),{maxZoom:14,animate:false})}
 function refreshMap(){if(legacyMapDisabled)return;mapHead.replaceChildren(E("div",{},[E("h3",{text:"🗺 行程下方地圖"}),E("p",{class:"v1-sub",text:"點上方景點，就在這張地圖定位。不需切換到其他分頁。"})]),E("div",{class:"v3-map-toolbar"},[button("今天全部景點",()=>{overview=true;selected.event=null;refreshMap();fitMap()}),button("Google 地圖：步行順序",openDayDirections),button("NAVER 查看地點",()=>{const x=selected.event||pinPoints()[0];if(x)nav(x,"naver");else U.toast("尚無已確認的景點可導航")})]));
 ensureMap();if(!inlineMap)return;inlineLayers.clearLayers();
 const points=pinPoints();/* Real street/transit routing is not available in this inline map: show numbered pins only. */for(const [i,x] of points.entries()){const icon=L.divIcon({html:'<div class="pin">'+(i+1)+"</div>",className:"",iconSize:[30,30],iconAnchor:[15,15]});const marker=L.marker([x.lat,x.lon],{icon}).bindPopup(E("span",{text:x.name})).addTo(inlineLayers);if(selected.event===x&&selected.day===day&&typeof marker.openPopup==="function")marker.openPopup();if(typeof marker.on==="function")marker.on("click",()=>focusPlace(x,{scroll:false}))}
@@ -1216,7 +1216,7 @@ mapSummary.replaceChildren();
 if(!points.length){mapSummary.append(E("span",{text:"本日還沒有確認位置的景點。請點行事曆景點，再選擇定位；地圖不會猜測地址。"}))}
 else {const name=selected.event&&selected.day===day?selected.event.name:"全日 "+points.length+" 個已定位地點";mapSummary.append(E("strong",{text:name}),E("span",{text:" · 已定位的地點以編號顯示；尚未取得實際道路路線時不繪製連線，也不推算交通分鐘。"}));if(selected.event&&selected.day===day){const x=selected.event;const row=E("div",{class:"v1-actions"}),idx=trip().days[day].indexOf(x);if(idx>=0){row.append(button("行程詳情",()=>window.VoyageV2?.showDetails(x,idx,day)));if(x.type!=="transport")row.append(button("Google 地圖",()=>nav(x,"google")),button("NAVER 地圖",()=>nav(x,"naver")))}mapSummary.append(row)}}
 if(selected.event&&selected.day===day&&Number.isFinite(selected.event.lat)&&Number.isFinite(selected.event.lon)&&!overview){
-inlineMap.setView([selected.event.lat,selected.event.lon],16)}else fitMap();
+inlineMap.setView([selected.event.lat,selected.event.lon],16,{animate:false})}else fitMap();
 setTimeout(()=>inlineMap?.invalidateSize(),130);
 }
 function focusPlace(x,opts={}){if(legacyMapDisabled){if(!window.VoyageCollectionMap?.focusEvent(x.id))U.toast(x.type==="transport"||x.type==="flight"?"交通／航班請點兩下查看或編輯詳情":"此行程尚無地圖位置，請點兩下編輯。");return;}if(x.type==="transport"){selected.event=x;selected.day=day;mapSummary.replaceChildren(E("span",{text:"🚆 "+routeText(x)+"。交通路線尚不能在內嵌地圖以官方軌跡顯示；請使用外部路線服務。"}));if(opts.scroll)preview.scrollIntoView({behavior:"smooth",block:"center"});return}
