@@ -175,6 +175,48 @@ async function lookupVenueLayer(env,target){
   if(!Array.isArray(rows)||rows.length>5000)throw Error('venue index format');
   return matchVenueLayer(target,rows);
 }
+// Exact independently mapped building address is not a name-only POI guess.
+// Keep the original destination identity and label the precision as premises.
+function explicitCivic(target){
+  const terms=localQueryTerms(target);
+  if(!terms)return null;
+  const m=clean(target.title).match(/^(.+?)(?:,\s*|\s*)(\d+(?:[/-]\d+)*)\s+(.+?)(?:,|$)/u);
+  if(!m||/^\d/u.test(m[1].trim()))return null;
+  return {number:m[2],street:terms.street};
+}
+export async function matchPremiseLayer(target,rows,translate){
+  const civic=explicitCivic(target);
+  if(!civic||!Array.isArray(rows))return null;
+  const pool=rows.filter(r=>r&&r.country===target.country&&r.postal===target.postal&&r.source==='OpenStreetMap'&&r.level==='building'&&r.premiseEvidence==='osm-exact-building-address'&&validPoint(r)&&isSavablePlace(r)&&r.houseNumber===civic.number&&typeof r.streetName==='string');
+  const match=pool.filter(r=>road(r.streetName)===road(civic.street));
+  // If the same exact house number occurs on multiple streets, never choose
+  // one on the basis of transliterated name or distance.
+  let candidates=match;
+  if(!candidates.length&&typeof translate==='function'&&pool.length<=8){
+    const local=async s=>/[\u0e00-\u0e7f]/u.test(s)?s:(await translate({names:[s]}))[0];
+    const requested=await local(civic.street);
+    if(requested){
+      candidates=[];
+      for(const r of pool){const found=await local(r.streetName);if(found&&road(found)===road(requested))candidates.push(r)}
+    }
+  }
+  const unique=new Map(candidates.map(r=>[r.id,r]));
+  if(unique.size!==1)return {status:unique.size?'identity-conflict':'no-address-match'};
+  const {names,postal,country,houseNumber,streetName,...place}=[...unique.values()][0];
+  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,matchEvidence:'exact-open-building-address',positionPrecision:'原網址明示地址的獨立建物位置（非店家精確座標）'}};
+}
+async function lookupPremiseLayer(env,target,translate){
+  if(env.OPEN_INDEX_PREMISES!=='1')return null;
+  const civic=explicitCivic(target);
+  if(!civic)return null;
+  const key=String(Number(civic.number.match(/^\d+/)[0])%32).padStart(2,'0');
+  const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/'+target.postal+'/a'+key+'.json',{redirect:'manual',signal:AbortSignal.timeout(5000)});
+  if(r.status===404)return null;
+  if(!r.ok||Number(r.headers.get('content-length'))>2000000)throw Error('premise index unavailable');
+  const rows=await r.json();
+  if(!Array.isArray(rows)||rows.length>5000)throw Error('premise index format');
+  return matchPremiseLayer(target,rows,translate);
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
@@ -183,12 +225,14 @@ export async function lookupAddressIndex(env,target,name,translate){
     if(direct?.status!=='no-address-match')return direct;
     const venue=await lookupVenueLayer(env,target);
     if(venue?.status==='verified-independent-address'||venue?.status==='identity-conflict')return venue;
-    if(typeof translate!=='function')return direct;
+    if(typeof translate!=='function')return (await lookupPremiseLayer(env,target,translate))||direct;
     const reverse=await reverseStreetMatch(target,name,rows,translate);
     if(reverse?.status==='verified-independent-address'||reverse?.status==='identity-conflict')return reverse;
     const terms=localQueryTerms(target);
-    if(!terms)return direct;
+    if(!terms)return (await lookupPremiseLayer(env,target,translate))||direct;
     const [[localName],[localRoad]]=await Promise.all([translate({names:[terms.name]}),translate({names:[terms.street]})]);
-    return matchLocalAddressIndex(target,rows,localName,localRoad);
+    const local=matchLocalAddressIndex(target,rows,localName,localRoad);
+    if(local.status!=='no-address-match')return local;
+    return (await lookupPremiseLayer(env,target,translate))||local;
   }catch{return {status:'provider-unavailable'};}
 }
