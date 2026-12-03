@@ -36,19 +36,33 @@ function civicMatch(text,address,aliases){
 // All three Thai sibilants have the same sound in this context.
 const thaiNameKey=s=>norm(s).replace(/[ศษส]/gu,'ส');
 function thaiRoads(text){
-  return [...String(text).matchAll(/(?:ถนน|ถ\.)\s*([\u0e01-\u0e5b]+)(?=\s|,|$)/gu)].map(x=>road(x[1]));
+  return [...String(text).matchAll(/(?:ถนน|ถ\.|ซอย)\s*([\u0e01-\u0e5b]+)(?:\s+(\d+(?:[/-]\d+)*))?(?=\s|,|$)/gu)].map(x=>road(x[1]+(x[2]||'')));
 }
 export function localQueryTerms(target){
   if(!target)return null;
-  // Destination-derived public terms only. Do not translate private card notes,
-  // user-defined display labels, coordinates, room ID or the entire URL.
-  const parts=target.title.split(',').map(clean);
-  const name=parts[0]?.replace(/^\d+(?:[/-]\d+)*\s+/u,'').replace(/\s+@.+$/u,'').trim();
-  const street=parts.slice(1).map(p=>p.replace(/^\d+(?:[/-]\d+)*\s+/u,'').trim()).find(p=>/^[a-z][a-z0-9 .'-]{2,70}\s+(?:rd\.?|road|street)$/i.test(p));
-  return name&&street?{name,street:street.replace(/\brd\.?$/i,'Road')}:null;
+  // The title may contain commas, or no separator between the venue and civic number.
+  // Translate only the public destination name and street, not private display labels.
+  const title=clean(target.title);
+  const m=title.match(/^(.+?)(?:,\s*|\s*)(\d+(?:[/-]\d+)*)\s+(.+?)(?:,|$)/u);
+  let name,street;
+  if(m&&/\p{L}/u.test(m[1])){
+    name=m[1].trim().replace(/^\d+(?:[/-]\d+)*\s+/u,'').replace(/,\s*$/u,'');
+    street=m[3].trim();
+  }else{
+    const parts=title.split(',').map(clean);
+    name=parts[0]?.replace(/^\d+(?:[/-]\d+)*\s+/u,'').replace(/\s+@.+$/u,'').trim();
+    street=parts.slice(1).map(p=>p.replace(/^\d+(?:[/-]\d+)*\s+/u,'').trim()).find(p=>/^[a-z][a-z0-9 .'-]{2,70}\s+(?:rd\.?|road|street|alley|soi)$/i.test(p));
+  }
+  if(street&&/^(?:ซอย|ถนน|ถ\.)/u.test(street)){
+    street=street.split(/\s+(?:แขวง|เขต|จังหวัด|กรุงเทพ)/u)[0].trim();
+  }
+  if(!street||!name)return null;
+  name=name.replace(/\s+@.+$/u,'').trim();
+  if(!/^[a-z][a-z0-9 .'-]{2,70}\s+(?:rd\.?|road|street|alley|soi)$/i.test(street)&&!/^(?:ซอย|ถนน|ถ\.)\s*[\u0e00-\u0e7f]/u.test(street))return null;
+  return {name,street:street.replace(/\brd\.?$/i,'Road')};
 }
 export function matchLocalAddressIndex(target,rows,localName,localRoad){
-  if(!target||!Array.isArray(rows)||!/[\u0e00-\u0e7f]/u.test(localName||'')||!/^ถ(?:นน|\.)/u.test(localRoad||''))return {status:'no-address-match'};
+  if(!target||!Array.isArray(rows)||!/[\u0e00-\u0e7f]/u.test(localName||'')||! /^(?:ถนน|ถ\.|ซอย)/u.test(localRoad||''))return {status:'no-address-match'};
   const key=thaiNameKey(localName),street=road(localRoad);
   if(key.length<5||street.length<4)return {status:'no-address-match'};
   const found=rows.filter(row=>row&&row.country===target.country&&row.postal===target.postal&&!row.closed&&row.level==='place'&&validPoint(row)&&isSavablePlace(row)&&
