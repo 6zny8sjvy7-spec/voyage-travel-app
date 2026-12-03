@@ -5,7 +5,31 @@
   "workers_dev": true,
   "keep_vars": true,
   "preview_urls": false,
-  "triggers": { "crons": ["*/5 * * * *"] },
-  "vars": { "NEARBY_OSM": "1" },
-  "d1_databases": [{ "binding": "LOCATIONS", "database_name": "voyage-location", "database_id": "99366358-c715-4ebb-bd0a-361367fc685b" }]
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "vars": {
+    "NEARBY_OSM": "1",
+    "PUBLIC_REFERENCE": "1",
+    "BOOKMARK_URL_POINTS": "1",
+    "OPEN_INDEX_LAYOUT": "civic-v1",
+    "OPEN_INDEX_VENUES": "1",
+    "OPEN_INDEX_OSM_POIS": "1",
+    "OPEN_INDEX_ALIASES": "1",
+    "OPEN_INDEX_PREMISES": "0"
+  },
+  "d1_databases": [
+    {
+      "binding": "LOCATIONS",
+      "database_name": "voyage-location",
+      "database_id": "99366358-c715-4ebb-bd0a-361367fc685b"
+    }
+  ],
+  "assets": {
+    "directory": "./open-index",
+    "binding": "OPEN_PLACE_INDEX",
+    "run_worker_first": true
+  }
 }
