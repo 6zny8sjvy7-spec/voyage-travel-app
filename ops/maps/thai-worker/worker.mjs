@@ -159,7 +159,21 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
 }
 async function locate(url,env,name='',country='TH',address=''){
   let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
-  if(!resolved.url)return resolved.result;
+  if(!resolved.url){
+    const submitted=parse(url);
+    const mapsShort=submitted&&(submitted.hostname==='maps.app.goo.gl'||submitted.hostname==='goo.gl'&&submitted.pathname.startsWith('/maps/'))&&jobURL(url);
+    if(mapsShort&&['verification','network','rate-limited','provider-unavailable'].includes(resolved.result?.reason)&&env.OPEN_PLACE_INDEX&&regions[country]){
+      const translate=thaiTranslator(env,regions[country].language);
+      const target=submittedAddress(name,address,country);
+      const byAddress=target?await lookupAddressIndex(env,target,name,translate):null;
+      const byName=byAddress?.place?byAddress:await lookupBookmarkName(env,{name,address,country,translate});
+      if(byName?.place&&withinRegion(byName.place,country)){
+        const found=publishIndependentPosition(byName.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'});
+        if(found)return {...found,originalLinkVerification:'unavailable'};
+      }
+    }
+    return resolved.result;
+  }
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
   const id=identityKey(placeIdentifier(resolved.url));
   let locked=lockDestination(resolved.url);

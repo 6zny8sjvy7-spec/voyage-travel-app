@@ -21,7 +21,7 @@ jobs:
 
   real-index:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,7 +40,9 @@ jobs:
           set -euo pipefail
           node prior-verified/rc5-worker-deploy/verify.mjs > /tmp/old-verified.log
           tail -1 /tmp/old-verified.log
-          node ops/maps/thai-worker/package-index-worker.mjs "$PWD/prior-verified/rc5-worker-deploy"
+          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
+          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/bangkok-all-places.parquet
+          node ops/maps/thai-worker/package-index-worker.mjs "$PWD/prior-verified/rc5-worker-deploy" /tmp/bangkok-all-places.parquet
           python3 - <<'PY'
           import json,pathlib,hashlib,unicodedata,collections
           root=pathlib.Path('prior-verified/rc5-worker-deploy/open-index')

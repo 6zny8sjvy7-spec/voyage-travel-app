@@ -13,6 +13,39 @@ for p in sorted((root/'TH').glob('*/*.json')):
    if len(k)<4:continue
    shard=hashlib.sha256(k.encode()).hexdigest()[:3]
    shards[shard][(row['source'],row['id'],row.get('postal',''))]=row
+# Include the independently licensed named POIs that were excluded from civic
+# shards merely because postal code or house number was absent.
+if len(sys.argv)>2:
+ import pyarrow.parquet as pq
+ from shapely import wkb
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('civic',pathlib.Path(__file__).with_name('build-open-index.py'))
+ civic=importlib.util.module_from_spec(spec);spec.loader.exec_module(civic)
+ cols=['id','geometry','names','addresses','basic_category','confidence','sources','operating_status']
+ raw_count=0
+ for batch in pq.ParquetFile(sys.argv[2]).iter_batches(columns=cols,batch_size=10000):
+  for rec in batch.to_pylist():
+   if rec.get('operating_status') in ('closed','permanently_closed'):continue
+   names=civic.names_of(rec.get('names'))
+   if not names:continue
+   sources=rec.get('sources') or []
+   if not sources or any(x.get('license') not in civic.LICENSES for x in sources):continue
+   licenses=sorted({(x['dataset'],x['license']) for x in sources if x.get('dataset')})
+   if not licenses:continue
+   g=wkb.loads(rec['geometry'])
+   if g.geom_type!='Point' or g.is_empty or not civic.in_region(g):continue
+   addresses=[a for a in rec.get('addresses') or [] if a.get('country') in (None,'','TH')]
+   if not addresses and rec.get('addresses'):continue
+   for a in addresses or [{}]:
+    postal=civic.postal(a.get('postcode')) or ''
+    row=dict(id=rec['id'],country='TH',postal=postal,name=names[0],names=names,address=(a.get('freeform') or '').strip(),region=a.get('locality') or '',lat=g.y,lon=g.x,level='mall' if rec.get('basic_category') in civic.MALLS else 'place',source='Overture Places',licenses=licenses,confidence=rec.get('confidence') or 0,sourceUrl='https://explore.overturemaps.org/places/'+rec['id'])
+    raw_count+=1
+    for n in names:
+     k=norm(n)
+     if len(k)<4:continue
+     shard=hashlib.sha256(k.encode()).hexdigest()[:3]
+     shards[shard][(row['source'],row['id'],row.get('postal',''))]=row
+ print('RAW_NAMED_POIS',raw_count)
 out=root/'TH'/'names';out.mkdir(exist_ok=True)
 for p in out.glob('*.json'):p.unlink()
 for shard,rows in sorted(shards.items()):

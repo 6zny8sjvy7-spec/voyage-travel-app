@@ -363,7 +363,7 @@ export async function lookupBookmarkName(env,{name,address,country,translate,nat
       const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/names/'+shard+'.json',{signal:AbortSignal.timeout(3500),redirect:'manual'});
       if(r.status===404)continue;if(!r.ok)throw Error('name index unavailable');
       const data=await r.json();if(!Array.isArray(data)||data.length>10000)throw Error('name index malformed');
-      rows.push(...data.filter(p=>p.country===country&&p.level!=='building'&&!p.closed&&validPoint(p)&&isSavablePlace(p)&&nameSet(p).some(n=>norm(n)===key)&&(!postal||p.postal===postal)&&(!full||civicMatch(full.title,p.address,[]))));
+      rows.push(...data.filter(p=>p.country===country&&p.level!=='building'&&!p.closed&&validPoint(p)&&isSavablePlace(p)&&nameSet(p).some(n=>norm(n)===key)&&(!postal||!p.postal||p.postal===postal)&&(!full||civicMatch(full.title,p.address,[]))));
     }
     const unique=[...new Map(rows.map(r=>[r.source+':'+r.id,r])).values()];
     if(unique.length!==1)return {status:unique.length?'identity-conflict':'no-name-match'};
