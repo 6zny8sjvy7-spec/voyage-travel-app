@@ -1,0 +1,60 @@
+name: VOYAGE chat current release integration
+on:
+  push:
+    branches: [qa/chat-current-main-20261203]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Isolated app regression
+        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs ops/chat/auth-safety.test.mjs ops/chat/chat-archive.test.mjs ops/chat/chat-quota.test.mjs
+      - name: Browser chat UI (no production requests)
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+          node ops/chat/chat-browser.test.mjs
+      - name: Current app shell and unchanged trip data
+        if: ${{ !cancelled() }}
+        run: |
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/chat-shell.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/chat-shell.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/chat-shell.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/chat/home-shell-browser.mjs
+          node ops/maps/itinerary-single-map-browser.mjs
+          node ops/maps/itinerary-readable-browser.mjs
+          node ops/maps/region-note-links-browser.mjs
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Local disposable demo only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          unset GOOGLE_APPLICATION_CREDENTIALS FIREBASE_TOKEN GCLOUD_PROJECT GOOGLE_CLOUD_PROJECT FIREBASE_CONFIG
+          tmp="$(mktemp -d)"
+          cp ops/chat/* "$tmp/"
+          cd "$tmp"
+          printf '%s\n' '{"private":true,"type":"module"}' > package.json
+          printf '%s\n' '{"firestore":{"rules":"firestore.rules.draft"},"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false},"singleProjectMode":true}}' > firebase.json
+          npm install --save-exact --ignore-scripts --no-audit --no-fund firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@15.34.0
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-voyage-chat-rules --config firebase.json 'node --test --test-concurrency=1 firestore-rules.test.mjs sdk-integration.test.mjs'
