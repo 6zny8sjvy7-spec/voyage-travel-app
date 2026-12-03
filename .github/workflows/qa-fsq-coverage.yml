@@ -1,0 +1,35 @@
+name: Independent Foursquare open data coverage probe
+on:
+  push:
+    branches: [qa/location-address-fallback-20261204]
+    paths: ['.github/workflows/qa-fsq-coverage.yml']
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check official free public regional data availability
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error,json
+          urls={
+            'official-pmtiles':'https://fsq-os-places-us-east-1.s3.amazonaws.com/release/vector-tiles/latest/fsq-os-places.pmtiles',
+            'official-hf-tree':'https://huggingface.co/api/datasets/foursquare/fsq-os-places/tree/main/release/dt%3D2026-11-17/places/parquet?limit=10',
+            'hf-splits':'https://datasets-server.huggingface.co/splits?dataset=foursquare%2Ffsq-os-places',
+          }
+          for label,u in urls.items():
+              try:
+                  headers={'Range':'bytes=0-126'} if label=='official-pmtiles' else {}
+                  with urllib.request.urlopen(urllib.request.Request(u,headers=headers),timeout=15) as r:
+                      data=r.read(10000)
+                      print('OPEN_SOURCE_ACCESS',label,r.status,'bytes',len(data))
+                      if label=='official-pmtiles':
+                          print('PMTILES_HEADER_VALID',data[:7]==b'PMTiles')
+                      else:
+                          j=json.loads(data)
+                          if isinstance(j,list):print('HF_FILES',[(x.get('path'),x.get('size')) for x in j[:10]])
+                          else: print('HF_CONFIGS',j.get('splits',[])[:10])
+              except Exception as e: print('OPEN_SOURCE_ACCESS',label,type(e).__name__,getattr(e,'code',''))
+          PY
