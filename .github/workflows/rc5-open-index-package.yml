@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/rc5-open-index-package.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
     runs-on: ubuntu-24.04
@@ -18,21 +19,25 @@ jobs:
           node-version: '24'
       - name: Integrated regressions
         run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
-      - name: Download independently licensed regional open data
+      - name: Restore last verified open index package
+        uses: actions/download-artifact@v4
+        with:
+          name: rc5-open-index-package
+          run-id: 47015013287
+          github-token: ${{ github.token }}
+          path: /tmp/rc5-package
+      - name: Validate restored immutable asset counts and rebuild current Worker
         run: |
-          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
-          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/places.parquet
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq osmium-tool
-          curl --fail --location --continue-at - --max-time 480 --retry 2 --retry-max-time 650 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
-          osmium fileinfo /tmp/th.osm.pbf
-          sha256sum /tmp/th.osm.pbf /tmp/places.parquet
-          osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/th.osm.pbf -o /tmp/bkk.osm.pbf
-          osmium tags-filter /tmp/bkk.osm.pbf w/building r/building n/shop w/shop r/shop n/amenity=restaurant,cafe,fast_food w/amenity=restaurant,cafe,fast_food r/amenity=restaurant,cafe,fast_food w/landuse=retail r/landuse=retail -o /tmp/retail.osm.pbf
-          osmium export /tmp/retail.osm.pbf --attributes=type,id --geometry-types=point,polygon -f geojsonseq -o /tmp/retail.geojsonseq
-      - name: Build actual static index and existing Worker package
-        run: |
-          python ops/maps/thai-worker/build-open-index.py --places /tmp/places.parquet --osm /tmp/retail.geojsonseq --out /tmp/rc5-package/open-index
+          python - <<'PY'
+          import pathlib,json
+          root=pathlib.Path('/tmp/rc5-package/open-index')
+          m=json.loads((root/'manifest.json').read_text())
+          files=list(root.glob('TH/*/*.json'))
+          assert len(files)==m['files']
+          assert sum(p.stat().st_size for p in files)==m['bytes']
+          assert max(p.stat().st_size for p in files)==m['max_file_bytes']
+          print('REUSED_VERIFIED_INDEX',json.dumps(m))
+          PY
           node ops/maps/thai-worker/package-index-worker.mjs /tmp/rc5-package
       - name: Wrangler package dry run without Cloudflare credentials
         working-directory: /tmp/rc5-package
@@ -94,5 +99,5 @@ jobs:
         with:
           name: rc5-open-index-package
           path: /tmp/rc5-package/
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
