@@ -1,7 +1,7 @@
 import {inputKey,parse} from '../map-url.mjs';
 
 const batch=4;
-const resolverRevision="20261203-open-address-qa2";
+const resolverRevision="20261203-coordinate-first-qa3";
 const backoff=[60000,300000,1800000,21600000,86400000];
 const due = `(result IS NULL OR (json_extract(result,'$.status') IN ('pending','unknown') AND json_extract(result,'$.final')=0))`;
 const keyFor=async url=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
