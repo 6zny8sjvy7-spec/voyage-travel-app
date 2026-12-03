@@ -1,0 +1,51 @@
+name: Preserve verified public index without repeated downloads
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-open-asset-preserve.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc5-open-index-package
+          run-id: 47015013287
+          github-token: ${{ github.token }}
+          path: /tmp/verified-open
+      - uses: actions/checkout@v4
+        with:
+          ref: qa/rc5-open-assets-20261203
+          path: archive
+      - name: Validate and preserve public data only
+        run: |
+          python - <<'PY'
+          import pathlib,json
+          root=pathlib.Path('/tmp/verified-open/open-index')
+          m=json.loads((root/'manifest.json').read_text())
+          files=list(root.glob('TH/*/*.json'))
+          assert len(files)==m['files']
+          assert sum(p.stat().st_size for p in files)==m['bytes']
+          assert max(p.stat().st_size for p in files)==m['max_file_bytes']
+          assert (root/'ATTRIBUTION.txt').is_file()
+          print('ARCHIVE_VERIFIED',m['files'],m['bytes'])
+          PY
+          mkdir -p archive/rc5-public-open-assets
+          tar --sort=name --mtime='UTC 2026-12-03' --owner=0 --group=0 --numeric-owner -czf archive/rc5-public-open-assets/bangkok-base.tar.gz -C /tmp/verified-open open-index
+          cp /tmp/verified-open/open-index/manifest.json archive/rc5-public-open-assets/manifest.json
+          cp /tmp/verified-open/open-index/ATTRIBUTION.txt archive/rc5-public-open-assets/ATTRIBUTION.txt
+          cd archive/rc5-public-open-assets
+          sha256sum bangkok-base.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf '%s\n' 'Public Overture Places and OpenStreetMap data only. Base source: Actions run 47015013287, artifact 15676229007. OSM named-business supplement not included in this base snapshot. No travel data or credentials.' > PROVENANCE.txt
+          test "$(stat -c %s bangkok-base.tar.gz)" -lt 95000000
+          cd ..
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add rc5-public-open-assets
+          if git diff --cached --quiet; then echo 'Already preserved'; else git commit -m 'Preserve verified licensed public index base archive'; git push origin HEAD:refs/heads/qa/rc5-open-assets-20261203; fi
+          echo 'PERSISTENT_PUBLIC_INDEX_READY'
