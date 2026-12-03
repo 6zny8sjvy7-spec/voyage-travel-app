@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths} from './thai-worker/address-evidence.mjs';
+import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer} from './thai-worker/address-evidence.mjs';
 const url=new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café 267 ถ. เจริญกรุง แขวงบ้านบาตร กรุงเทพมหานคร 10100'));
 const t=destinationAddress(url,'TH');
 const row={id:'open-test',country:'TH',postal:'10100',name:'Example Café',names:['Example Café'],address:'267 ถ. เจริญกรุง',source:'Overture Places',licenses:[['Meta','CDLA-Permissive-2.0']],lat:13.750123456,lon:100.520123456,level:'place',confidence:0.95};
@@ -77,4 +77,15 @@ test('reverse street translation preserves precise civic identity and rejects a 
  assert.equal((await lookupAddressIndex(env,target,'Example Kitchen',translate)).place.matchEvidence,'reverse-street-civic-postal');
  const other={...env,OPEN_PLACE_INDEX:{fetch:async()=>Response.json([{...entry,address:'60 Chuea Phloeng 3 Alley'}])}};
  assert.equal((await lookupAddressIndex(other,target,'Example Kitchen',async({names})=>[names[0].includes('3 Alley')?'ซอยเชื้อเพลิง 3':names[0]])).status,'no-address-match');
+});
+
+test('independent retail polygon allows explicitly named mall, never an arbitrary museum or different postcode',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Store, Standard Products - Example Mall, Wireless Rd, Bangkok 10330')),'TH');
+ const mall={...row,id:'osm:way:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],name:'Example Mall',names:['Example Mall'],level:'mall',postal:'10330',venueEvidence:'osm-retail-area'};
+ assert.deepEqual(explicitVenueNames(target),['Example Mall']);
+ assert.equal(matchVenueLayer(target,[mall]).place.matchEvidence,'explicit-named-open-retail-area');
+ for(const patch of [{postal:'10300'},{name:'Example Mall West',names:['Example Mall West']},{level:'place'},{venueEvidence:'unverified'}])assert.equal(matchVenueLayer(target,[{...mall,...patch}]).status,'no-address-match');
+ assert.equal(matchVenueLayer(target,[mall,{...mall,id:'osm:way:124'}]).status,'identity-conflict');
+ const env={OPEN_INDEX_VENUES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/venues.json')?Response.json([mall]):Response.json([])}};
+ assert.equal((await lookupAddressIndex(env,target,'Example Store')).place.lat,mall.lat);
 });
