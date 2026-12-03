@@ -31,6 +31,7 @@ function independentLookup(env){
 }
 const nameKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
 function startEnrichment(env,ctx,value,name,id,country='TH'){
+  if(!value?.enrichmentPending||!value.place||value.previewOnly)return Promise.resolve();
   const language=regions[country].language;
   const point=value.place;
   const submitted=typeof name==='string'?name.trim().slice(0,300):'';
