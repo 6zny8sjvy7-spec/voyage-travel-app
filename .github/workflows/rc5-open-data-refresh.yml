@@ -27,7 +27,7 @@ jobs:
           path: |
             /tmp/rc5-data/places.parquet
             /tmp/rc5-data/retail.geojsonseq
-          key: rc5-bangkok-open-20261203-v2
+          key: rc5-bangkok-open-20261203-v3
       - name: Install open data tools
         run: |
           python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
@@ -44,9 +44,9 @@ jobs:
             # Public provider and its published download mirror; never mix
             # partial bytes between mirrors or retry access-denied requests.
             ok=0
-            for host in download.geofabrik.de download-ext2.geofabrik.de; do
+            for url in https://download.bbbike.org/osm/bbbike/Bangkok/Bangkok.osm.pbf https://download.geofabrik.de/asia/thailand-latest.osm.pbf; do
               rm -f /tmp/rc5-data/th.osm.pbf
-              if curl --fail --location --connect-timeout 20 --max-time 480 --retry 1 --retry-max-time 600 --continue-at - "https://$host/asia/thailand-latest.osm.pbf" -o /tmp/rc5-data/th.osm.pbf; then
+              if curl --fail --location --connect-timeout 20 --max-time 480 --retry 1 --retry-max-time 600 --continue-at - "$url" -o /tmp/rc5-data/th.osm.pbf; then
                 if osmium fileinfo -e /tmp/rc5-data/th.osm.pbf >/tmp/rc5-data/source-info.txt; then ok=1;break;fi
               fi
             done
