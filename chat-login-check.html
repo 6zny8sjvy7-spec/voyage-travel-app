@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://jebxjyxpuxgnmowndhqb.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'"><title>VOYAGE 正式旅伴身分唯讀驗收</title><style>body{margin:0;background:#f6f6fa;color:#27324c;font:16px/1.6 system-ui,sans-serif;padding:20px}main{max-width:520px;margin:auto}button{width:100%;font:inherit;padding:14px;color:#fff;background:#27324c;border:0;border-radius:12px}button:disabled{opacity:.55}#status{white-space:pre-wrap;background:#fff;border-radius:12px;padding:15px}a{color:#27324c}</style></head><body><main>
+<h1>正式旅伴身分唯讀驗收</h1><p>使用目前瀏覽器已登入的旅行身分。只驗證暱稱、旅行存取權及簽發服務就緒狀態，不傳送聊天訊息、不建立會員、不修改旅行或本機資料。</p>
+<button id="check" type="button">驗證現有登入身分</button><p id="status" role="status" aria-live="polite">尚未驗證。</p><p><a href="/voyage-travel-app/">返回原 VOYAGE App</a></p><small>不會顯示或上傳權杖至其他服務；僅向原本 VOYAGE Supabase 簽發端點進行驗證。此頁不是正式聊天室。</small></main>
+<script>
+"use strict";
+const endpoint="https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-chat-auth?verify=existing-session";
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const button=document.getElementById("check"), status=document.getElementById("status");
+button.onclick=async()=>{
+ button.disabled=true; status.textContent="正在唯讀驗證…";
+ try{
+  let auth,trips;
+  try{auth=JSON.parse(localStorage.getItem("voyage-friends-auth-1")||"null");trips=JSON.parse(localStorage.getItem("voyage-v02")||"[]")}catch{throw Error("LOCAL_SESSION")}
+  if(!auth?.access_token||!(Number(auth.expires_at)>Date.now()/1000+15))throw Error("LOCAL_SESSION");
+  if(!Array.isArray(trips))throw Error("LOCAL_TRIP");
+  const active=localStorage.getItem("voyage-v02-active-id"),trip=trips.find(t=>String(t.id)===active)??trips[0];
+  if(!uuid.test(trip?.cloudId))throw Error("LOCAL_TRIP");
+  const response=await fetch(endpoint,{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",headers:{Authorization:"Bearer "+auth.access_token,"Content-Type":"application/json"},body:JSON.stringify({roomId:trip.cloudId}),signal:AbortSignal.timeout(20000)});
+  const result=await response.json();
+  if(!response.ok||result.eligible!==true||result.signerReady!==true||result.configReady!==true||typeof result.nickname!=="string"||!Number.isSafeInteger(result.memberCount)||result.memberCount<1)throw Error(result.code==="CHAT_SIGNER_NOT_READY"?"SIGNER":response.status===401||response.status===403?"DENIED":"NETWORK");
+  status.textContent="身分唯讀驗收通過 ✅\n既有暱稱："+result.nickname+"\n旅伴名單："+result.memberCount+" 人\n簽發服務及 Firebase 設定：就緒\n正式聊天室："+(result.issuanceEnabled?"已開放":"尚未開放")+"\n未建立會員、未傳訊、未修改旅行資料。";
+ }catch(e){
+  status.textContent=({LOCAL_SESSION:"目前沒有有效的原 App 登入工作階段。請返回原 App，確認現有暱稱已登入及同步後再開此頁，不需要重新註冊。",LOCAL_TRIP:"目前選取的不是已同步的共用旅行。請在原 App 選取共用旅行後再開此頁。",DENIED:"現有登入未通過旅行身分檢查。未修改任何資料，請回報此結果。",SIGNER:"身分已通過，但簽發服務設定尚未就緒。未修改任何資料。",NETWORK:"服務暫時無法連線，未修改任何資料。"}[e.message]||"服務暫時無法連線，未修改任何資料。");
+ }finally{button.disabled=false}
+};
+</script></body></html>
