@@ -227,22 +227,50 @@ async function lookupPremiseLayer(env,target,translate){
   if(!Array.isArray(rows)||rows.length>5000)throw Error('premise index format');
   return matchPremiseLayer(target,rows,translate);
 }
+async function lookupOSMBusinesses(env,target){
+  if(env.OPEN_INDEX_OSM_POIS!=='1')return [];
+  const paths=civicShardPaths(target).filter(p=>/\/n\d{2}\.json$/.test(p)).map(p=>p.replace(/\/n(\d{2})\.json$/,'/o$1.json'));
+  const parts=await Promise.all(paths.map(async path=>{
+    const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal'+path,{redirect:'manual',signal:AbortSignal.timeout(5000)});
+    if(r.status===404)return [];
+    if(!r.ok||Number(r.headers.get('content-length'))>2000000)throw Error('OSM business index unavailable');
+    const rows=await r.json();
+    if(!Array.isArray(rows)||rows.length>5000)throw Error('OSM business index format');
+    return rows.filter(p=>p.source==='OpenStreetMap'&&p.level==='place'&&p.poiEvidence==='osm-named-business-address');
+  }));
+  return [...new Map(parts.flat().map(r=>[r.id+':'+r.address,r])).values()];
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
     const rows=await readAddressRows(env,target);
     const direct=matchAddressIndex(target,name,rows);
     if(direct?.status!=='no-address-match')return direct;
+    const osm=await lookupOSMBusinesses(env,target);
+    const osmDirect=matchAddressIndex(target,name,osm);
+    if(osmDirect?.status!=='no-address-match')return osmDirect;
+    // Independent sources are matched separately. Duplicate records from
+    // different catalogues cannot manufacture an ambiguity or choose a point.
+    if(typeof translate==='function'){
+      for(const candidates of [rows,osm]){
+        if(!candidates.length)continue;
+        const reverse=await reverseStreetMatch(target,name,candidates,translate).catch(()=>null);
+        if(reverse?.status==='verified-independent-address'||reverse?.status==='identity-conflict')return reverse;
+      }
+      const terms=localQueryTerms(target);
+      if(terms){
+        const result=await Promise.allSettled([translate({names:[terms.name]}),translate({names:[terms.street]})]);
+        if(result.every(x=>x.status==='fulfilled')){
+          const [[localName],[localRoad]]=result.map(x=>x.value);
+          for(const candidates of [rows,osm]){
+            const local=matchLocalAddressIndex(target,candidates,localName,localRoad);
+            if(local.status!=='no-address-match')return local;
+          }
+        }
+      }
+    }
     const venue=await lookupVenueLayer(env,target);
     if(venue?.status==='verified-independent-address'||venue?.status==='identity-conflict')return venue;
-    if(typeof translate!=='function')return (await lookupPremiseLayer(env,target,translate))||direct;
-    const reverse=await reverseStreetMatch(target,name,rows,translate);
-    if(reverse?.status==='verified-independent-address'||reverse?.status==='identity-conflict')return reverse;
-    const terms=localQueryTerms(target);
-    if(!terms)return (await lookupPremiseLayer(env,target,translate))||direct;
-    const [[localName],[localRoad]]=await Promise.all([translate({names:[terms.name]}),translate({names:[terms.street]})]);
-    const local=matchLocalAddressIndex(target,rows,localName,localRoad);
-    if(local.status!=='no-address-match')return local;
-    return (await lookupPremiseLayer(env,target,translate))||local;
+    return (await lookupPremiseLayer(env,target,translate))||direct;
   }catch{return {status:'provider-unavailable'};}
 }
