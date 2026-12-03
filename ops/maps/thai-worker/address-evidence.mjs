@@ -22,8 +22,8 @@ function civicMatch(text,address,aliases){
   // Some Maps share titles split a compound civic number across the venue name,
   // e.g. "503 <name>, 505 ...". Preserve both exact endpoints, not an approximate
   // numeric range or a match against any interior number.
-  const hasNumber=n=>new RegExp('(?:^|[^0-9/\\\\-])'+n.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&')+'(?=[^0-9/\\\\-]|$)','u').test(text);
-  const pair=number.match(/^(\\d+)-(\\d+)$/);
+  const hasNumber=n=>new RegExp('(?:^|[^0-9/-])'+n+'(?=[^0-9/-]|$)','u').test(text);
+  const pair=number.match(/^(\d+)-(\d+)$/);
   if(!hasNumber(number)&&!(pair&&hasNumber(pair[1])&&hasNumber(pair[2])))return false;
   const road=s=>norm(String(s).replace(/(?:ถนน|ถ\.|ซอย|ตรอก|(?:\b(?:road|rd|street|alley|soi)\b))/giu,''));
   const key=road(street);
