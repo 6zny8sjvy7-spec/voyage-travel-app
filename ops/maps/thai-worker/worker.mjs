@@ -158,14 +158,14 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
   return unavailable?{status:'provider-unavailable'}:null;
 }
 async function locate(url,env,name='',country='TH'){
-  const resolved=await destination(url,fetch);
+  let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
   const id=identityKey(placeIdentifier(resolved.url));
-  const locked=lockDestination(resolved.url);
+  let locked=lockDestination(resolved.url);
   const submitted=parse(url);
   const bookmarkOrigin=locked?(submitted&&explicitSharePoint(submitted)?'submitted-url':'normal-url-redirect'):null;
-  const lockedResult=locked&&publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
+  let lockedResult=locked&&publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
     bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:bookmarkOrigin,name:typeof name==='string'?name.trim().slice(0,300):''});
   if(lockedResult?.status==='located')return !lockedResult.previewOnly&&typeof name==='string'&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
   if(!id)return lockedResult||failure(resolved.lookupReason||'no-explicit-destination-coordinate',['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason));
@@ -189,6 +189,19 @@ async function locate(url,env,name='',country='TH'){
     indexed=await lookupAddressIndex(env,target,name);
     const point=publish(indexed);
     if(point)return point;
+  }
+  // Only after cache and local evidence miss, try the optional canonical
+  // redirect. Initial share URLs with explicit points have already returned.
+  if(!locked){
+    resolved=await destination(resolved.url.href,fetch);
+    if(resolved.url){
+      locked=lockDestination(resolved.url);
+      if(locked){
+        lockedResult=publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
+          bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:'normal-url-redirect',name:typeof name==='string'?name.trim().slice(0,300):''});
+        if(lockedResult.status==='located')return !lockedResult.previewOnly&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
+      }
+    }
   }
   let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
   if(!locked){
