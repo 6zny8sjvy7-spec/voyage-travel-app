@@ -1,0 +1,2 @@
+Overture Maps Places data: https://docs.overturemaps.org/attribution/
+Separate OpenStreetMap retail area records: © OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright . Derived database files available under ODbL; no Google or private travel data included.

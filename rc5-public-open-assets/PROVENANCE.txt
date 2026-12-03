@@ -1,0 +1,1 @@
+Public Overture Places and OpenStreetMap data only. Base source: Actions run 47015013287, artifact 15676229007. OSM named-business supplement not included in this base snapshot. No travel data or credentials.
