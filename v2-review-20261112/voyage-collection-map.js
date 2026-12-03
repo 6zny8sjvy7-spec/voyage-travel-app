@@ -248,6 +248,79 @@
       next.records=records;return recoverTripPins(trip,records);
     }).catch(()=>{next.retryAt=Date.now()+30000;}).finally(()=>{next.inFlight=false;});
   }
+
+  // Synchronous local decoding of explicit user-submitted destination coordinates.
+  // Identical parsing rules to ops/maps/map-url.mjs; no network or camera-center guess.
+  const submittedPoint=(()=>{
+const hosts = new Set([
+  'google.com','www.google.com','maps.google.com','www.google.co.th','maps.google.co.th',
+  'www.google.co.jp','maps.google.co.jp','www.google.co.kr','maps.google.co.kr',
+  'www.google.com.tw','maps.google.com.tw'
+]);
+function parse(raw) {
+  if (typeof raw !== 'string' || raw.length > 4096) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
+  } catch { return null; }
+}
+function isMaps(url) {
+  return hosts.has(url.hostname) && (/^\/maps(?:\/|$)/.test(url.pathname) || (url.hostname.startsWith('maps.google.') && url.pathname === '/'));
+}
+function inputKey(url) {
+  const u = new URL(url);
+  for (const key of [...u.searchParams.keys()]) {
+    if (/^(g_st|g_ep|skid|entry|hl|lucs|shh|utm_.+)$/i.test(key)) u.searchParams.delete(key);
+  }
+  u.hash = '';
+  return u.href;
+}
+
+function singlePlace(url){
+  return !/\/maps\/(?:dir|embed)(?:\/|$)/.test(url.pathname) &&
+    !url.searchParams.has('origin') && !url.searchParams.has('waypoints') &&
+    !/^\/maps\/@\/data=.*!11m\d+/i.test(url.pathname);
+}
+
+function placeIdentifier(url) {
+  const cid=url.searchParams.get('cid');
+  const wrapped=['q','query'].map(k=>/^place_id:([\w-]{8,})$/.exec(url.searchParams.get(k)||'')?.[1]).find(Boolean);
+  const fromQuery=['ftid','query_place_id','place_id'].map(k=>url.searchParams.get(k)).find(x=>/^[\w:-]{8,}$/.test(x||''))||
+    wrapped||(/^\d{1,20}$/.test(cid||'')?cid:'');
+  if(fromQuery)return fromQuery;
+  try {
+    return decodeURIComponent(url.pathname).match(/!1s([\w:-]{8,})(?:!|$)/)?.[1]||'';
+  }catch{return '';}
+}
+
+function identityKey(raw) {
+  if (!raw) return '';
+  const feature=/^0x[0-9a-f]+:(0x[0-9a-f]+)$/i.exec(raw);
+  if(feature)return 'cid:'+BigInt(feature[1]).toString();
+  if(/^\d{1,20}$/.test(raw))return 'cid:'+BigInt(raw).toString();
+  return 'place:'+raw;
+}
+
+// The exact destination is independent of the optional business metadata.
+function explicitSharePoint(url) {
+  if (!isMaps(url) || !singlePlace(url)) return null;
+  let path;
+  try{path=decodeURIComponent(url.pathname);}catch{return null;}
+  // Never use @ camera coordinates or ambiguous multi-point URLs.
+  const matches=[...path.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+  const feature=/!1s[\w:-]{8,}(?:!|$)/.exec(path);
+  // Some shared pages include a dropped pin before the actual place record.
+  if(matches.length===1&&feature&&matches[0].index<feature.index)return null;
+  const q=url.searchParams.get('query')||url.searchParams.get('q')||'';
+  const query=q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  const m=matches.length===1&&/\/maps\/place(?:\/|$)/.test(path)?matches[0]:matches.length===0&&!placeIdentifier(url)?query:null;
+  if(!m)return null;
+  const lat=Number(m[1]),lon=Number(m[2]);
+  return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;
+}
+
+    return (raw)=>{const u=parse(raw);if(!u)return null;const p=explicitSharePoint(u);if(!p)return null;const id=identityKey(placeIdentifier(u));return {status:'located',final:true,finalType:'google-maps-place',place:{...p,id:id||inputKey(u),destinationIdentity:id||undefined,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'submitted-url',positionPrecision:'網址明示目的地（原始數值）',level:'coordinate',enrichment:'coordinate-only'}};};
+  })();
   function schedule(trip,item) {
     const key = requestKey(trip,item);
     const shared=positionKey(trip,item);
@@ -263,6 +336,14 @@
     const confirmed=[...results.values()].find(entry=>entry.positionKey===shared&&entry.value.status==='located');
     const saved=confirmed?.value||storedResult(shared);
     if(saved&&!saved.enrichmentPending){results.set(key,{value:saved,positionKey:shared});return;}
+    if(!saved){
+      const direct=submittedPoint(link(item));
+      if(direct&&savable(direct)){
+        results.set(key,{value:direct,positionKey:shared});
+        try{localStorage.setItem(storageKey(shared),JSON.stringify(direct));}catch{}
+        return;
+      }
+    }
     if(!endpoint){results.set(key,{value:saved||{status:'pending',reason:'location-service-unconfigured'},positionKey:shared});return;}
     const request = {url:link(item),country:country(trip),name:item.name||'',address:item.address||'',recheck:previous!==undefined&&previous!==key};
     const priority=previous!==undefined||scannedTrips.has(trip);
