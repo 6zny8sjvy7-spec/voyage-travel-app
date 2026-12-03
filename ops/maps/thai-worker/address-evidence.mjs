@@ -146,12 +146,44 @@ async function reverseStreetMatch(target,name,rows,translate){
   const {names,postal,closed,country,confidence,...place}=row;
   return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,matchEvidence:'reverse-street-civic-postal',positionPrecision:'獨立開放資料店名、反向翻譯街道、門牌與郵遞區號吻合（非 Google 原始座標）'}};
 }
+// A separate open venue layer may contain polygon-derived mall points even
+// when a POI catalogue classifies the complex as a museum or construction.
+export function explicitVenueNames(target){
+  if(!target)return [];
+  const title=clean(target.title);
+  const names=[...title.matchAll(/(?:\s+[-–—]\s+|\s+@\s*|\s+(?:at|inside)\s+)([^,]{3,100})/giu)].map(m=>clean(m[1]));
+  // Only venue labels explicitly separated from the store, never fuzzy
+  // substrings of an arbitrary business name.
+  return [...new Set(names.filter(n=>norm(n).length>=5&&norm(n).length<=100))].slice(0,3);
+}
+export function matchVenueLayer(target,rows){
+  const names=explicitVenueNames(target).map(norm);
+  if(!names.length||!Array.isArray(rows))return {status:'no-address-match'};
+  const matches=rows.filter(r=>r&&r.country===target.country&&r.level==='mall'&&r.source==='OpenStreetMap'&&r.venueEvidence==='osm-retail-area'&&!r.closed&&validPoint(r)&&isSavablePlace(r)&&
+    nameSet(r).some(n=>names.includes(norm(n)))&&r.postal===target.postal);
+  const distinct=new Map(matches.map(r=>[r.id,r]));
+  if(distinct.size!==1)return {status:distinct.size?'identity-conflict':'no-address-match'};
+  const {names:aliases,postal,country,closed,confidence,...place}=[...distinct.values()][0];
+  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,venueName:place.name,matchEvidence:'explicit-named-open-retail-area',positionPrecision:'原網址明示商場＋郵遞區號的獨立開放商場位置（非店家精確座標）'}};
+}
+async function lookupVenueLayer(env,target){
+  if(env.OPEN_INDEX_VENUES!=='1'||!target||!explicitVenueNames(target).length)return null;
+  const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/'+target.postal+'/venues.json',{redirect:'manual',signal:AbortSignal.timeout(5000)});
+  if(r.status===404)return null;
+  if(!r.ok||Number(r.headers.get('content-length'))>2000000)throw Error('venue index unavailable');
+  const rows=await r.json();
+  if(!Array.isArray(rows)||rows.length>5000)throw Error('venue index format');
+  return matchVenueLayer(target,rows);
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
     const rows=await readAddressRows(env,target);
     const direct=matchAddressIndex(target,name,rows);
-    if(direct?.status!=='no-address-match'||typeof translate!=='function')return direct;
+    if(direct?.status!=='no-address-match')return direct;
+    const venue=await lookupVenueLayer(env,target);
+    if(venue?.status==='verified-independent-address'||venue?.status==='identity-conflict')return venue;
+    if(typeof translate!=='function')return direct;
     const reverse=await reverseStreetMatch(target,name,rows,translate);
     if(reverse?.status==='verified-independent-address'||reverse?.status==='identity-conflict')return reverse;
     const terms=localQueryTerms(target);
