@@ -40,7 +40,57 @@ jobs:
           npx --yes wrangler@4 deploy --dry-run --config wrangler.jsonc --outdir /tmp/rc5-wrangler-dry
           test -s /tmp/rc5-package/open-index/manifest.json
           echo 'EXISTING_WORKER_PACKAGE_DRY_RUN_PASS; productionWrites=0'
+      - name: Cold candidate Worker, genuine public shares, no production writes
+        run: |
+          cat > cold-diverse.mjs <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {qaD1} from './ops/maps/qa-d1.mjs';
+          import worker from './ops/maps/thai-worker/worker.mjs';
+          import {parse,isMaps,placeIdentifier,identityKey,explicitSharePoint} from './ops/maps/map-url.mjs';
+          const samples=[["food","168 Thai Restaurant","https://maps.app.goo.gl/wS7e9aWmjNSgdFvh9","vocus"],["food","Olá Thai Tapas Bar And Cafe","https://maps.app.goo.gl/c7TV8PcxMJpsysUPA","vocus"],["food","Anya Authentic Thai Cuisine","https://maps.app.goo.gl/pfAESES3U3X9qqj28","vocus"],["cafe","The Village Farm To Café","https://maps.app.goo.gl/9VsPcyrUYPmtSNTe6","vocus"],["food","The Island Bangkok","https://maps.app.goo.gl/4biGWbdpt9E3K1bHA","vocus"],["cafe","Sarnies Roastery","https://maps.app.goo.gl/oLLo7tPfBE8b4vdR9","vocus"],["food","Urai Braised Goose","https://maps.app.goo.gl/oqxwsqv41pkpUeML6","song-wat"],["cafe","F.V Café","https://maps.app.goo.gl/NEX7keYrFKEMBr4VA","song-wat"],["cafe","Arteasia Desserts & Cafe","https://maps.app.goo.gl/ixKJA14bvxPJFzTR7","song-wat"],["cafe","Lost in Songwat","https://maps.app.goo.gl/iEZPc6cUhrYoCsge7","song-wat"],["shop","Oyster and Things Songwat","https://maps.app.goo.gl/EdRzUp111TbGR9Fw6","song-wat"],["shop","PINK PVSSY VINTAGE SONGWAT","https://maps.app.goo.gl/1ZZWuV9Mgvqd78G88","song-wat"],["sight","PLAY art house","https://maps.app.goo.gl/CWoxp9DCfxcZVjeM7","song-wat"],["cafe","AmPm Ari Cafe","https://maps.app.goo.gl/mkhPHJhS9Hy7jmgL9","itravelblog"],["cafe","Flaneur Tea","https://maps.app.goo.gl/vNtNCLkNEHo9fbuS6","itravelblog"],["cafe","Groundwork Specialty Coffee & Workplace","https://maps.app.goo.gl/k5h5BkttaoR6dD3F8","itravelblog"],["food","กูโรตีชาชัก พระราม4","https://goo.gl/maps/M9JFWs7ghW1zxsZx9","itravelblog"],["cafe","Hario Cafe","https://goo.gl/maps/u3ho8WuBG7FWviN99","itravelblog"],["cafe","Hide Away Cafe","https://goo.gl/maps/7aJKGRSqeiuGU2dT6","itravelblog"],["cafe","Meili Cafe","https://goo.gl/maps/9K9YR6UcbdqCzFVa8","itravelblog"],["mall","CHAN Central World","https://maps.app.goo.gl/gdfYbTN8LUsRJ9LDA","chan official"],["mall","CHAN Siam Center","https://share.google/RqWAx8fJYZ8XgCQqj","chan official"],["mall","CHAN Siam Paragon","https://share.google/LFY92MGGQ6q8bWD3Z","chan official"],["mall","CHAN Terminal21 Asok","https://maps.app.goo.gl/p5cTzEa86ZgU76W69","chan official"],["mall","CHAN Icon Siam","https://maps.app.goo.gl/89WqBfTe83yD9hbYA","chan official"],["mall","CHAN Emporium","https://maps.app.goo.gl/MgAnbv81DaxowSZd8","chan official"],["mall","CHAN Central Northville","https://maps.app.goo.gl/dBYTMp2anXXnB1R9A","chan official"],["shop","Wish & Co. Store","https://maps.app.goo.gl/SMtGitgQYN6Ar59T6","wish official"],["cafe","Ayatana Charoen Krung","https://maps.app.goo.gl/mXmgeSs6iBGeDaFe6","trip moments"],["food","Baan Suan Sathon","https://maps.app.goo.gl/6Bq6MpsKreCBHKj47","trip moments"],["cafe","Taamjai Café","https://maps.app.goo.gl/r3RZ3xHjt6SZAG1r5","trip moments"],["cafe","Piccolo Vicolo Café","https://maps.app.goo.gl/pExG6H39BMMjqJL28","trip moments"],["shop","TOFU SKINCARE MEGAMART","https://maps.app.goo.gl/PX8eNqS9bmkfLT9d6","vocus"],["mall","DAISO Standard Products THREEPPY One Bangkok","https://maps.app.goo.gl/gQTUdJkDxDKJKh2C7","trip moments"],["food","陳瑞興餐室","https://maps.app.goo.gl/MFZF6pYxB3W3g1WK7","vocus"],["mall","K.T.S SEACON SQUARE","https://maps.app.goo.gl/zD83okMUYowvmG1m9","trip moments"],["food","Khao Hor Bai Bua Lung Chu","https://maps.app.goo.gl/L9vuGKVNUwj578C49","bkk blog"]];
+          const {db,sqlite}=qaD1();
+          const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,DATA_USER_AGENT:'VOYAGE public reference QA (https://github.com/6zny8sjvy7-spec/voyage-travel-app)',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',NEARBY_OSM:'0',OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_INDEX_OSM_POIS:'1',OPEN_INDEX_PREMISES:'0',OPEN_PLACE_INDEX:{fetch:async u=>{const p=new URL(u).pathname;if(!/^\/TH\/\d{5}\/(?:[no]\d{2}|mall|venues)\.json$/.test(p))return new Response(null,{status:404});try{return new Response(readFileSync('/tmp/rc5-package/open-index'+p),{headers:{'content-type':'application/json'}})}catch{return new Response(null,{status:404})}}}};
+          const nativeFetch=globalThis.fetch;
+          const blocked=new Set();
+          let trace=[];
+          globalThis.fetch=async(input,init)=>{
+            const u=new URL(input instanceof Request?input.url:input);
+            if(blocked.has(u.hostname)){trace.push({host:u.hostname,skipped:true});return new Response(null,{status:429});}
+            const res=await nativeFetch(input,init);
+            const raw=res.headers.get('location');
+            let target=null;
+            try{if(raw)target=parse(new URL(raw,u).href);}catch{}
+            if([403,429].includes(res.status))blocked.add(u.hostname);
+            if(target&&isMaps(target)&&/^\/sorry(?:\/|$)/.test(target.pathname))blocked.add(target.hostname);
+            trace.push({host:u.hostname,status:res.status,identity:target&&isMaps(target)?identityKey(placeIdentifier(target)):undefined,point:target&&isMaps(target)?explicitSharePoint(target):undefined});
+            return res;
+          };
+          const rows=[];
+          for(const [category,name,url,source] of samples){
+            trace=[];const t=performance.now();
+            const bg=[];const request=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name,url})});
+            const response=await worker.fetch(request.clone(),env,{waitUntil:p=>bg.push(p)});
+            let v=await response.json();const firstMs=Math.round(performance.now()-t);
+            if(v.reason==='background-check'){await Promise.allSettled(bg);v=await(await worker.fetch(request.clone(),env)).json();}
+            const p=v.place;const located=v.status==='located'&&!v.previewOnly&&!p?.previewOnly&&Number.isFinite(p?.lat)&&Number.isFinite(p?.lon);
+            const original=trace.find(t=>t.host===new URL(url).hostname&&t.identity);
+            const exact=original?.point?located&&p.lat===original.point.lat&&p.lon===original.point.lon:null;
+            const identity=original?.identity?located&&p.destinationIdentity===original.identity:null;
+            const row={category,name,source,url,status:v.status,reason:v.reason,located,method:v.recoveredFrom||p?.source,matchEvidence:p?.matchEvidence,precision:p?.positionPrecision,firstMs,exact,identity,ms:Math.round(performance.now()-t),trace};
+            rows.push(row);console.log('SAMPLE_RESULT',JSON.stringify(row));
+            await new Promise(r=>setTimeout(r,1000));
+          }
+          console.log('DIVERSE_SUMMARY',JSON.stringify({n:rows.length,located:rows.filter(r=>r.located).length,byCategory:Object.fromEntries([...new Set(rows.map(r=>r.category))].map(c=>[c,{n:rows.filter(r=>r.category===c).length,located:rows.filter(r=>r.category===c&&r.located).length}])),methods:Object.fromEntries([...new Set(rows.filter(r=>r.located).map(r=>r.method))].map(m=>[m,rows.filter(r=>r.located&&r.method===m).length])),coordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,identityMismatch:rows.filter(r=>r.identity===false&&r.located).length,blocked:[...blocked],explicitCoordinateMismatch:rows.filter(r=>r.exact===false&&r.located).length,slowOver8s:rows.filter(r=>r.ms>8000).length,cloudflareBrowserSeconds:0,productionWrites:0}));
+          const valid=rows.filter(r=>r.status!=='non-map');
+          const passed=valid.filter(r=>r.located).length;
+          const safe=rows.every(r=>!r.located||(r.exact!==false&&r.identity!==false));
+          console.log('RELEASE_LOCATION_GATE',JSON.stringify({valid:valid.length,located:passed,successRate:passed/valid.length,safe,passed:passed/valid.length>=0.95&&safe}));
+          if(passed/valid.length<0.95||!safe)process.exitCode=1;
+          sqlite.close();
+          JS
+          node cold-diverse.mjs
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: rc5-open-index-package
           path: /tmp/rc5-package/
