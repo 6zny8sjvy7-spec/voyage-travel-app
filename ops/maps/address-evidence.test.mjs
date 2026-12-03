@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer} from './thai-worker/address-evidence.mjs';
+import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer,matchPremiseLayer} from './thai-worker/address-evidence.mjs';
 const url=new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café 267 ถ. เจริญกรุง แขวงบ้านบาตร กรุงเทพมหานคร 10100'));
 const t=destinationAddress(url,'TH');
 const row={id:'open-test',country:'TH',postal:'10100',name:'Example Café',names:['Example Café'],address:'267 ถ. เจริญกรุง',source:'Overture Places',licenses:[['Meta','CDLA-Permissive-2.0']],lat:13.750123456,lon:100.520123456,level:'place',confidence:0.95};
@@ -88,4 +88,15 @@ test('independent retail polygon allows explicitly named mall, never an arbitrar
  assert.equal(matchVenueLayer(target,[mall,{...mall,id:'osm:way:124'}]).status,'identity-conflict');
  const env={OPEN_INDEX_VENUES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/venues.json')?Response.json([mall]):Response.json([])}};
  assert.equal((await lookupAddressIndex(env,target,'Example Store')).place.lat,mall.lat);
+});
+
+test('building fallback matches exact explicit address and labels building precision',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('示例餐廳649 Banthat Thong Rd, Bangkok 10330')),'TH');
+ const building={...row,id:'osm:way:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],level:'building',postal:'10330',houseNumber:'649',streetName:'Banthat Thong Road',premiseEvidence:'osm-exact-building-address'};
+ const v=await matchPremiseLayer(target,[building]);
+ assert.equal(v.place.level,'building');assert.equal(v.place.lat,building.lat);
+ assert.equal((await matchPremiseLayer(target,[{...building,houseNumber:'650'}])).status,'no-address-match');
+ assert.equal((await matchPremiseLayer(target,[{...building,streetName:'Different Road'}])).status,'no-address-match');
+ assert.equal((await matchPremiseLayer(target,[{...building,level:'place'}])).status,'no-address-match');
+ assert.equal((await matchPremiseLayer(target,[building,{...building,id:'osm:way:124'}])).status,'identity-conflict');
 });
