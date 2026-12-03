@@ -71,6 +71,18 @@
   function verifiedRecovery(value){
     if(value?.recoveredFrom==='v83-20261130')return true;
     const p=value?.place,ref=value?.reference;
+    // Independently licensed positions verified against a previously resolved
+    // original URL may be restored from the existing member-scoped registry.
+    // Preserve independent provenance, not Google's coordinate provenance.
+    if(value?.recoveredFrom==='verified-independent-address-v1'){
+      return p?.source==='Overture Places'&&p.bookmarkOrigin==='prior-verified-same-identity'&&
+        ref?.kind==='independent-address'&&ref.identity===p.destinationIdentity&&
+        /^(?:cid:\d{1,20}|place:[A-Za-z0-9_-]{8,300})$/.test(ref.identity||'')&&
+        ref.sourceId===p.id&&ref.sourceUrl===p.sourceUrl&&
+        /^https:\/\/explore\.overturemaps\.org\/places\/[a-z0-9-]+$/.test(p.sourceUrl||'')&&
+        ['name-civic-postal','local-name-civic-postal','reverse-street-civic-postal','offline-street-alias-civic-postal'].includes(p.matchEvidence)&&
+        Number.isFinite(Date.parse(ref.verifiedAt));
+    }
     if(p?.bookmarkOrigin!=='prior-verified-same-identity'||!ref||ref.identity!==p.destinationIdentity||p.id!==ref.identity||!/^(?:cid:\d{1,20}|place:[A-Za-z0-9_-]{8,300})$/.test(ref.identity))return false;
     if(value?.recoveredFrom==='verified-bookmark-cache-v1')return ref.kind==='cached-bookmark'&&Number.isFinite(Date.parse(ref.verifiedAt));
     if(value?.recoveredFrom!=='verified-public-reference-v1')return false;
@@ -240,12 +252,12 @@
   function loadRecovery(trip){
     if(!trip?.cloudId||navigator.onLine===false||!window.VoyageVerifiedBookmarkRecovery||!globalThis.crypto?.subtle)return;
     const key=JSON.stringify([trip.cloudId,country(trip)]),state=recoveryStates.get(key);
-    if(state?.records){return recoverTripPins(trip,state.records).catch(()=>{});}
+    if(state?.records&&state.refreshAt>Date.now()){return recoverTripPins(trip,state.records).catch(()=>{});}
     if(state?.inFlight||state?.retryAt>Date.now())return;
     const next={inFlight:true};recoveryStates.set(key,next);
     return Promise.resolve().then(()=>window.VoyageVerifiedBookmarkRecovery(trip.cloudId,country(trip))).then(records=>{
       if(!Array.isArray(records))throw Error('invalid recovery response');
-      next.records=records;return recoverTripPins(trip,records);
+      next.records=records;next.refreshAt=Date.now()+60000;return recoverTripPins(trip,records);
     }).catch(()=>{next.retryAt=Date.now()+30000;}).finally(()=>{next.inFlight=false;});
   }
 
