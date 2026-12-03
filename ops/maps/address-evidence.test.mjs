@@ -56,3 +56,15 @@ test('civic static shard lookup returns the same independent point without loadi
  assert.deepEqual(civicShardPaths({...target,postal:'../x'}),[]);
  assert.equal((await lookupAddressIndex({...env,OPEN_PLACE_INDEX:{fetch:async()=>new Response(null,{status:503})}},target,'Example Kitchen')).status,'provider-unavailable');
 });
+
+test('street parser accepts public compact civic addresses and rejects unknown formats',()=>{
+ const target=title=>destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent(title)),'TH');
+ assert.deepEqual(localQueryTerms(target('Example Café, 73 Suwan Mani 23 Alley, Bangkok 10310')),{name:'Example Café',street:'Suwan Mani 23 Alley'});
+ assert.deepEqual(localQueryTerms(target('示例餐廳649 Banthat Thong Rd, Bangkok 10330')),{name:'示例餐廳',street:'Banthat Thong Road'});
+ assert.deepEqual(localQueryTerms(target('บ้านตัวอย่าง 60 ซอย เชื้อเพลิง 2 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหานคร 10120')),{name:'บ้านตัวอย่าง',street:'ซอย เชื้อเพลิง 2'});
+ assert.equal(localQueryTerms(target('Example Bangkok 10300')),null);
+ const t=target('Example Café, 73 Suwan Mani 23 Alley, Bangkok 10310');
+ const native={...row,postal:'10310',name:'ตามใจคาเฟ่',names:['ตามใจคาเฟ่'],address:'73 ซอย สุวรรณมณี 23'};
+ assert.equal(matchLocalAddressIndex(t,[native],'ตามใจคาเฟ่','ซอย สุวรรณมณี 23').status,'verified-independent-address');
+ assert.equal(matchLocalAddressIndex(t,[{...native,address:'73 ซอย สุวรรณมณี 24'}],'ตามใจคาเฟ่','ซอย สุวรรณมณี 23').status,'no-address-match');
+});
