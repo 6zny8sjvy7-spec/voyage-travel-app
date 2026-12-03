@@ -188,7 +188,7 @@ async function locate(url,env,name='',country='TH'){
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
   }
   if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
-    const indexed=await lookupAddressIndex(env,destinationAddress(resolved.url,country),name);
+    const indexed=await lookupAddressIndex(env,destinationAddress(resolved.url,country),name,thaiTranslator(env,regions[country].language));
     if(indexed?.place&&withinRegion(indexed.place,country))result=indexed;
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable'].includes(result.fallbackStatus);
