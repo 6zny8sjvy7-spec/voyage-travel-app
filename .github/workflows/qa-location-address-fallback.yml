@@ -57,4 +57,16 @@ jobs:
                       if len(key)>=4 and hashlib.sha256(key.encode()).hexdigest()[:3]==p.stem: keys.add(key)
           assert len(keys)>1000
           print('REAL_NAME_INDEX_PASS',len(keys),'normalized public names',rows,'indexed records incl aliases',m['files'],'static files')
+          targets=[["6106dd7564e7b8494f89793f4cdaf199f315cc5fd030c1d06d1bf901bf3b9480","9d5b8d27f4fc35cc3fb3a44068f40aa009f0eecefb0af4ac9fc4591f1192c815","57d00a0071656e9033c59c4cddf13ac849eb326827125bf100a82f5cfde976b6","123777211ddf4e758706eb65681a048d7aa0f66faafd37b7395fa4c3d13086ce"],["fa5da68933d364c9712dd8d0d77f7f0a281fe4b5d1123e64d776de96107f9b59","a5994b11502c8d867e2ada5360adfd18731f317dc3f52052f52ef9bd3f9e4ff9","064829cd5f0951941ec713ba63ce321758aa0d3bee27f81f2903d6b6600cad5e","ac3c4810f2243101601e007ca44d14122d2aa9b00844a985c6dcc09c50db5fb0","5f8898eb959361d7262b3d110a916826ad83042ab2b8101f6162b72562a1f429"]]
+          for i,group in enumerate(targets,1):
+              counts=[]
+              for h in group:
+                  p=root/'TH'/'names'/(h[:3]+'.json')
+                  matched=set()
+                  if p.exists():
+                      for row in json.loads(p.read_text()):
+                          if any(hashlib.sha256(norm(n).encode()).hexdigest()==h for n in [row.get('name',''),*row.get('names',[])]):
+                              matched.add((row['source'],row['id']))
+                  counts.append(len(matched))
+              print('FRESH_PUBLIC_CASE',i,'exact_name_alias_match_counts',counts)
           PY
