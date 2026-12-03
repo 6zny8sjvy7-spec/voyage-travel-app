@@ -35,6 +35,7 @@ jobs:
           node ops/maps/itinerary-single-map-browser.mjs
           node ops/maps/itinerary-readable-browser.mjs
           node ops/maps/region-note-links-browser.mjs
+          node ops/maps/current-hero-browser.mjs
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
