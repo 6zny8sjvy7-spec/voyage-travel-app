@@ -15,7 +15,7 @@ jobs:
           CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
         run: |
           python3 - <<'PY'
-          import os,json,urllib.request,urllib.error,re
+          import os,json,urllib.request,urllib.error,re,time
           token=os.environ.get('CF_QA_TOKEN','')
           assert token,'Existing QA token unavailable'
           class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -41,9 +41,18 @@ jobs:
           assert len(matches)==1,'Existing account scope mismatch'
           root='/accounts/'+matches[0]
           worker=root+'/workers/scripts/voyage-location-candidate'
-          raw=api(worker+'/versions')
-          items=raw.get('items',raw.get('versions',[])) if isinstance(raw,dict) else raw
-          items=sorted(items,key=lambda x:x.get('metadata',{}).get('created_on',x.get('created_on','')),reverse=True)
+          # A new inactive version is expected from the established connected
+          # Builds branch. Read only, never promote or write D1.
+          latest=None
+          for attempt in range(12):
+              raw=api(worker+'/versions')
+              items=raw.get('items',raw.get('versions',[])) if isinstance(raw,dict) else raw
+              items=sorted(items,key=lambda x:x.get('metadata',{}).get('created_on',x.get('created_on','')),reverse=True)
+              if items:
+                  v=items[0]
+                  latest=api(worker+'/versions/'+v['id'])
+                  if any(x.get('name')=='OPEN_PLACE_INDEX' for x in latest.get('resources',{}).get('bindings',[])):break
+              if attempt<11:time.sleep(8)
           raw=api(worker+'/deployments')
           ds=raw.get('deployments',[]) if isinstance(raw,dict) else raw
           active=max(ds,key=lambda x:x.get('created_on',''),default={}).get('versions',[])
@@ -64,5 +73,7 @@ jobs:
                   md=item.get('build_trigger_metadata',{})
                   cmd=str(md.get('deploy_command') or '')
                   print('BUILD_READ',json.dumps({'outcome':item.get('build_outcome'),'branch':md.get('branch'),'commit':md.get('commit_hash'),'inactive_upload_command':bool(re.search(r'\bversions\s+upload\b',cmd))}))
-          print('READ_ONLY_REMOTE_PREFLIGHT_PASS; no production writes; no version uploaded or activated')
+          assert latest and any(x.get('name')=='OPEN_PLACE_INDEX' for x in latest.get('resources',{}).get('bindings',[])), 'New index-enabled version not yet observed'
+          print('INDEX_UPLOAD_OBSERVED',items[0]['id'])
+          print('READ_ONLY_REMOTE_PREFLIGHT_PASS; no production writes or promotion by this audit')
           PY
