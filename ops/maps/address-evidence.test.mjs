@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer,matchPremiseLayer} from './thai-worker/address-evidence.mjs';
+import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer,matchPremiseLayer,matchOfflineStreetAliases,matchNestedRetailVenue} from './thai-worker/address-evidence.mjs';
 const url=new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café 267 ถ. เจริญกรุง แขวงบ้านบาตร กรุงเทพมหานคร 10100'));
 const t=destinationAddress(url,'TH');
 const row={id:'open-test',country:'TH',postal:'10100',name:'Example Café',names:['Example Café'],address:'267 ถ. เจริญกรุง',source:'Overture Places',licenses:[['Meta','CDLA-Permissive-2.0']],lat:13.750123456,lon:100.520123456,level:'place',confidence:0.95};
@@ -123,4 +123,23 @@ test('mall fallback is not blocked by unavailable translation',async()=>{
  const mall={...row,id:'osm:way:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],name:'Example Retail Center',names:['Example Retail Center'],level:'mall',postal:'10330',address:'111 Ratchadamri Road',venueEvidence:'osm-retail-area'};
  const env={OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('/venues.json')?Response.json([mall]):new Response(null,{status:404})}};
  assert.equal((await lookupAddressIndex(env,target,'Example Cosmetics',async()=>{throw Error('offline translation')})).place.level,'mall');
+});
+
+test('offline public street alias finds the same civic place without online translation and rejects wrong lane or branch',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('บ้านตัวอย่าง 60 ซอย เชื้อเพลิง 2 แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพมหานคร 10120')),'TH');
+ const place={...row,postal:'10120',name:'Example Kitchen',names:['Example Kitchen'],address:'60 Chuea Phloeng 2 Alley'};
+ const aliases={'เชื้อเพลิง2':['chueaphloeng2'],'chueaphloeng2':['เชื้อเพลิง2']};
+ assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[place],aliases).place.lat,place.lat);
+ for(const patch of [{address:'60 Chuea Phloeng 3 Alley'},{address:'61 Chuea Phloeng 2 Alley'},{postal:'10330'},{name:'Different',names:['Different']}])assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[{...place,...patch}],aliases).status,'no-address-match');
+ assert.equal(matchOfflineStreetAliases(target,'Example Kitchen',[place,{...place,id:'duplicate'}],aliases).status,'identity-conflict');
+ const env={OPEN_INDEX_ALIASES:'1',OPEN_PLACE_INDEX:{fetch:async u=>new URL(u).pathname.endsWith('street-aliases.json')?Response.json(aliases):Response.json([place])}};
+ assert.equal((await lookupAddressIndex(env,target,'Example Kitchen',async()=>{throw Error('no translation')})).place.matchEvidence,'offline-street-alias-civic-postal');
+});
+test('independent retail subvenue within explicit complex is accepted as mall only, never an unrelated site',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Store - Example Complex, Bangkok 10330')),'TH');
+ const mall={...row,postal:'10330',name:'Retail Wing at Example Complex',names:['Retail Wing at Example Complex'],level:'mall',confidence:0.9};
+ assert.equal(matchNestedRetailVenue(target,[mall]).place.venueName,'Example Complex');
+ assert.equal(matchNestedRetailVenue(target,[mall]).place.level,'mall');
+ for(const patch of [{name:'Construction Site at Example Complex',names:['Construction Site at Example Complex']},{name:'Retail Wing at Other Complex',names:['Retail Wing at Other Complex']},{level:'place'},{postal:'10100'}])assert.equal(matchNestedRetailVenue(target,[{...mall,...patch}]).status,'no-address-match');
+ assert.equal(matchNestedRetailVenue(target,[mall,{...mall,id:'ambiguous'}]).status,'identity-conflict');
 });
