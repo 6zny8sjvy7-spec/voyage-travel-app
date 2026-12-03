@@ -62,7 +62,7 @@ jobs:
               bindings=detail.get('resources',{}).get('bindings',[])
               d1=any(x.get('name')=='LOCATIONS' and x.get('type')=='d1' and x.get('id',x.get('database_id'))==db for x in bindings)
               print('VERSION',json.dumps({'id':v['id'],'created':v.get('metadata',{}).get('created_on',v.get('created_on')),'same_d1':d1,'open_index_binding':any(x.get('name')=='OPEN_PLACE_INDEX' for x in bindings)}))
-          assert active,'No active deployment'
+          assert len(active)==1 and active[0]['version_id']=='dad7164c-6c33-49a9-9a7e-3f5583e8b111' and active[0]['percentage']==100,'Expected new version must be active at 100 percent'
           for v in active:
               detail=api(worker+'/versions/'+v['version_id'])
               assert any(x.get('name')=='LOCATIONS' and x.get('type')=='d1' and x.get('id',x.get('database_id'))==db for x in detail.get('resources',{}).get('bindings',[]))
@@ -74,6 +74,21 @@ jobs:
                   cmd=str(md.get('deploy_command') or '')
                   print('BUILD_READ',json.dumps({'outcome':item.get('build_outcome'),'branch':md.get('branch'),'commit':md.get('commit_hash'),'inactive_upload_command':bool(re.search(r'\bversions\s+upload\b',cmd))}))
           assert latest and any(x.get('name')=='OPEN_PLACE_INDEX' for x in latest.get('resources',{}).get('bindings',[])), 'New index-enabled version not yet observed'
-          print('INDEX_UPLOAD_OBSERVED',items[0]['id'])
+          assert items[0]['id']=='dad7164c-6c33-49a9-9a7e-3f5583e8b111'
+          print('ACTIVE_INDEX_VERIFIED',active[0]['version_id'])
           print('READ_ONLY_REMOTE_PREFLIGHT_PASS; no production writes or promotion by this audit')
+          PY
+      - name: Production CORS and unauthorized request acceptance
+        run: |
+          python3 - <<'PY'
+          import subprocess,json
+          host='https://voyage-location-candidate.kngb2sjjd7.workers.dev'
+          origin='https://6zny8sjvy7-spec.github.io'
+          for path in ['/v1/locate','/v1/activity']:
+              result=subprocess.run(['curl','--max-time','15','-sS','-i','-X','OPTIONS','-H','Origin: '+origin,'-H','Access-Control-Request-Method: POST',host+path],capture_output=True,text=True,check=True).stdout.lower()
+              assert 'access-control-allow-origin: '+origin in result and (' 204 ' in result or ' 200 ' in result)
+              print('PRODUCTION_CORS_PASS',path)
+              result=subprocess.run(['curl','--max-time','15','-sS','-o','/dev/null','-w','%{http_code}','-X','POST','-H','Origin: '+origin,'-H','Content-Type: application/json','--data','{}',host+path],capture_output=True,text=True,check=True).stdout
+              assert result in ('401','403'),result
+              print('PRODUCTION_UNAUTHENTICATED_DENIED',path,result)
           PY
