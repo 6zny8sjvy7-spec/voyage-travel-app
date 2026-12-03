@@ -100,3 +100,11 @@ test('building fallback matches exact explicit address and labels building preci
  assert.equal((await matchPremiseLayer(target,[{...building,level:'place'}])).status,'no-address-match');
  assert.equal((await matchPremiseLayer(target,[building,{...building,id:'osm:way:124'}])).status,'identity-conflict');
 });
+
+test('a store address can map to a retail complex only at the exact civic address',()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Cosmetics, 111 Ratchadamri Rd, Bangkok 10330')),'TH');
+ const mall={...row,id:'osm:way:123',source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],name:'Example Retail Center',names:['Example Retail Center'],level:'mall',postal:'10330',address:'111 Ratchadamri Road',venueEvidence:'osm-retail-area'};
+ assert.equal(matchVenueLayer(target,[mall]).place.matchEvidence,'exact-address-open-retail-area');
+ for(const patch of [{address:'112 Ratchadamri Road'},{address:'111 Different Road'},{postal:'10300'},{level:'building'}])assert.equal(matchVenueLayer(target,[{...mall,...patch}]).status,'no-address-match');
+ assert.equal(matchVenueLayer({...target,title:target.title.replace('Example Cosmetics','Example Cosmetics - Different Mall')},[mall]).status,'no-address-match');
+});
