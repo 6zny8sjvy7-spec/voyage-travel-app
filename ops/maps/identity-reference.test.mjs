@@ -45,3 +45,34 @@ test('conflicting coordinates, mismatched IDs and denied redirects do not publis
  assert.equal(conflict.status,'identity-conflict');
  assert.equal(referencePosition(id,{lat:13,lon:100},{kind:'public-reference',identity:id,publisherUrl:'https://not-allowed.example/'}),null);
 });
+
+test('coordinate-first: a verified local place resolves even with all remote discovery and translation unavailable',async t=>{
+ const {db,sqlite}=fixture(t);
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async url=>{
+   const u=new URL(url);calls.push(u.hostname);
+   if(u.hostname==='maps.google.com')return new Response(null,{status:200});
+   throw Error('offline remote provider');
+ });
+ const open={id:'open-cafe',country:'TH',postal:'10100',name:'Example Café',names:['Example Café'],address:'267 ถ. เจริญกรุง',source:'Overture Places',licenses:[['Meta','CDLA-Permissive-2.0']],lat:coord[0],lon:coord[1],level:'place',confidence:0.95};
+ const env={APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'qa-user'})},LOCATIONS:db,DATA_USER_AGENT:'VOYAGE QA',OPEN_PLACE_INDEX:{fetch:async()=>Response.json([open])}};
+ const url='https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café 267 ถ. เจริญกรุง แขวงบ้านบาตร กรุงเทพมหานคร 10100');
+ const request=()=>new Request('https://worker.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name:'Example Café',url})});
+ const value=await(await worker.fetch(request(),env)).json();
+ assert.equal(value.status,'located');assert.equal(value.place.id,'open-cafe');assert.deepEqual([value.place.lat,value.place.lon],coord);
+ assert.deepEqual(calls,['maps.google.com']);
+ const saved=await(await worker.fetch(request(),env)).json();
+ assert.deepEqual([saved.place.lat,saved.place.lon],coord);assert.equal(calls.length,1);
+ assert.equal(sqlite.prepare('SELECT hits FROM usage_day WHERE actor=?').get('qa-user').hits,1);
+});
+test('map and GPS always render the confirmed coordinate, not a later optional translated-name point',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const src=readFileSync(new URL('../../v2-review-20261112/voyage-collection-map.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf('  function displayPosition('),src.indexOf('  const geo ='));
+ const display=new Function(fn+';return displayPosition;')();
+ const value={...result,matchedFor:'private fixture',matchedPlace:{...result.place,lat:14,lon:101}};
+ const before=JSON.stringify(value);
+ assert.equal(display(value,{name:'private fixture'}).place.lat,coord[0]);
+ assert.equal(display(value,{name:'private fixture'}).place.lon,coord[1]);
+ assert.equal(JSON.stringify(value),before);
+});
