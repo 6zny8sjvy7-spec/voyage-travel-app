@@ -1,7 +1,7 @@
 import {inputKey,parse} from '../map-url.mjs';
 
 const batch=4;
-const resolverRevision="20261202-identity-reference-qa1";
+const resolverRevision="20261203-open-address-qa2";
 const backoff=[60000,300000,1800000,21600000,86400000];
 const due = `(result IS NULL OR (json_extract(result,'$.status') IN ('pending','unknown') AND json_extract(result,'$.final')=0))`;
 const keyFor=async url=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -51,7 +51,7 @@ export async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
   if(!job){
     const row=await db.prepare('SELECT result,next_at FROM location_queue WHERE id=?').bind(id).first();
     if(row?.result){let value=JSON.parse(row.result);if(value.enrichmentPending&&Number(value.enrichmentUntil)<=now)value={...value,enrichmentPending:false};return value.final===false?{...value,retryAfterMs:Math.max(15000,(row.next_at||now)-now)}:value;}
-    return {status:'pending',reason:'background-check',final:false,finalType:'google-maps-place',retryAfterMs:15000};
+    return {status:'pending',reason:'background-check',final:false,finalType:'google-maps-place',retryAfterMs:3000};
   }
   let result;
   try{result=await locate(job.url,job.name,countryOf(id));}catch{result={status:'pending',reason:'provider-unavailable',retryable:true};}
