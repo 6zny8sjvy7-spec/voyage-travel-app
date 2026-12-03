@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: '24'
       - name: Isolated app regression
-        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs ops/chat/auth-safety.test.mjs ops/chat/chat-archive.test.mjs ops/chat/chat-quota.test.mjs
+        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs ops/chat/auth-safety.test.mjs ops/chat/chat-archive.test.mjs ops/chat/chat-quota.test.mjs ops/chat/edge-preflight.test.mjs
       - name: Browser chat UI (no production requests)
         if: ${{ !cancelled() }}
         run: |
