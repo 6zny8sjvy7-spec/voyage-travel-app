@@ -1191,3 +1191,44 @@ jobs:
                   assert float(points[0][0])>13 and float(points[0][0])<14 and float(points[0][1])>100 and float(points[0][1])<101
                   print('VERIFIED_PUBLIC_POINT',*points[0])
           PY
+
+  krua-production-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: diagnose Krua after release')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing location queue and group recent failure reasons without exposing user URLs
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          print('ALL_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.resolverRevision') revision,count(*) n FROM location_queue GROUP BY 1,2,3")))
+          print('RECENT_QUEUE_REASONS',json.dumps(select("SELECT json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,count(*) n FROM location_queue WHERE next_at>? OR lease_until>? GROUP BY 1,2",[int(time.time()*1000)-180000,int(time.time()*1000)-180000])))
+          targets=['b3f34273c1804db829706dea744c08b6f618b22aa578674a9762d57d51eb0f0c']
+          import hashlib
+          rows=select("SELECT url,json_extract(result,'$.status') status,json_extract(result,'$.reason') reason,json_extract(result,'$.final') final,json_extract(result,'$.identityLookup') identityLookup,json_extract(result,'$.identityFallback') fallback,json_extract(result,'$.resolverRevision') revision,json_extract(result,'$.place.source') source,json_extract(result,'$.place.lat') lat,json_extract(result,'$.place.lon') lon,attempts,next_at,lease_until FROM location_queue LIMIT 5000")
+          for i,h in enumerate(targets):
+              matches=[{k:v for k,v in row.items() if k!='url'} for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==h]
+              print('COLLECTION',i+1,json.dumps(matches))
+          print('NOW_MS',int(time.time()*1000))
+          print('NO_URLS_OR_NAMES_PRINTED')
+          PY
