@@ -1,0 +1,68 @@
+name: Coordinate-first release read-only Cloudflare preflight
+on:
+  push:
+    branches: ['qa/coordinate-first-release-20261203']
+    paths: ['.github/workflows/coordinate-first-remote-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Read existing Worker deployment, versions, D1 and Build access
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re
+          token=os.environ.get('CF_QA_TOKEN','')
+          assert token,'Existing QA token unavailable'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          op=urllib.request.build_opener(NoRedirect())
+          base='https://api.cloudflare.com/client/v4'
+          def api(path,optional=False):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token})
+              try:
+                  with op.open(req,timeout=15) as r: out=json.load(r)
+              except urllib.error.HTTPError as e:
+                  if optional:return {'unavailable_http':e.code}
+                  raise
+              if not out.get('success'):raise RuntimeError('Read API unsuccessful')
+              return out['result']
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          matches=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a.get('id','')
+              if not re.fullmatch(r'[0-9a-f]{32}',aid):continue
+              d=api('/accounts/'+aid+'/d1/database/'+db,True)
+              if d.get('name')=='voyage-location' and d.get('uuid',d.get('id'))==db:matches.append(aid)
+          assert len(matches)==1,'Existing account scope mismatch'
+          root='/accounts/'+matches[0]
+          worker=root+'/workers/scripts/voyage-location-candidate'
+          raw=api(worker+'/versions')
+          items=raw.get('items',raw.get('versions',[])) if isinstance(raw,dict) else raw
+          items=sorted(items,key=lambda x:x.get('metadata',{}).get('created_on',x.get('created_on','')),reverse=True)
+          raw=api(worker+'/deployments')
+          ds=raw.get('deployments',[]) if isinstance(raw,dict) else raw
+          active=max(ds,key=lambda x:x.get('created_on',''),default={}).get('versions',[])
+          print('ACTIVE_VERSIONS',json.dumps(active))
+          for v in items[:3]:
+              detail=api(worker+'/versions/'+v['id'])
+              bindings=detail.get('resources',{}).get('bindings',[])
+              d1=any(x.get('name')=='LOCATIONS' and x.get('type')=='d1' and x.get('id',x.get('database_id'))==db for x in bindings)
+              print('VERSION',json.dumps({'id':v['id'],'created':v.get('metadata',{}).get('created_on',v.get('created_on')),'same_d1':d1,'open_index_binding':any(x.get('name')=='OPEN_PLACE_INDEX' for x in bindings)}))
+          assert active,'No active deployment'
+          for v in active:
+              detail=api(worker+'/versions/'+v['version_id'])
+              assert any(x.get('name')=='LOCATIONS' and x.get('type')=='d1' and x.get('id',x.get('database_id'))==db for x in detail.get('resources',{}).get('bindings',[]))
+          builds=api(root+'/builds/builds?version_ids='+items[0]['id'],True)
+          if 'unavailable_http' in builds:print('BUILD_METADATA_UNAVAILABLE',builds['unavailable_http'])
+          else:
+              for item in builds.get('builds',{}).values():
+                  md=item.get('build_trigger_metadata',{})
+                  cmd=str(md.get('deploy_command') or '')
+                  print('BUILD_READ',json.dumps({'outcome':item.get('build_outcome'),'branch':md.get('branch'),'commit':md.get('commit_hash'),'inactive_upload_command':bool(re.search(r'\bversions\s+upload\b',cmd))}))
+          print('READ_ONLY_REMOTE_PREFLIGHT_PASS; no production writes; no version uploaded or activated')
+          PY
