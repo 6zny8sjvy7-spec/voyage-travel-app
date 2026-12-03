@@ -14,25 +14,49 @@ export function destinationAddress(url,country){
   if(!postal||!/(?:กรุงเทพ|Bangkok|กรุงเทพมหานคร)/iu.test(title))return null;
   return {identity,title:clean(title),postal,country};
 }
-function civicMatch(text,address,aliases){
-  const a=clean(address);if(!a)return false;
+function civicParts(text,address){
+  const a=clean(address);if(!a)return null;
   const m=a.match(/^(\d+(?:[/-]\d+)*)[\s,]+(.+)$/u);
-  if(!m)return false;
+  if(!m)return null;
   const number=m[1],street=m[2];
-  // Some Maps share titles split a compound civic number across the venue name,
-  // e.g. "503 <name>, 505 ...". Preserve both exact endpoints, not an approximate
-  // numeric range or a match against any interior number.
   const hasNumber=n=>new RegExp('(?:^|[^0-9/-])'+n+'(?=[^0-9/-]|$)','u').test(text);
   const pair=number.match(/^(\d+)-(\d+)$/);
-  if(!hasNumber(number)&&!(pair&&hasNumber(pair[1])&&hasNumber(pair[2])))return false;
-  const road=s=>norm(String(s).replace(/(?:ถนน|ถ\.|ซอย|ตรอก|(?:\b(?:road|rd|street|alley|soi)\b))/giu,''));
-  const key=road(street);
+  return hasNumber(number)||(pair&&hasNumber(pair[1])&&hasNumber(pair[2]))?{number,street}:null;
+}
+const road=s=>norm(String(s).replace(/(?:ถนน|ถ\.|ซอย|ตรอก|(?:\b(?:road|rd|street|alley|soi)\b))/giu,''));
+function civicMatch(text,address,aliases){
+  const part=civicParts(text,address);if(!part)return false;
+  const street=part.street,key=road(street);
   if(key.length<4)return false;
-  // A road alias must originate from the supplied independently licensed street
-  // index, not from a guessed or language-model generated coordinate.
   const roads=[street];
   for(const group of aliases||[]){if(group.some(x=>road(x)===key))roads.push(...group);}
   return roads.some(x=>{const k=road(x);return k.length>=4&&road(text).includes(k);});
+}
+// Transliteration-only spelling variants; never use this as a name-only geocoder.
+// All three Thai sibilants have the same sound in this context.
+const thaiNameKey=s=>norm(s).replace(/[ศษส]/gu,'ส');
+function thaiRoads(text){
+  return [...String(text).matchAll(/(?:ถนน|ถ\.)\s*([\u0e01-\u0e5b]+)(?=\s|,|$)/gu)].map(x=>road(x[1]));
+}
+export function localQueryTerms(target){
+  if(!target)return null;
+  // Destination-derived public terms only. Do not translate private card notes,
+  // user-defined display labels, coordinates, room ID or the entire URL.
+  const parts=target.title.split(',').map(clean);
+  const name=parts[0]?.replace(/^\d+(?:[/-]\d+)*\s+/u,'').replace(/\s+@.+$/u,'').trim();
+  const street=parts.slice(1).map(p=>p.replace(/^\d+(?:[/-]\d+)*\s+/u,'').trim()).find(p=>/^[a-z][a-z0-9 .'-]{2,70}\s+(?:rd\.?|road|street)$/i.test(p));
+  return name&&street?{name,street:street.replace(/\brd\.?$/i,'Road')}:null;
+}
+export function matchLocalAddressIndex(target,rows,localName,localRoad){
+  if(!target||!Array.isArray(rows)||!/[\u0e00-\u0e7f]/u.test(localName||'')||!/^ถ(?:นน|\.)/u.test(localRoad||''))return {status:'no-address-match'};
+  const key=thaiNameKey(localName),street=road(localRoad);
+  if(key.length<5||street.length<4)return {status:'no-address-match'};
+  const found=rows.filter(row=>row&&row.country===target.country&&row.postal===target.postal&&!row.closed&&row.level==='place'&&validPoint(row)&&isSavablePlace(row)&&
+    civicParts(target.title,row.address)&&thaiRoads(row.address).includes(street)&&nameSet(row).some(n=>/[\u0e00-\u0e7f]/u.test(n)&&thaiNameKey(n)===key));
+  const unique=new Map(found.map(row=>[row.id,row]));
+  if(unique.size!==1)return {status:unique.size?'identity-conflict':'no-address-match'};
+  const {names,postal,closed,country,confidence,...row}=[...unique.values()][0];
+  return {status:'verified-independent-address',place:{...row,destinationIdentity:target.identity,matchEvidence:'local-name-civic-postal',positionPrecision:'獨立開放資料當地名稱、門牌、街道與郵遞區號吻合（非 Google 原始座標）'}};
 }
 function mallNameIn(title,name){
   const n=clean(name);if(norm(n).length<5)return false;
@@ -68,7 +92,7 @@ export function matchAddressIndex(target,name,rows,aliases=[]){
   const {names,postal,closed,country,confidence,...place}=row;
   return {status:'verified-independent-address',place};
 }
-export async function lookupAddressIndex(env,target,name){
+export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
     const url='https://open-place-index.voyage.internal/TH/'+target.postal+'.json';
@@ -76,6 +100,11 @@ export async function lookupAddressIndex(env,target,name){
     if(!r.ok)return {status:'provider-unavailable'};
     const rows=await r.json();
     if(!Array.isArray(rows)||rows.length>50000)return {status:'provider-unavailable'};
-    return matchAddressIndex(target,name,rows);
+    const direct=matchAddressIndex(target,name,rows);
+    if(direct?.status!=='no-address-match'||typeof translate!=='function')return direct;
+    const terms=localQueryTerms(target);
+    if(!terms)return direct;
+    const [[localName],[localRoad]]=await Promise.all([translate({names:[terms.name]}),translate({names:[terms.street]})]);
+    return matchLocalAddressIndex(target,rows,localName,localRoad);
   }catch{return {status:'provider-unavailable'};}
 }
