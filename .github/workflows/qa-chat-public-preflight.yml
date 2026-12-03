@@ -31,7 +31,7 @@ jobs:
               time.sleep(8)
           assert status==200 and '驗證現有登入身分'.encode() in body, 'public QA page unavailable'
           status,body=req(site+'?qa=20261203')
-          assert status==200 and b'20261203-region-links1' in body, 'existing root version mismatch'
+          assert status==200 and b'20261203-hero-current1' in body, 'existing root version mismatch'
           status,body=req(edge)
           data=json.loads(body)
           assert status==200 and data.get('signerReady') is True and data.get('issuanceEnabled') is False
