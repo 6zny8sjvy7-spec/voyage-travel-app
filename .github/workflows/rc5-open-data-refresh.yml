@@ -1,0 +1,82 @@
+name: RC5 refresh public open index and persist validated assets
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-open-data-refresh.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rc5-open-data-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore source data cache
+        id: data
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/rc5-data/places.parquet
+            /tmp/rc5-data/retail.geojsonseq
+          key: rc5-bangkok-open-20261203-v2
+      - name: Install open data tools
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+      - name: Refresh only missing public source extracts
+        if: steps.data.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/rc5-data
+          if [ ! -s /tmp/rc5-data/places.parquet ]; then
+            overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/rc5-data/places.parquet
+          fi
+          if [ ! -s /tmp/rc5-data/retail.geojsonseq ]; then
+            # Public provider and its published download mirror; never mix
+            # partial bytes between mirrors or retry access-denied requests.
+            ok=0
+            for host in download.geofabrik.de download-ext2.geofabrik.de; do
+              rm -f /tmp/rc5-data/th.osm.pbf
+              if curl --fail --location --connect-timeout 20 --max-time 480 --retry 1 --retry-max-time 600 --continue-at - "https://$host/asia/thailand-latest.osm.pbf" -o /tmp/rc5-data/th.osm.pbf; then
+                if osmium fileinfo -e /tmp/rc5-data/th.osm.pbf >/tmp/rc5-data/source-info.txt; then ok=1;break;fi
+              fi
+            done
+            test "$ok" -eq 1
+            osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/rc5-data/th.osm.pbf -o /tmp/rc5-data/bkk.osm.pbf
+            osmium tags-filter /tmp/rc5-data/bkk.osm.pbf w/building r/building n/shop w/shop r/shop n/amenity=restaurant,cafe,fast_food w/amenity=restaurant,cafe,fast_food r/amenity=restaurant,cafe,fast_food w/landuse=retail r/landuse=retail -o /tmp/rc5-data/retail.osm.pbf
+            osmium export /tmp/rc5-data/retail.osm.pbf --attributes=type,id --geometry-types=point,polygon -f geojsonseq -o /tmp/rc5-data/retail.geojsonseq
+          fi
+          sha256sum /tmp/rc5-data/places.parquet /tmp/rc5-data/retail.geojsonseq
+      - name: Build complete new independent index and package
+        run: |
+          python ops/maps/thai-worker/build-open-index.py --places /tmp/rc5-data/places.parquet --osm /tmp/rc5-data/retail.geojsonseq --out /tmp/rc5-package/open-index
+          python - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('/tmp/rc5-package/open-index/manifest.json')
+          m=json.loads(p.read_text())
+          assert m['osm_poi_records']>0 and m['venue_records']>0
+          print('COMPLETE_SOURCE_LAYERS',m['osm_poi_records'],m['venue_records'])
+          PY
+          node ops/maps/thai-worker/package-index-worker.mjs /tmp/rc5-package
+          cd /tmp/rc5-package
+          npx --yes wrangler@4 deploy --dry-run --config wrangler.jsonc --outdir /tmp/rc5-wrangler-dry
+      - name: Preserve checksums of exact public static assets
+        run: |
+          cd /tmp/rc5-package
+          find open-index -type f -print0 | sort -z | xargs -0 sha256sum > open-index.sha256
+          sha256sum -c open-index.sha256 >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc5-open-index-refresh-v2
+          path: /tmp/rc5-package/
+          retention-days: 30
+          if-no-files-found: error
