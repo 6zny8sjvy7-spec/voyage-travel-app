@@ -29,10 +29,12 @@ for(const [engine,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   await verify();
   const baseline=await page.evaluate(()=>JSON.parse(localStorage.getItem('voyage-v02')));
   await page.reload({waitUntil:'domcontentloaded'});await verify();
-  await page.evaluate(()=>{const s=document.getElementById('tripSelect');const jp=[...s.options].find(x=>x.textContent.includes('QA Japan'));if(!jp)throw Error('missing existing trip');s.value=jp.value;s.dispatchEvent(new Event('change',{bubbles:true}));});
+  await page.evaluate(()=>window.VoyageUI.showPage('history'));
+  await page.locator('#v1Content .v1-item').filter({hasText:'QA Japan'}).getByRole('button',{name:'開啟',exact:true}).click();
   await page.locator('#v2Home .vw-scene[data-country="JP"]').waitFor({state:'visible'});
   assert.equal(await page.locator('#v2Home .vw-scene[data-country="JP"] .v5-plane-flight').count(),0);
-  await page.evaluate(()=>{const s=document.getElementById('tripSelect');const th=[...s.options].find(x=>x.textContent.includes('QA Thai'));if(!th)throw Error('missing existing trip');s.value=th.value;s.dispatchEvent(new Event('change',{bubbles:true}));});
+  await page.evaluate(()=>window.VoyageUI.showPage('history'));
+  await page.locator('#v1Content .v1-item').filter({hasText:'QA Thai'}).getByRole('button',{name:'開啟',exact:true}).click();
   await verify();
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('voyage-v02'))),baseline);
   assert.deepEqual(await page.evaluate(()=>window.qaOldArt),[]);assert.deepEqual(retired,[]);assert.deepEqual(errors,[]);
