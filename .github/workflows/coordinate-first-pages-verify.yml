@@ -1,0 +1,30 @@
+name: Coordinate-first published Pages verification
+on:
+  push:
+    branches: ['qa/verified-recovery-20261203']
+    paths: ['.github/workflows/coordinate-first-pages-verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 63dc1ea9735cf9f4b0205de61afcd761ded583c6
+          persist-credentials: false
+      - name: Verify actual public page and exact script bytes
+        run: |
+          set -eu
+          url='https://6zny8sjvy7-spec.github.io/voyage-travel-app'
+          for i in $(seq 1 24); do
+            if curl -fsSL --max-time 10 "$url/?release=20261203-coordinate-first2" -o /tmp/root.html && cmp -s index.html /tmp/root.html; then break; fi
+            sleep 5
+          done
+          cmp index.html /tmp/root.html
+          grep -q 'name="voyage-release" content="20261203-coordinate-first2"' /tmp/root.html
+          curl -fsSL --max-time 20 "$url/v2-review-20261112/voyage-collection-map.js?v=20261203-coordinate-first2" -o /tmp/map.js
+          cmp v2-review-20261112/voyage-collection-map.js /tmp/map.js
+          sha256sum /tmp/root.html /tmp/map.js
+          echo 'PUBLIC_RELEASE_VERIFIED 20261203-coordinate-first2 exact root and map script'
