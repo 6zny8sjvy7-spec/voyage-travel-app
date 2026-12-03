@@ -173,24 +173,45 @@ async function locate(url,env,name='',country='TH'){
     const value=referencePosition(id,retained.place,{kind:'cached-bookmark',identity:id},name);
     if(value)return value;
   }
+  // Resolve positions before optional language and public-reference discovery.
+  // A valid result is returned immediately; no remote name query may veto it.
+  const publish=result=>result?.place&&withinRegion(result.place,country)
+    ?publishIndependentPosition(result.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'}):null;
+  if(!locked){
+    const cached=publish(retained?.status==='verified-independent'?retained:null);
+    if(cached)return cached;
+  }
+  const target=destinationAddress(resolved.url,country);
+  const translate=thaiTranslator(env,regions[country].language);
+  let indexed=null;
+  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
+    indexed=await lookupAddressIndex(env,target,name);
+    const point=publish(indexed);
+    if(point)return point;
+  }
   let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
+  if(!locked){
+    const point=publish(result);
+    if(point)return {...point,nativeNames:result.names||[]};
+  }
+  if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
+    const translated=await lookupAddressIndex(env,target,name,translate);
+    const point=publish(translated);
+    if(point)return point;
+    if(translated?.status==='provider-unavailable'||indexed?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
+  }
   if(!result.place&&result.status!=='identity-conflict'){
     const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
-    if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable'&&!result.place)result={...result,fallbackStatus:'named-provider-unavailable'};
+    if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable')result={...result,fallbackStatus:'named-provider-unavailable'};
   }
   if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'){
     const ref=await publicReference({identity:id,name,country,language:regions[country].language,languageOf:termLanguage,
-      translate:thaiTranslator(env,regions[country].language),userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
+      translate,userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
     if(ref?.status==='verified-reference'&&withinRegion(ref.point,country)){
       const value=referencePosition(id,ref.point,ref.reference,name);
       if(value)return value;
     }
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
-  }
-  if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
-    const indexed=await lookupAddressIndex(env,destinationAddress(resolved.url,country),name,thaiTranslator(env,regions[country].language));
-    if(indexed?.place&&withinRegion(indexed.place,country))result=indexed;
-    else if(indexed?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
