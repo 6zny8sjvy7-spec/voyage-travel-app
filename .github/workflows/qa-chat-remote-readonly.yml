@@ -1,0 +1,35 @@
+name: VOYAGE chat remote read-only readiness
+on:
+  push:
+    branches: [qa/chat-safe-20261202]
+    paths: ['.github/workflows/qa-chat-remote-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check closed existing issuer and anonymous Firestore rejection (no credentials, no writes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          code="$(curl -sS --max-time 20 -o "$tmp/issuer" -w '%{http_code}' 'https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-chat-auth')"
+          python - "$tmp/issuer" "$code" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          print('issuer HTTP',sys.argv[2],'signerReady',p.get('signerReady'),'issuanceEnabled',p.get('issuanceEnabled'))
+          assert sys.argv[2]=='200' and p.get('signerReady') is True and p.get('issuanceEnabled') is False
+          PY
+          status="$(curl -sS --max-time 20 -o "$tmp/firestore" -w '%{http_code}' 'https://firestore.googleapis.com/v1/projects/voyage-chat-3de0a/databases/(default)/documents/rooms/qa-readonly-probe/messages/nonexistent')"
+          echo "Anonymous Firestore synthetic-path GET HTTP $status"
+          test "$status" = 403 || test "$status" = 401
+
+      - name: Verify closed issuer rejects unauthenticated POST after rules deployment
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' 'https://jebxjyxpuxgnmowndhqb.supabase.co/functions/v1/voyage-chat-auth')"
+          echo "Closed issuer POST HTTP $status"
+          test "$status" = 503 || test "$status" = 401 || test "$status" = 403

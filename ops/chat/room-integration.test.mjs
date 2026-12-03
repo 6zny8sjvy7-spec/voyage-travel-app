@@ -39,3 +39,21 @@ test("read receipt feed requires a confirmed result for every authorized member"
  }finally{feed.close()}
  const length=events.length;handlers.get(a).cb(snap());assert.equal(events.length,length);assert.equal(stops,2);
 });
+
+test("explicit return persists observed read progress; background room switch never advances it",async()=>{
+ for(const explicit of [true,false]){
+  let args,flushes=0,sessionCloses=0,roomClosed;
+  const done=new Promise(resolve=>roomClosed=resolve);
+  const room=await openRoomController({roomId:"synthetic-room",
+   session:{ensure:async()=>({roomId:"synthetic-room",uid:"u",nickname:"A",members:[{id:"u",name:"A"}]}),close:async()=>sessionCloses++},
+   openStorage:async()=>({close:async()=>{}}),
+   makeCore:()=>({load:async()=>{},snapshot:()=>({pending:[]}),flushOne:async()=>({state:"empty"}),close(){}}),
+   makeAdapter:()=>({close(){}}),makeReaders:()=>({start:async()=>{},close(){}}),
+   makeTimeline:()=>({restart:async()=>true,close(){},state:()=>({ready:true,gap:false,confirmed:{id:"m1",at:1}}),flushRead:async()=>{flushes++;return true}}),
+   mount:x=>{args=x;return {render(){},setStatus(){},dispose(){}}},
+   foreground:()=>true,isOnline:()=>true,onClose:roomClosed});
+  assert.equal(args.timelineReady(),true);
+  if(explicit){args.onClose();await done}else await room.close();
+  assert.equal(flushes,explicit?1:0);assert.equal(sessionCloses,1);
+ }
+});

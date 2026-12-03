@@ -1465,4 +1465,8 @@ window.addEventListener("online",()=>{paint();prepare()});window.addEventListene
 setInterval(()=>{if(!document.hidden)paint()},3000);setTimeout(prepare,1000);paint();
 })();
 </script>
+<script type="module">
+import { startHomeChat } from "../ops/chat/home-runtime.mjs";
+startHomeChat().catch(()=>{});
+</script>
 </body></html>

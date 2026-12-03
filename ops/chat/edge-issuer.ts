@@ -1,9 +1,24 @@
 // VOYAGE chat authorization staging. Intentionally cannot issue live Firebase tokens.
 // Do not enable until membership mapping, rate limits, Firestore emulator and real token exchange pass.
 import { issueChatLease, loadAuthorizedContext, firebaseChatUid, signFirebaseCustomToken } from "./auth-bridge.mjs";
+import { lookupFirebaseWebConfig, publicFirebaseConfig } from "./firebase-web-config.mjs";
 const ISSUANCE_ENABLED = false;
 const ORIGIN = "https://6zny8sjvy7-spec.github.io";
 const PROJECT = "voyage-chat-3de0a";
+let configLoad: Promise<ReturnType<typeof publicFirebaseConfig>> | undefined;
+let retryConfigAfter = 0;
+function webConfig() {
+ if(configLoad)return configLoad;
+ if(Date.now()<retryConfigAfter)return Promise.resolve(null);
+ configLoad=(async()=>{
+  const raw=Deno.env.get("VOYAGE_FIREBASE_WEB_CONFIG");
+  return raw?publicFirebaseConfig(JSON.parse(raw)):await lookupFirebaseWebConfig(account());
+ })().catch(()=>null).then(config=>{
+  if(!config){retryConfigAfter=Date.now()+60000;configLoad=undefined}
+  return config;
+ });
+ return configLoad;
+}
 function account() {
  const raw = Deno.env.get("VOYAGE_FIREBASE_SERVICE_ACCOUNT");
  if (!raw || raw.length > 16384) throw Error("UNCONFIGURED");
@@ -38,11 +53,12 @@ Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
  if(req.method==="GET"){
   const ready=await keyReady();
-  return json(ready?200:503,{signerReady:ready,issuanceEnabled:false});
+  const config=ISSUANCE_ENABLED&&ready?await webConfig():null;
+  return json(ready?200:503,{signerReady:ready,issuanceEnabled:Boolean(config),...(config?{firebase:config}:{})});
  }
  if(req.method!=="POST")return json(405,{code:"CHAT_METHOD_DENIED"});
  // Explicit closed gate. No credential, body, or chat token processed while staged.
- if(!ISSUANCE_ENABLED)return json(503,{code:"CHAT_NOT_RELEASED"});
+ if(!ISSUANCE_ENABLED||!(await webConfig()))return json(503,{code:"CHAT_NOT_RELEASED"});
  // Defense in depth: only authenticated Supabase session and RLS; no service-role client.
  const auth=req.headers.get("authorization")||"";
  const match=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(auth);
