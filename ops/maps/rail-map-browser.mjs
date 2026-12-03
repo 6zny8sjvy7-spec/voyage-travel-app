@@ -12,7 +12,7 @@ for(const [name,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(app,{waitUntil:'domcontentloaded'});
   await page.locator('[data-tablink=transport]').click();
   const box=page.locator('#voyageRailMap');await box.locator('summary').click();
-  assert.equal(await box.locator('[data-line]').count(),11);
+  assert.equal(await box.locator('[data-line]').count(),1+await page.evaluate(()=>Object.keys(VoyageBTSNetwork.lines).length));
   const count=await page.evaluate(()=>window.VoyageBTSNetwork.unique.length);
   assert.equal(await box.locator('[data-station]').count(),count);
   for(const line of await page.evaluate(()=>Object.keys(VoyageBTSNetwork.lines))){

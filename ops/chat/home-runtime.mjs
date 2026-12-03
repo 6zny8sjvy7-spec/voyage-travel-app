@@ -1,4 +1,4 @@
-import { mountHomeChat } from "./home-chat-integration.mjs";
+import { mountHomeChat } from "./home-chat-integration.mjs?v=20261203-railmap1";
 import { mountIsolatedRoom, decodeReader } from "./browser-room.mjs";
 import { createChatSession } from "./session-controller.mjs";
 import { waitForChatReadiness, readinessWait } from "./home-readiness.mjs";
