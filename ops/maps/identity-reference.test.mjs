@@ -60,9 +60,9 @@ test('coordinate-first: a verified local place resolves even with all remote dis
  const request=()=>new Request('https://worker.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer qa-token'},body:JSON.stringify({country:'TH',name:'Example Café',url})});
  const value=await(await worker.fetch(request(),env)).json();
  assert.equal(value.status,'located');assert.equal(value.place.id,'open-cafe');assert.deepEqual([value.place.lat,value.place.lon],coord);
- assert.deepEqual(calls,['maps.google.com']);
+ assert.deepEqual(calls,[]);
  const saved=await(await worker.fetch(request(),env)).json();
- assert.deepEqual([saved.place.lat,saved.place.lon],coord);assert.equal(calls.length,1);
+ assert.deepEqual([saved.place.lat,saved.place.lon],coord);assert.equal(calls.length,0);
  assert.equal(sqlite.prepare('SELECT hits FROM usage_day WHERE actor=?').get('qa-user').hits,1);
 });
 test('map and GPS always render the confirmed coordinate, not a later optional translated-name point',async()=>{
