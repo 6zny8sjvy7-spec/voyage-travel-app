@@ -30,17 +30,21 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    const {mountChatPanel}=await import('/voyage-travel-app/ops/chat/chat-panel.mjs');
    let room={id:'synthetic-room-a',memberId:'qa-user',authorized:true},opens=0,closes=0;
    const payload=JSON.stringify(VoyageUI.current()),legacy=localStorage.getItem('voyage-v02');
+   const bell=document.getElementById("voyageActivityBell");bell.remove();
    const home=mountHomeChat({getRoom:()=>room,openRoom:async(r,onClose)=>{
     opens++;let disposed=false,panel;
     const close=()=>{if(disposed)return;disposed=true;closes++;panel?.dispose();onClose()};
     panel=mountChatPanel({host:document.body,core:{snapshot:()=>({messages:[],pending:[]})},uid:r.memberId,roomName:'QA 聊天室',onClose:close});
     return {close};
    }});
-   window.qaHome={home,payload,legacy,stats:()=>({opens,closes}),room:()=>room,change(r){room=r;document.dispatchEvent(new Event('voyage-trip-changed'))}};
+   window.qaHome={home,payload,legacy,stats:()=>({opens,closes}),room:()=>room,restoreBell(){document.body.append(bell)},change(r){room=r;document.dispatchEvent(new Event('voyage-trip-changed'))}};
   });
   const button=page.locator('#voyageHomeChatHost button');
   await button.waitFor({state:'visible'});
-  assert.ok(await page.evaluate(()=>{const b=document.getElementById('voyageActivityBell').getBoundingClientRect(),c=document.querySelector('#voyageHomeChatHost button').getBoundingClientRect();return c.right<=b.left-4&&c.left>=0&&Math.abs(c.top-b.top)<=4}));
+  assert.equal(await page.evaluate(()=>document.getElementById('voyageHomeChatHost').style.right),'12px');
+  await page.evaluate(()=>qaHome.restoreBell());
+  await page.waitForFunction(()=>{const b=document.getElementById('voyageActivityBell').getBoundingClientRect(),c=document.querySelector('#voyageHomeChatHost button').getBoundingClientRect();return c.right<=b.left-4&&c.left>=0&&Math.abs(c.top-b.top)<=4});
+  console.log(name+': delayed travel notification anchor, chat remains available and repositions PASS');
   await page.evaluate(()=>{qaHome.home.setBadge('synthetic-room-a','qa-user','3');qaHome.home.setBadge('synthetic-room-b','qa-user','9');qaHome.home.setBadge('synthetic-room-a','wrong','9')});
   assert.match(await button.getAttribute('aria-label'),/3$/);
   await button.click();await page.getByRole('dialog',{name:'旅伴聊天室'}).waitFor();

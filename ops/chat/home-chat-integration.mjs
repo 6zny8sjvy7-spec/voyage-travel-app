@@ -3,8 +3,9 @@
 import {mountChatEntry} from "./chat-entry.mjs";
 export function mountHomeChat({doc=document,getRoom,openRoom,onError=()=>{}}){
  if(typeof getRoom!=="function"||typeof openRoom!=="function")throw Error("CHAT_HOME_CONTEXT");
- const win=doc.defaultView, bell=doc.getElementById("voyageActivityBell");
- if(!win||!bell)throw Error("CHAT_NOTIFICATION_ANCHOR");
+ const win=doc.defaultView;
+ if(!win||!doc.body)throw Error("CHAT_HOME_CONTEXT");
+ let bell=null;
  const host=doc.createElement("div");
  host.id="voyageHomeChatHost";host.style.cssText="position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 9px)";
  doc.body.append(host);
@@ -34,12 +35,15 @@ export function mountHomeChat({doc=document,getRoom,openRoom,onError=()=>{}}){
   }
   const shown=Boolean(scope&&room.authorized===true&&(!doc.body.dataset.tab||doc.body.dataset.tab==="trips"));
   host.hidden=!shown;
-  const rect=bell.getBoundingClientRect();
-  host.style.right=Math.max(12,win.innerWidth-rect.left+8)+"px";
+  const nextBell=doc.getElementById("voyageActivityBell");
+  if(nextBell!==bell){if(bell)resize?.unobserve(bell);bell=nextBell;if(bell)resize?.observe(bell);}
+  const rect=bell?.getBoundingClientRect();
+  host.style.right=(rect?.width>0?Math.max(12,win.innerWidth-rect.left+8):12)+"px";
  }
  const watcher=new win.MutationObserver(refresh);
- watcher.observe(doc.body,{attributes:true,attributeFilter:["data-tab"]});
- const resize=typeof win.ResizeObserver==="function"?new win.ResizeObserver(refresh):null;resize?.observe(bell);
+ // The existing travel bell is created lazily, including when its network response arrives after chat readiness.
+ watcher.observe(doc.body,{childList:true,attributes:true,attributeFilter:["data-tab"]});
+ const resize=typeof win.ResizeObserver==="function"?new win.ResizeObserver(refresh):null;
  const change=()=>refresh();
  win.addEventListener("resize",change);doc.addEventListener("voyage-trip-changed",change);
  refresh();
