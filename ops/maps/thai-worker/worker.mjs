@@ -5,6 +5,8 @@ import {createWikidataIdentityLookup} from '../wikidata-identity.mjs';
 import {nearbySearch} from './nearby.mjs';
 import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
+import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
+import {destinationAddress,lookupAddressIndex} from './address-evidence.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -29,6 +31,7 @@ function independentLookup(env){
 }
 const nameKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
 function startEnrichment(env,ctx,value,name,id,country='TH'){
+  if(!value?.enrichmentPending||!value.place||value.previewOnly)return Promise.resolve();
   const language=regions[country].language;
   const point=value.place;
   const submitted=typeof name==='string'?name.trim().slice(0,300):'';
@@ -155,23 +158,76 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
   return unavailable?{status:'provider-unavailable'}:null;
 }
 async function locate(url,env,name='',country='TH'){
-  const resolved=await destination(url,fetch);
+  let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
   const id=identityKey(placeIdentifier(resolved.url));
-  const locked=lockDestination(resolved.url);
+  let locked=lockDestination(resolved.url);
   const submitted=parse(url);
   const bookmarkOrigin=locked?(submitted&&explicitSharePoint(submitted)?'submitted-url':'normal-url-redirect'):null;
-  const lockedResult=locked&&publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
+  let lockedResult=locked&&publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
     bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:bookmarkOrigin,name:typeof name==='string'?name.trim().slice(0,300):''});
   if(lockedResult?.status==='located')return !lockedResult.previewOnly&&typeof name==='string'&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
   if(!id)return lockedResult||failure(resolved.lookupReason||'no-explicit-destination-coordinate',['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason));
-  let result=await independentLookup(env)(id,country);
+  const retained=await retainedIdentity(env.LOCATIONS,id,country);
+  if(retained?.status==='verified-cache'&&withinRegion(retained.place,country)&&env.BOOKMARK_URL_POINTS!=='0'){
+    const value=referencePosition(id,retained.place,{kind:'cached-bookmark',identity:id},name);
+    if(value)return value;
+  }
+  // Resolve positions before optional language and public-reference discovery.
+  // A valid result is returned immediately; no remote name query may veto it.
+  const publish=result=>result?.place&&withinRegion(result.place,country)
+    ?publishIndependentPosition(result.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'}):null;
+  if(!locked){
+    const cached=publish(retained?.status==='verified-independent'?retained:null);
+    if(cached)return cached;
+  }
+  const target=destinationAddress(resolved.url,country);
+  const translate=thaiTranslator(env,regions[country].language);
+  let indexed=null;
+  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
+    indexed=await lookupAddressIndex(env,target,name);
+    const point=publish(indexed);
+    if(point)return point;
+  }
+  // Only after cache and local evidence miss, try the optional canonical
+  // redirect. Initial share URLs with explicit points have already returned.
+  if(!locked){
+    resolved=await destination(resolved.url.href,fetch);
+    if(resolved.url){
+      locked=lockDestination(resolved.url);
+      if(locked){
+        lockedResult=publishLockedPosition(locked,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1',
+          bookmarkOrigin:env.BOOKMARK_URL_POINTS==='0'?null:'normal-url-redirect',name:typeof name==='string'?name.trim().slice(0,300):''});
+        if(lockedResult.status==='located')return !lockedResult.previewOnly&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
+      }
+    }
+  }
+  let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
+  if(!locked){
+    const point=publish(result);
+    if(point)return {...point,nativeNames:result.names||[]};
+  }
+  if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
+    const translated=await lookupAddressIndex(env,target,name,translate);
+    const point=publish(translated);
+    if(point)return point;
+    if(translated?.status==='provider-unavailable'||indexed?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
+  }
   if(!result.place&&result.status!=='identity-conflict'){
     const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
-    if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable'&&!result.place)result={...result,fallbackStatus:'named-provider-unavailable'};
+    if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable')result={...result,fallbackStatus:'named-provider-unavailable'};
   }
-  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable'].includes(result.fallbackStatus);
+  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'){
+    const ref=await publicReference({identity:id,name,country,language:regions[country].language,languageOf:termLanguage,
+      translate,userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
+    if(ref?.status==='verified-reference'&&withinRegion(ref.point,country)){
+      const value=referencePosition(id,ref.point,ref.reference,name);
+      if(value)return value;
+    }
+    if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
+  }
+  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
@@ -218,7 +274,7 @@ export default {
         if(ctx?.waitUntil){
           ctx.waitUntil(task.catch(()=>{}));
           let timer;
-          try{result=await Promise.race([task,new Promise(done=>{timer=setTimeout(()=>done({...failure('background-check',true),finalType:'google-maps-place',retryAfterMs:15000}),8000)})]);}
+          try{result=await Promise.race([task,new Promise(done=>{timer=setTimeout(()=>done({...failure('background-check',true),finalType:'google-maps-place',retryAfterMs:3000}),8000)})]);}
           finally{clearTimeout(timer);}
         }else result=await task;
       }else result=await resolve(url);

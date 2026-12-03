@@ -33,7 +33,7 @@ export function inputKey(url) {
   return u.href;
 }
 
-export async function destination(raw, fetcher) {
+export async function destination(raw, fetcher, {deferIdentityRedirect=false}={}) {
   let url = parse(raw);
   if (!url) return {result: raw ? {status:'unknown',reason:'invalid-url'} : {status:'missing'}};
   const original = shortKind(url);
@@ -45,6 +45,7 @@ export async function destination(raw, fetcher) {
       // A Maps URL can itself redirect to a more specific canonical place URL.
       // Keep the original verified identity on failure; this is an optional
       // coordinate-resolution attempt, not a new prerequisite for locating.
+      if(deferIdentityRedirect)return {url};
       return resolveIdentityRedirect(url,fetcher,signal);
     }
     if (!shortKind(url)) return {result: original === 'share' ? {status:'non-map',reason:'external-share'} : original === 'maps' ? pending('unexpected-redirect') : {status:'non-map',reason:'external-link'}};
