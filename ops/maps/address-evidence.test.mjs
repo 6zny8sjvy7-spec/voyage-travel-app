@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex} from './thai-worker/address-evidence.mjs';
+import {destinationAddress,matchAddressIndex,localQueryTerms,matchLocalAddressIndex,lookupAddressIndex,civicShardPaths} from './thai-worker/address-evidence.mjs';
 const url=new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('Example Café 267 ถ. เจริญกรุง แขวงบ้านบาตร กรุงเทพมหานคร 10100'));
 const t=destinationAddress(url,'TH');
 const row={id:'open-test',country:'TH',postal:'10100',name:'Example Café',names:['Example Café'],address:'267 ถ. เจริญกรุง',source:'Overture Places',licenses:[['Meta','CDLA-Permissive-2.0']],lat:13.750123456,lon:100.520123456,level:'place',confidence:0.95};
@@ -43,4 +43,16 @@ test('local language spelling differences require same street, compound house nu
  const env={OPEN_PLACE_INDEX:{fetch:async()=>Response.json([native])}};
  const v=await lookupAddressIndex(env,target,'Example Kitchen',async({names})=>[names[0]==='Example Kitchen'?localName:localRoad]);
  assert.equal(v.place.matchEvidence,'local-name-civic-postal');
+});
+
+test('civic static shard lookup returns the same independent point without loading a whole postcode',async()=>{
+ const target=destinationAddress(new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent('503 Example Kitchen, 505 Sam Sen Rd, Bangkok 10300')),'TH');
+ const place={...row,name:'Example Kitchen',names:['Example Kitchen'],postal:'10300',address:'503-505 Samsen Road'};
+ const paths=civicShardPaths(target);
+ assert.ok(paths.includes('/TH/10300/n23.json'));assert.ok(paths.includes('/TH/10300/n25.json'));assert.ok(paths.includes('/TH/10300/mall.json'));
+ const calls=[];const env={OPEN_INDEX_LAYOUT:'civic-v1',OPEN_PLACE_INDEX:{fetch:async u=>{const p=new URL(u).pathname;calls.push(p);return p.endsWith('/n23.json')?Response.json([place]):new Response(null,{status:404})}}};
+ const result=await lookupAddressIndex(env,target,'Example Kitchen');
+ assert.equal(result.place.lat,place.lat);assert.deepEqual(calls,paths);
+ assert.deepEqual(civicShardPaths({...target,postal:'../x'}),[]);
+ assert.equal((await lookupAddressIndex({...env,OPEN_PLACE_INDEX:{fetch:async()=>new Response(null,{status:503})}},target,'Example Kitchen')).status,'provider-unavailable');
 });
