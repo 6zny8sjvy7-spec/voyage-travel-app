@@ -19,10 +19,12 @@ function civicMatch(text,address,aliases){
   const m=a.match(/^(\d+(?:[/-]\d+)*)[\s,]+(.+)$/u);
   if(!m)return false;
   const number=m[1],street=m[2];
-  // Same number, not merely matching a digit inside a longer number.
-  const safe=number.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');
-  const re=new RegExp('(?:^|[^0-9/\\-])'+safe+'(?=[^0-9/\\-]|$)','u');
-  if(!re.test(text))return false;
+  // Some Maps share titles split a compound civic number across the venue name,
+  // e.g. "503 <name>, 505 ...". Preserve both exact endpoints, not an approximate
+  // numeric range or a match against any interior number.
+  const hasNumber=n=>new RegExp('(?:^|[^0-9/\\\\-])'+n.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&')+'(?=[^0-9/\\\\-]|$)','u').test(text);
+  const pair=number.match(/^(\\d+)-(\\d+)$/);
+  if(!hasNumber(number)&&!(pair&&hasNumber(pair[1])&&hasNumber(pair[2])))return false;
   const road=s=>norm(String(s).replace(/(?:ถนน|ถ\.|ซอย|ตรอก|(?:\b(?:road|rd|street|alley|soi)\b))/giu,''));
   const key=road(street);
   if(key.length<4)return false;
