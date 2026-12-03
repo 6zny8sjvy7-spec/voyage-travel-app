@@ -1,0 +1,97 @@
+name: Coordinate-first immutable Worker upload preparation
+on:
+  push:
+    branches: ['qa/coordinate-first-release-20261203']
+    paths: ['.github/workflows/coordinate-first-worker-transport.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ffbcab4ccef4237adb5d23956118f18ba00a43cc
+          path: audited-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: coordinate-first-release-package
+          run-id: 47025805382
+          github-token: ${{ github.token }}
+          path: /tmp/verified-coordinate-package
+      - uses: actions/checkout@v4
+        with:
+          ref: ac52350071c3d6312086e55ff421b796d4eb8380
+          path: transport
+      - name: Verify exact audited package and prepare inactive upload transport
+        run: |
+          set -euo pipefail
+          node audited-source/ops/maps/thai-worker/build-standalone.mjs /tmp/expected-worker.mjs
+          cmp /tmp/expected-worker.mjs /tmp/verified-coordinate-package/worker.mjs
+          python3 - <<'PY'
+          import json,pathlib
+          root=pathlib.Path('/tmp/verified-coordinate-package')
+          m=json.loads((root/'open-index/manifest.json').read_text())
+          files=list((root/'open-index').glob('TH/*/*.json'))
+          assert len(files)==m['files']==3601
+          assert m['offline_street_aliases']==7122 and m['osm_poi_records']==2170 and m['venue_records']==160
+          assert sum(p.stat().st_size for p in files)==m['bytes']==130996715
+          c=json.loads((root/'wrangler.jsonc').read_text())
+          assert c['name']=='voyage-location-candidate' and c['keep_vars'] is True
+          assert c['d1_databases']==[{'binding':'LOCATIONS','database_name':'voyage-location','database_id':'99366358-c715-4ebb-bd0a-361367fc685b'}]
+          assert c['assets']['binding']=='OPEN_PLACE_INDEX' and c['assets']['directory']=='./open-index'
+          assert c['triggers']['crons']==['*/5 * * * *']
+          assert c['vars']['OPEN_INDEX_PREMISES']=='0' and c['vars']['OPEN_INDEX_ALIASES']=='1'
+          PY
+          dest="$PWD/transport/rc5-worker-deploy"
+          cd /tmp/verified-coordinate-package
+          find open-index -type f -print0 | sort -z | xargs -0 sha256sum > verified-package.sha256
+          sha256sum worker.mjs wrangler.jsonc >> verified-package.sha256
+          sha256sum -c verified-package.sha256 >/dev/null
+          tar -czf "$dest/coordinate-first-package.tar.gz" worker.mjs wrangler.jsonc open-index verified-package.sha256
+          cp wrangler.jsonc "$dest/wrangler.jsonc"
+          cd "$dest"
+          sha256sum coordinate-first-package.tar.gz > coordinate-first-package.tar.gz.sha256
+          test "$(wc -c < coordinate-first-package.tar.gz)" -lt 95000000
+          cat > verify.mjs <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {fileURLToPath} from 'node:url';
+          const cwd=fileURLToPath(new URL('.',import.meta.url));
+          const run=(cmd,args)=>execFileSync(cmd,args,{cwd,stdio:'inherit'});
+          run('sha256sum',['-c','coordinate-first-package.tar.gz.sha256']);
+          run('tar',['-xzf','coordinate-first-package.tar.gz','--no-same-owner']);
+          run('sha256sum',['-c','verified-package.sha256']);
+          run(process.execPath,['--check','worker.mjs']);
+          const c=JSON.parse(readFileSync(cwd+'wrangler.jsonc','utf8'));
+          assert.equal(c.name,'voyage-location-candidate');
+          assert.equal(c.keep_vars,true);
+          assert.deepEqual(c.triggers.crons,['*/5 * * * *']);
+          assert.deepEqual(c.d1_databases,[{binding:'LOCATIONS',database_name:'voyage-location',database_id:'99366358-c715-4ebb-bd0a-361367fc685b'}]);
+          assert.equal(c.assets.binding,'OPEN_PLACE_INDEX');
+          assert.equal(c.vars.OPEN_INDEX_PREMISES,'0');
+          const m=JSON.parse(readFileSync(cwd+'open-index/manifest.json','utf8'));
+          assert.equal(m.files,3601);assert.equal(m.offline_street_aliases,7122);
+          console.log('Verified exact audited Worker and public open-index files; no upload or activation performed by this script');
+          JS
+          cat > BUILD-REQUEST-20261201.md <<'TXT'
+          Inactive version transport ONLY. Source ffbcab4ccef4237adb5d23956118f18ba00a43cc, QA run 47025805382. Exact audited artifact: 143/143 regressions; 32/35 public maps; 0 observed coordinate/identity mismatches; 95% improvement goal not met. Browser run 47044572413 passed. Before using existing connected branch, verify Cloudflare build command is node verify.mjs and deploy command is wrangler versions upload, never wrangler deploy. Do not activate automatically. Preserve original D1, variables, cron, and trip data. No secrets in this transport. Do not merge this branch into main.
+          TXT
+          node verify.mjs >/tmp/verify.log
+          tail -n 4 /tmp/verify.log
+          cd ..
+          git config user.name 'VOYAGE release QA'
+          git config user.email 'voyage-release-qa@users.noreply.github.com'
+          git add -- rc5-worker-deploy/coordinate-first-package.tar.gz rc5-worker-deploy/coordinate-first-package.tar.gz.sha256 rc5-worker-deploy/wrangler.jsonc rc5-worker-deploy/verify.mjs rc5-worker-deploy/BUILD-REQUEST-20261201.md
+          git diff --cached --stat
+          git commit -m 'Prepare immutable verified coordinate-first Worker transport; inactive only'
+          git push origin HEAD:refs/heads/qa/coordinate-first-worker-transport-20261203
+          echo "INACTIVE_TRANSPORT_READY $(git rev-parse HEAD)"
+          echo 'No Cloudflare credentials used; no main ref changed; no production writes'
