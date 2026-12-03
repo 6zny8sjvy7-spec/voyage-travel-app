@@ -19,13 +19,18 @@ jobs:
           node-version: '24'
       - name: Integrated regressions
         run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
-      - name: Restore last verified open index package
-        uses: actions/download-artifact@v4
+      - name: Checkout immutable public index archive
+        uses: actions/checkout@v4
         with:
-          name: rc5-open-index-package
-          run-id: 47015013287
-          github-token: ${{ github.token }}
-          path: /tmp/rc5-package
+          ref: bdf1da1aeaa41b609a8497b9fc2c2bd20a89bc5a
+          path: public-asset-cache
+          persist-credentials: false
+      - name: Restore checksum-verified open index without provider requests
+        run: |
+          mkdir -p /tmp/rc5-package
+          cd public-asset-cache/rc5-public-open-assets
+          sha256sum -c SHA256SUMS
+          tar -xzf bangkok-base.tar.gz -C /tmp/rc5-package
       - name: Validate restored immutable asset counts and rebuild current Worker
         run: |
           python - <<'PY'
