@@ -1,0 +1,44 @@
+name: Retrieve prior verified independent public position evidence
+on:
+  push:
+    branches: ['qa/coordinate-first-release-20261203']
+    paths: ['.github/workflows/krua-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7be70c01019454adbf94a9bd7bca4bf1ca6488d3
+          persist-credentials: false
+      - name: Verify immutable asset and retrieve exact prior QA row
+        run: |
+          cd rc5-worker-deploy
+          sha256sum -c coordinate-first-package.tar.gz.sha256
+          tar -xzf coordinate-first-package.tar.gz
+          python3 - <<'PY'
+          import pathlib,json
+          rows={}
+          for f in pathlib.Path('open-index/TH/10300').glob('*.json'):
+              if not f.name.startswith('n'):continue
+              for x in json.loads(f.read_text()):
+                  if x.get('lat')==13.77413046 and x.get('lon')==100.50629961 and x.get('source')=='Overture Places':
+                      rows[x['id']]=x
+          assert len(rows)==1
+          print('VERIFIED_PRIOR_ROW',json.dumps(next(iter(rows.values())),ensure_ascii=False))
+          PY
+          curl -sS --max-time 10 -D /tmp/headers -o /dev/null 'https://maps.app.goo.gl/2BN5DQeRuoJMn7EM7'
+          python3 - <<'PY'
+          import re,urllib.parse
+          h=open('/tmp/headers').read()
+          u=next(x.split(':',1)[1].strip() for x in h.splitlines() if x.lower().startswith('location:'))
+          q=urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)
+          raw=q.get('ftid',[''])[0]
+          if not raw:raw=q.get('cid',[''])[0]
+          assert raw
+          identity='cid:'+str(int(raw.split(':')[-1],16)) if raw.startswith('0x') else 'cid:'+raw
+          print('VERIFIED_URL_IDENTITY',identity)
+          print('PUBLIC_DESTINATION_TITLE',q.get('q',q.get('query',[])))
+          PY
