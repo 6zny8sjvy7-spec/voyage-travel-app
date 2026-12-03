@@ -20,7 +20,7 @@ const config={
  name:'voyage-location-candidate',main:'worker.mjs',compatibility_date:'2026-03-01',
  workers_dev:true,keep_vars:true,preview_urls:false,
  triggers:{crons:['*/5 * * * *']},
- vars:{NEARBY_OSM:'1',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_INDEX_OSM_POIS:'1',
+ vars:{NEARBY_OSM:'1',PUBLIC_REFERENCE:'1',BOOKMARK_URL_POINTS:'1',OPEN_INDEX_LAYOUT:'civic-v1',OPEN_INDEX_VENUES:'1',OPEN_INDEX_OSM_POIS:'1',OPEN_INDEX_ALIASES:manifest.offline_alias_files>0?'1':'0',
   // Building-address precision is separate from verified store/mall precision.
   // Keep disabled in release packaging until the broader precision is accepted.
   OPEN_INDEX_PREMISES:'0'},
