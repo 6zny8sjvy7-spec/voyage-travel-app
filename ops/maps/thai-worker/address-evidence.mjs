@@ -128,12 +128,32 @@ async function readAddressRows(env,target){
   }));
   return [...new Map(chunks.flat().map(row=>[row.id+':'+row.postal+':'+row.address,row])).values()];
 }
+// When the shared destination already uses Thai but the independent record
+// uses English, translate the public record's street, not the private card.
+async function reverseStreetMatch(target,name,rows,translate){
+  const terms=localQueryTerms(target);
+  if(!terms||!/^(?:ซอย|ถนน|ถ\.)/u.test(terms.street)||typeof translate!=='function')return null;
+  const submitted=norm(name);
+  const matches=rows.filter(r=>r&&r.country===target.country&&r.postal===target.postal&&r.level==='place'&&!r.closed&&validPoint(r)&&isSavablePlace(r)&&
+    nameSet(r).some(n=>norm(n).length>=5&&(norm(n)===submitted||literalIn(terms.name,n)))&&civicParts(target.title,r.address));
+  const distinct=[...new Map(matches.map(x=>[x.id,x])).values()];
+  if(distinct.length!==1)return {status:distinct.length?'identity-conflict':'no-address-match'};
+  const row=distinct[0],parts=civicParts(target.title,row.address);
+  if(!parts||!/^[a-z][a-z0-9 .'-]{2,70}\s+(?:rd\.?|road|street|alley|soi)$/i.test(parts.street))return null;
+  const [translated]=await translate({names:[parts.street.replace(/\brd\.?$/i,'Road')]});
+  const expected=thaiRoads(terms.street),actual=thaiRoads(translated);
+  if(expected.length!==1||actual.length!==1||expected[0]!==actual[0])return null;
+  const {names,postal,closed,country,confidence,...place}=row;
+  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,matchEvidence:'reverse-street-civic-postal',positionPrecision:'獨立開放資料店名、反向翻譯街道、門牌與郵遞區號吻合（非 Google 原始座標）'}};
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
     const rows=await readAddressRows(env,target);
     const direct=matchAddressIndex(target,name,rows);
     if(direct?.status!=='no-address-match'||typeof translate!=='function')return direct;
+    const reverse=await reverseStreetMatch(target,name,rows,translate);
+    if(reverse?.status==='verified-independent-address'||reverse?.status==='identity-conflict')return reverse;
     const terms=localQueryTerms(target);
     if(!terms)return direct;
     const [[localName],[localRoad]]=await Promise.all([translate({names:[terms.name]}),translate({names:[terms.street]})]);
