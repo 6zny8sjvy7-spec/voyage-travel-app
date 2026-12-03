@@ -1,0 +1,59 @@
+name: VOYAGE current hero isolated and public release QA
+on:
+  push:
+    branches: [release/20261203-hero-current1, main]
+    paths: ['.github/workflows/qa-hero-current-release.yml', 'index.html']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Exact isolated release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/hero-shell.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/hero-shell.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/hero-shell.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/maps/itinerary-single-map-browser.mjs
+          node ops/maps/itinerary-readable-browser.mjs
+          node ops/maps/region-note-links-browser.mjs
+          node ops/maps/current-hero-browser.mjs
+  public:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact public release files (no user data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root='https://6zny8sjvy7-spec.github.io/voyage-travel-app/'
+          ok=0
+          for i in $(seq 1 50); do
+            if curl -fsSL "${root}?verify=${GITHUB_SHA}" -o /tmp/hero-root.html && cmp -s index.html /tmp/hero-root.html; then ok=1; break; fi
+            sleep 5
+          done
+          test "$ok" = 1
+          curl -fsSL "$root" -o /tmp/hero-plain.html
+          cmp index.html /tmp/hero-plain.html
+          for path in voyage-sw.js v2-review-20261112/voyage-home-world-v1.js v2-review-20261112/voyage-thai-hero-current.js v2-review-20261112/assets/voyage-thai-clean-v5.webp v2-review-20261112/assets/voyage-thai-airplane-v5.webp; do
+            curl -fsSL "${root}${path}?verify=${GITHUB_SHA}" -o /tmp/public-hero-asset
+            cmp "$path" /tmp/public-hero-asset
+          done
+          echo 'PUBLIC_HERO_PASS exact root, service worker, current renderer and original images'

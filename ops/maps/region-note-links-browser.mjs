@@ -18,7 +18,17 @@ for(const [engine,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block',geolocation:{latitude:trip.lat,longitude:trip.lon}});
  await ctx.grantPermissions(['geolocation'],{origin});
  let workerCalls=0;
- await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.pathname.endsWith('/v1/locate')||u.pathname.endsWith('/qa/locate')){workerCalls++;return r.abort()}return u.origin===origin?r.continue():r.abort()});
+ await ctx.route('**/*',async r=>{
+  const u=new URL(r.request().url());
+  if(u.pathname.endsWith('/v1/locate')||u.pathname.endsWith('/qa/locate')){workerCalls++;return r.abort()}
+  if(u.origin!==origin)return r.abort();
+  if(u.pathname.endsWith('/leaflet.js')){
+   const response=await r.fetch();
+   const instrumentation=`\n;window.__qaLegacyMapLifecycle=[]; L.Map.addInitHook(function(){if(this.getContainer().id!=='v3LeafletMap')return;const record={zoomAnimation:this.options.zoomAnimation,markerZoomAnimation:this.options.markerZoomAnimation,unloaded:false,animatingAtUnload:false};window.__qaLegacyMapLifecycle.push(record);this.on('unload',()=>{record.unloaded=true;record.animatingAtUnload=Boolean(this._animatingZoom)});});\n`;
+   return r.fulfill({response,body:(await response.text())+instrumentation});
+  }
+  return r.continue();
+ });
  await ctx.addInitScript(t=>{Object.defineProperty(navigator,'onLine',{get:()=>false});window.VOYAGE_QA_MARKERS=true;if(!sessionStorage.getItem('qa-seeded')){localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id);sessionStorage.setItem('qa-seeded','1')}},trip);
  const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.stack||e.message));
  await page.goto(app,{waitUntil:'domcontentloaded',timeout:45000});
@@ -76,7 +86,20 @@ for(const [engine,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
  await page.evaluate(()=>window.VoyageUI.showPage('foods'));
  await page.locator('#v1Content .voyage-collection-map [data-pin~="qa-near"]').waitFor({state:'attached',timeout:20000});
  assert.equal(await page.evaluate(()=>JSON.stringify(window.VoyageUI.current())),baseline);
+ // Rapidly replace map panels and then allow previously queued zoom callbacks to finish.
+ for(let i=0;i<4;i++){
+  await page.evaluate(()=>window.VoyageUI.showPage('ideas'));
+  await page.locator('#v1Content .voyage-collection-map [data-pin~="qa-near-idea"]').waitFor({state:'attached',timeout:20000});
+  await page.evaluate(()=>window.VoyageUI.showPage('foods'));
+  await page.locator('#v1Content .voyage-collection-map [data-pin~="qa-near"]').waitFor({state:'attached',timeout:20000});
+ }
+ await page.waitForTimeout(350);
+ const legacy=await page.evaluate(()=>window.__qaLegacyMapLifecycle);
+ assert.ok(Array.isArray(legacy)&&legacy.length>0,'actual legacy renderer initialized');
+ assert.ok(legacy.every(m=>m.zoomAnimation===false&&m.markerZoomAnimation===false&&m.unloaded&&!m.animatingAtUnload),JSON.stringify(legacy));
+ assert.equal(await page.evaluate(()=>JSON.stringify(window.VoyageUI.current())),baseline);
  assert.equal(errors.length,0,errors.join('\n'));
+ console.log('LEAFLET_LIFECYCLE_PASS '+engine+' legacy map removed without pending zoom; rapid page replacement preserved coordinates and trip');
  console.log('COORDINATE_BROWSER_PASS '+engine+' local direct pins, exact coordinates, same-point grouping, GPS 1/3/5km, link, notes, reload, unchanged trip, zero production requests');
  }finally{await browser.close()}
 }

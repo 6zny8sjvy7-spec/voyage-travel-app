@@ -7,6 +7,7 @@ style.id='vw-country-home-style';
 style.textContent=[
 '#v2Home .vw-scene{position:relative;width:100%;height:clamp(420px,50vw,600px);overflow:hidden;isolation:isolate;border:2px solid #2b3a61;border-radius:24px;margin:0 0 13px;background:#b7ddff;color:#27334f}',
 '#v2Home .vw-art{position:absolute;inset:0;width:100%;height:100%;display:block}',
+'#v2Home .vw-scene[data-country="TH"]:not(.v4-th-hero){visibility:hidden}',
 '#v2Home .vw-copy{position:absolute;z-index:5;left:5%;top:8%;width:58%;color:#233556;text-shadow:0 1px 1px #fff8}',
 '#v2Home .vw-copy h2{font-size:clamp(22px,3.7vw,46px);font-weight:900;margin:0 0 11px;line-height:1.1}',
 '#v2Home .vw-copy p{font-size:clamp(12px,1.6vw,21px);font-weight:750;line-height:1.5;margin:0 0 10px}',
@@ -132,7 +133,7 @@ function refresh(){
  if(!enabled){old?.remove();card.classList.remove('vw-home-actions');scene=null;currentKey='';return;}
  if(!scene||!scene.isConnected||scene.dataset.country!==code){
   old?.remove();scene=document.createElement('section');scene.className='vw-scene';scene.dataset.country=code;
-  scene.innerHTML=(code==='TH'?thailand():japan())+'<div class="vw-precip"></div><div class="vw-copy"><h2></h2><p class="vw-detail"></p><p class="vw-dates"></p><div class="vw-counter"></div><div class="vw-warning" hidden></div></div>';
+  scene.innerHTML=(code==='TH'?'':japan())+'<div class="vw-precip"></div><div class="vw-copy"><h2></h2><p class="vw-detail"></p><p class="vw-dates"></p><div class="vw-counter"></div><div class="vw-warning" hidden></div></div>';
   home.insertBefore(scene,card);currentKey='';
  }
  const key=JSON.stringify([t.id,t.city,t.name,t.startDate,t.days?.length,code]);
@@ -149,6 +150,7 @@ function refresh(){
  }
  card.classList.add('vw-home-actions');
  const current=state(t);scene.dataset.condition=current.kind;scene.dataset.night=String(current.night);
+ if(code==='TH')window.VoyageThailandHeroV5?.refresh?.();
 }
 function prettyIcon(){
  const t=U.current?.(),box=document.getElementById('v3WeatherArt');if(!t||!box)return;
