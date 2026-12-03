@@ -67,3 +67,30 @@ test('local RSA signing and claims format, using only generated throwaway key',a
  const [h,p,s]=token.split('.');assert.equal(JSON.parse(Buffer.from(h,'base64url')).alg,'RS256');const payload=JSON.parse(Buffer.from(p,'base64url'));assert.equal(payload.uid,uid);assert.deepEqual(payload.claims,claims);
  assert.ok(await crypto.subtle.verify('RSASSA-PKCS1-v1_5',pair.publicKey,Buffer.from(s,'base64url'),new TextEncoder().encode(h+'.'+p)));
 });
+
+test('home readiness retries network and service failures, then uses only approved public config',async()=>{
+ const {waitForChatReadiness}=await import('./home-readiness.mjs');
+ const projectId='voyage-chat-3de0a',config={projectId,authDomain:projectId+'.firebaseapp.com',apiKey:'synthetic',appId:'synthetic'};
+ let calls=0;const waits=[];
+ const actual=await waitForChatReadiness({projectId,url:'https://example.invalid',fetcher:async(url,options)=>{
+  assert.equal(options.cache,'no-store');assert.equal(options.headers,undefined);
+  calls++;if(calls===1)throw Error('network');if(calls===2)return new Response(null,{status:503});
+  return Response.json({issuanceEnabled:true,firebase:config});
+ },wait:async ms=>{waits.push(ms)}});
+ assert.deepEqual(actual,config);assert.equal(calls,3);assert.deepEqual(waits,[1000,3000]);
+});
+test('offline startup makes no request until online; disabled issuer and mismatched project remain closed',async()=>{
+ const {waitForChatReadiness}=await import('./home-readiness.mjs');let online=false,calls=0;
+ const projectId='voyage-chat-3de0a';
+ const base={projectId,url:'https://example.invalid',isOnline:()=>online,wait:async ms=>{assert.equal(ms,60000);assert.equal(calls,0);online=true}};
+ assert.equal(await waitForChatReadiness({...base,fetcher:async()=>{calls++;assert.equal(online,true);return Response.json({issuanceEnabled:false})}}),null);
+ assert.equal(calls,1);
+ for(const response of [new Response(null,{status:403}),Response.json({issuanceEnabled:true,firebase:{projectId:'wrong'}})]){
+  assert.equal(await waitForChatReadiness({...base,fetcher:async()=>response,wait:async()=>{throw Error('must not retry closed gate')}}),null);
+ }
+});
+test('readiness retry is capped at one request per minute after repeated transient errors',async()=>{
+ const {waitForChatReadiness}=await import('./home-readiness.mjs');const waits=[];let calls=0;
+ const result=await waitForChatReadiness({projectId:'voyage-chat-3de0a',url:'https://example.invalid',fetcher:async()=>++calls<=7?new Response(null,{status:429}):Response.json({issuanceEnabled:false}),wait:async ms=>waits.push(ms)});
+ assert.equal(result,null);assert.deepEqual(waits,[1000,3000,10000,30000,60000,60000,60000]);
+});

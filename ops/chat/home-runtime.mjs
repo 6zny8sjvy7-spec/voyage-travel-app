@@ -1,6 +1,7 @@
 import { mountHomeChat } from "./home-chat-integration.mjs";
 import { mountIsolatedRoom, decodeReader } from "./browser-room.mjs";
 import { createChatSession } from "./session-controller.mjs";
+import { waitForChatReadiness, readinessWait } from "./home-readiness.mjs";
 
 const sdkBase = "https://www.gstatic.com/firebasejs/11.10.0/";
 const projectId = "voyage-chat-3de0a";
@@ -43,11 +44,8 @@ function watchUnread({sdk,db,room,uid,onBadge,stops}) {
 }
 
 export async function startHomeChat({win=window,doc=document,fetcher=fetch,loadSdk=sdkModules}={}) {
- const readiness=await fetcher(issuer,{cache:"no-store",signal:AbortSignal.timeout(6000)});
- if(!readiness.ok)return null;
- const settings=await readiness.json(), config=settings.firebase;
- if(settings.issuanceEnabled!==true||config?.projectId!==projectId||
-    config?.authDomain!==projectId+".firebaseapp.com"||typeof config?.apiKey!=="string"||typeof config?.appId!=="string")return null;
+ const config=await waitForChatReadiness({fetcher,url:issuer,projectId,isOnline:()=>win.navigator.onLine!==false,wait:ms=>readinessWait(win,ms)});
+ if(!config)return null;
  const getRoom=()=>{
   const trip=win.VoyageUI?.current?.(),identity=win.VoyageFriendsIdentity;
   const memberId=identity?.userId?.();
