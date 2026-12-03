@@ -482,7 +482,7 @@ function explicitSharePoint(url) {
     ['匯權區','Huai Khwang','ห้วยขวาง'],
     ['拉差貼威區','Ratchathewi','ราชเทวี'],
     ['拍那空區','Phra Nakhon','พระนคร'],
-    ['曼谷蓮區','Bangkok Yai','บางกอกใหญ่'],
+    ['曼谷艾區','Bangkok Yai','บางกอกใหญ่'],
     ['曼谷諾伊區','Bangkok Noi','บางกอกน้อย'],
     ['吞武里區','Thon Buri','ธนบุรี','Thonburi'],
     ['乍都節區','Chatuchak','จตุจักร'],
@@ -510,6 +510,7 @@ function explicitSharePoint(url) {
         const known=thaiRegion(district);
         if(known)return known;
         if(/^(?:Khet\s+|เขต\s*)/iu.test(district)||/\s+District$/iu.test(district))return district;
+        return '';
       }
       for(const part of parts.slice(1).reverse()){
         const clean=part.replace(/\s+\d{5}(?:\s*(?:Thailand|泰國))?\s*$/iu,'').trim();
@@ -693,13 +694,13 @@ function explicitSharePoint(url) {
       if (isBright) {
         const bounds=points.reduce((box,p)=>box.extend([p.lon,p.lat]),new window.maplibregl.LngLatBounds());
         map.fitBounds(bounds,{padding:42,maxZoom:15,duration:0});
-      } else map.fitBounds(points.map(p=>[p.lat,p.lon]),{padding:[42,42],maxZoom:15});
+      } else map.fitBounds(points.map(p=>[p.lat,p.lon]),{padding:[42,42],maxZoom:15,animate:false});
     };
     const focus = (p,minZoom=14) => {
       if (!map) return;
       fitOnLoad=false;
       if (isBright) map.jumpTo({center:[p.lon,p.lat],zoom:Math.max(map.getZoom(),minZoom)});
-      else map.setView([p.lat,p.lon],Math.max(map.getZoom(),minZoom));
+      else map.setView([p.lat,p.lon],Math.max(map.getZoom(),minZoom),{animate:false});
     };
     const distanceText=dist=>dist==null?'':dist.toFixed(2)+' 公里';
     const updateSelection=()=>{
@@ -812,7 +813,7 @@ function explicitSharePoint(url) {
           metadata.replaceChildren();
           const region=displayRegion(item,value.place,country(trip));
           const originalRegion=[...row.querySelectorAll('.voyage-original-address')].find(n=>n.textContent.startsWith('區域：'));
-          if(originalRegion&&region)originalRegion.textContent='區域：'+region;
+          if(originalRegion){originalRegion.hidden=!region;if(region)originalRegion.textContent='區域：'+region;}
           renderNote(row.querySelector('.voyage-food-notes p,.ideas-note p'),item.notes);
           const address=!knownMetadata(item.address)&&knownMetadata(value.place?.address);
           if(region&&!originalRegion)metadata.append(make('span','區域：'+region));
@@ -926,8 +927,8 @@ function explicitSharePoint(url) {
         const nowDetailed=m.getZoom()>=17;
         if(nowDetailed===detailed)return;
         detailed=nowDetailed;
-        lastDraw='';
-        redraw();
+        // Do not remove/recreate markers inside the renderer's zoom event.
+        queueMicrotask(()=>{if(map!==m||!node.isConnected)return;lastDraw='';redraw();});
       });
       lastDraw='';
       redraw();
@@ -941,7 +942,7 @@ function explicitSharePoint(url) {
       isBright=false;
       mapError=navigator.onLine?'備用底圖 · OpenStreetMap':'底圖離線 · 顯示已保存收藏';
       canvas.dataset.basemap=navigator.onLine?'fallback':'offline';
-      const m=window.L.map(canvas,{scrollWheelZoom:false}).setView([tripPoint[1],tripPoint[0]],tripPoint[0]===0?2:12);
+      const m=window.L.map(canvas,{scrollWheelZoom:false,zoomAnimation:false,markerZoomAnimation:false}).setView([tripPoint[1],tripPoint[0]],tripPoint[0]===0?2:12);
       if(navigator.onLine)window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(m);
       adopt(m);
     }
