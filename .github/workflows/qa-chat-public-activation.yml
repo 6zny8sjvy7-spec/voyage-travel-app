@@ -54,8 +54,8 @@ jobs:
                   time.sleep(5)
               assert status==200 and body==expected,'public root mismatch'
               assert req(root)[1]==expected
-              assert b'20261203-chat1' in expected and b'startHomeChat' in expected
-              for file in ['voyage-sw.js','v2-review-20261112/voyage-thai-hero-current.js','v2-review-20261112/assets/voyage-thai-clean-v5.webp','v2-review-20261112/assets/voyage-thai-airplane-v5.webp']:
+              assert b'20261203-railmap1' in expected and b'startHomeChat' in expected
+              for file in ['voyage-sw.js','v2-review-20261112/voyage-thai-hero-current.js','v2-review-20261112/assets/voyage-thai-clean-v5.webp','v2-review-20261112/assets/voyage-thai-airplane-v5.webp','v2-review-20261112/voyage-rail-map-v1.js','v2-review-20261112/voyage-bts-network-v1.js']:
                   assert req(root+file)[1]==pathlib.Path(file).read_bytes(),file
               pending=['home-runtime.mjs']; seen=set()
               while pending:
@@ -66,6 +66,6 @@ jobs:
                   local=pathlib.Path('ops/chat',name).read_bytes()
                   status,body,h=req(root+'ops/chat/'+name+'?release='+os.environ['GITHUB_SHA'])
                   assert status==200 and body==local and ('javascript' in h.get('Content-Type','') or 'ecmascript' in h.get('Content-Type','')),name
-                  pending+=re.findall(r'from\s+["\']\./([a-z0-9-]+\.mjs)["\']',local.decode())
+                  pending+=re.findall(r'from\s+["\']\./([a-z0-9-]+\.mjs)(?:\?[^"\']*)?["\']',local.decode())
               print('PUBLIC_CHAT_PASS exact public app, hero, assets, service worker, '+str(len(seen))+' chat modules, valid MIME; no user data touched')
           PY

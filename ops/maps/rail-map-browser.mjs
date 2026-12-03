@@ -24,7 +24,7 @@ for(const [name,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   await box.getByRole('button',{name:'重置',exact:true}).click();assert.equal(await box.locator('svg').getAttribute('viewBox'),v);
   await box.getByRole('button',{name:'全螢幕',exact:true}).click();assert.match(await box.getAttribute('class'),/vrm-full/);await box.getByRole('button',{name:'關閉全螢幕',exact:true}).click();
   async function pick(code,action){await box.locator('[data-station="'+code+'"]').focus();await page.keyboard.press('Enter');await box.getByRole('button',{name:action,exact:true}).click()}
-  await pick('CEN','設為出發站');await pick('E4','設為抵達站');
+  await box.locator('[data-station="CEN"] circle').first().tap();await box.getByRole('button',{name:'設為出發站',exact:true}).click();await pick('E4','設為抵達站');
   assert.match(await page.locator('#transitFrom').inputValue(),/^CEN ·/);assert.match(await page.locator('#transitTo').inputValue(),/^E4 ·/);
   await page.locator('[data-th-integrated]').click();const result=page.locator('#v2RouteResults');await result.getByText('搭乘 4 站 · 不需換線',{exact:true}).waitFor();assert.match(await result.innerText(),/Kheha/);
   await box.locator('[data-line="blue"]').click();await pick('BL27','設為抵達站');await page.locator('[data-th-integrated]').click();await result.getByText(/轉乘 1 次/).waitFor();assert.match(await result.innerText(),/方向：往/);

@@ -17,8 +17,10 @@ export function mountHomeChat({doc=document,getRoom,openRoom,onError=()=>{}}){
   if(disposed||opening||controller)return;
   const room=getRoom();if(!identity(room)||room.authorized!==true)return;
   const gen=generation;opening=true;let closed=false;
+  const tab=doc.body.dataset.tab,position={left:win.scrollX,top:win.scrollY};
+  const restore=()=>{if(!disposed&&gen===generation&&tab===doc.body.dataset.tab&&same(room,getRoom()))win.scrollTo({...position,behavior:"instant"})};
   try{
-   const next=await openRoom(room,()=>{closed=true;if(gen===generation)controller=null});
+   const next=await openRoom(room,()=>{closed=true;if(gen===generation)controller=null;restore();win.requestAnimationFrame(restore)});
    if(disposed||closed||gen!==generation||!same(room,getRoom()))await next?.close?.();
    else controller=next;
   }catch(e){if(!disposed&&gen===generation)onError("聊天室暫時無法連線；原旅行資料不受影響");}

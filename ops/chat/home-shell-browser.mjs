@@ -56,10 +56,14 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await page.locator('[data-tablink='+tab+']').click();await button.waitFor({state:'visible'});
    await page.evaluate(()=>qaHome.home.setBadge('synthetic-room-b','qa-user','2'));
    assert.match(await button.getAttribute('aria-label'),/2$/);
+   // Let the existing tab scroll animation finish before recording the user's position.
+   await page.evaluate(()=>{document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,Math.min(90,document.documentElement.scrollHeight-innerHeight));});
+   await page.waitForTimeout(100);
    const before=await page.evaluate(()=>{const f=document.getElementById('transitFrom');if(document.body.dataset.tab==='transport')f.value='Unsubmitted route';return {tab:document.body.dataset.tab,value:f.value,y:scrollY}});
    await button.click();await page.locator('.vc-panel').waitFor();
    await page.getByRole('button',{name:'‹ 返回',exact:true}).click();await page.locator('.vc-panel').waitFor({state:'detached'});
-   assert.deepEqual(await page.evaluate(()=>({tab:document.body.dataset.tab,value:document.getElementById('transitFrom').value,y:scrollY})),before);
+   await page.waitForFunction(p=>document.body.dataset.tab===p.tab&&Math.abs(scrollY-p.y)<2&&document.getElementById('transitFrom').value===p.value,before);
+   assert.deepEqual(await page.evaluate(()=>({tab:document.body.dataset.tab,value:document.getElementById('transitFrom').value})),{tab:before.tab,value:before.value});
   }
   await page.evaluate(()=>qaHome.change({id:'synthetic-room-b',memberId:'qa-user',authorized:false}));await button.waitFor({state:'hidden'});
   await page.evaluate(()=>qaHome.home.dispose());
