@@ -97,7 +97,7 @@ function candidate(row,target,name,aliases){
 // A shopping centre explicitly identified as part of the named complex
 // is valid at complex precision, not at the individual tenant's precision.
 function nestedRetailVenue(row,target){
-  if(row?.level!=='mall'||Number(row.confidence)<0.7||row.closed||!validPoint(row)||!isSavablePlace(row)||row.country!==target.country||row.postal!==target.postal)return null;
+  if(row?.level!=='mall'||!Number.isFinite(row.confidence)||row.confidence<0.7||row.closed||!validPoint(row)||!isSavablePlace(row)||row.country!==target.country||row.postal!==target.postal)return null;
   if(nameSet(row).some(n=>/\b(?:construction|closed|demolished|proposed)\b|กำลังก่อสร้าง/iu.test(n)))return null;
   const names=explicitVenueNames(target).map(norm);
   const parent=nameSet(row).map(n=>n.match(/\s+(?:at|inside|within)\s+(.+)$/iu)?.[1]).find(n=>n&&names.includes(norm(n)));
@@ -266,7 +266,14 @@ export function matchOfflineStreetAliases(target,name,rows,aliases){
   if(!target||!Array.isArray(rows)||!aliases||typeof aliases!=='object')return {status:'no-address-match'};
   const terms=localQueryTerms(target);if(!terms)return {status:'no-address-match'};
   const requested=road(terms.street);
-  const forms=k=>new Set([k,...(Array.isArray(aliases[k])?aliases[k].filter(x=>typeof x==='string'):[])]);
+  const forms=k=>{
+    const result=new Set([k,...(Array.isArray(aliases[k])?aliases[k].filter(x=>typeof x==='string'):[])]);
+    const numbered=k.match(/^(.+?)(\d+)$/u);
+    if(numbered&&numbered[1].length>=4&&Array.isArray(aliases[numbered[1]])){
+      for(const root of aliases[numbered[1]])if(typeof root==='string'&&!/\d$/u.test(root))result.add(root+numbered[2]);
+    }
+    return result;
+  };
   const wanted=forms(requested),submitted=norm(name);
   const found=rows.filter(r=>{
     if(!r||r.level!=='place'||r.closed||r.country!==target.country||r.postal!==target.postal||!validPoint(r)||!isSavablePlace(r))return false;
