@@ -12,10 +12,16 @@ def key(s):
     return ''.join(c for c in unicodedata.normalize('NFKC',ROAD_TYPE.sub('',str(s))).lower() if unicodedata.category(c)[0] in 'LMN')
 @functools.lru_cache(maxsize=200000)
 def latin(s):
-    return key(romanize(s,engine='royin'))
+    # Keep numeric alley suffixes literal; RTGS can reject malformed tokens.
+    # One unromanizable public name must not discard all valid aliases.
+    try:
+        parts=re.split(r'(\d+(?:[/-]\d+)*)',s)
+        return key(''.join(x if not TH.search(x) else romanize(x.strip(),engine='royin') for x in parts if x))
+    except (IndexError,KeyError,ValueError,TypeError):
+        return ''
 def main(root):
     root=pathlib.Path(root)
-    count=aliases_count=0
+    count=aliases_count=skipped=0
     for d in sorted((root/'TH').iterdir()):
         if not d.is_dir() or not re.fullmatch(r'\d{5}',d.name):continue
         groups=collections.defaultdict(set)
@@ -26,6 +32,7 @@ def main(root):
                 m=STREET.match(a.strip())
                 if not m:continue
                 native=key(m[1]); translit=latin(m[1])
+                if not translit:skipped+=1;continue
                 if len(native)>=4 and len(translit)>=4 and not TH.search(translit) and re.findall(r'\d+',native)==re.findall(r'\d+',translit):
                     groups[translit].add(native)
         aliases={}
@@ -41,6 +48,6 @@ def main(root):
     m.update(files=len(files),bytes=sum(p.stat().st_size for p in files),max_file_bytes=max(p.stat().st_size for p in files),offline_alias_files=count,offline_street_aliases=aliases_count,offline_alias_method='PyThaiNLP royin RTGS; unambiguous public street names; no external translation')
     manifest.write_text(json.dumps(m,ensure_ascii=False),encoding='utf8')
     assert count>0 and m['files']+2<=20000
-    print('OFFLINE_ALIASES_READY',json.dumps({'files':count,'aliases':aliases_count,'index_files':m['files']}))
+    print('OFFLINE_ALIASES_READY',json.dumps({'files':count,'aliases':aliases_count,'index_files':m['files'],'unromanizable_source_tokens':skipped}))
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root');main(p.parse_args().root)
