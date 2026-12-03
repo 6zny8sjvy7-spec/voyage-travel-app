@@ -156,18 +156,28 @@ export function explicitVenueNames(target){
   // substrings of an arbitrary business name.
   return [...new Set(names.filter(n=>norm(n).length>=5&&norm(n).length<=100))].slice(0,3);
 }
+// A mall with a matching exact civic address can be accepted without
+// knowing the tenant's name. A neighboring mall or a street center cannot.
 export function matchVenueLayer(target,rows){
-  const names=explicitVenueNames(target).map(norm);
-  if(!names.length||!Array.isArray(rows))return {status:'no-address-match'};
-  const matches=rows.filter(r=>r&&r.country===target.country&&r.level==='mall'&&r.source==='OpenStreetMap'&&r.venueEvidence==='osm-retail-area'&&!r.closed&&validPoint(r)&&isSavablePlace(r)&&
-    nameSet(r).some(n=>names.includes(norm(n)))&&r.postal===target.postal);
+  if(!target||!Array.isArray(rows))return {status:'no-address-match'};
+  const names=explicitVenueNames(target).map(norm),civic=explicitCivic(target);
+  const eligible=rows.filter(r=>r&&r.country===target.country&&r.level==='mall'&&r.source==='OpenStreetMap'&&r.venueEvidence==='osm-retail-area'&&!r.closed&&validPoint(r)&&isSavablePlace(r)&&r.postal===target.postal);
+  const byName=eligible.filter(r=>nameSet(r).some(n=>names.includes(norm(n)))&&(!civic||!r.address||!/^\d/u.test(r.address)||civicParts(target.title,r.address)));
+  const byAddress=civic?eligible.filter(r=>{
+    const m=clean(r.address).match(/^(\d+(?:[/-]\d+)*)\s+(.+)$/u);
+    return m&&m[1]===civic.number&&road(m[2])===road(civic.street);
+  }):[];
+  // Explicit mall name wins only if its own address does not contradict the
+  // named destination. Never substitute an address match for a different
+  // explicitly named mall.
+  const matches=names.length?byName:byAddress;
   const distinct=new Map(matches.map(r=>[r.id,r]));
   if(distinct.size!==1)return {status:distinct.size?'identity-conflict':'no-address-match'};
   const {names:aliases,postal,country,closed,confidence,...place}=[...distinct.values()][0];
-  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,venueName:place.name,matchEvidence:'explicit-named-open-retail-area',positionPrecision:'原網址明示商場＋郵遞區號的獨立開放商場位置（非店家精確座標）'}};
+  return {status:'verified-independent-address',place:{...place,destinationIdentity:target.identity,venueName:place.name,matchEvidence:names.length?'explicit-named-open-retail-area':'exact-address-open-retail-area',positionPrecision:names.length?'原網址明示商場＋郵遞區號的獨立開放商場位置（非店家精確座標）':'原網址完整門牌街道＋郵遞區號吻合的獨立商場位置（非店家精確座標）'}};
 }
 async function lookupVenueLayer(env,target){
-  if(env.OPEN_INDEX_VENUES!=='1'||!target||!explicitVenueNames(target).length)return null;
+  if(env.OPEN_INDEX_VENUES!=='1'||!target||(!explicitVenueNames(target).length&&!explicitCivic(target)))return null;
   const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal/TH/'+target.postal+'/venues.json',{redirect:'manual',signal:AbortSignal.timeout(5000)});
   if(r.status===404)return null;
   if(!r.ok||Number(r.headers.get('content-length'))>2000000)throw Error('venue index unavailable');
