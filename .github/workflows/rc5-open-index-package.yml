@@ -1,0 +1,46 @@
+name: RC5 regional open index package and deployment dry run
+on:
+  push:
+    branches: ['qa/rc5-identity-reference-20261202']
+    paths: ['.github/workflows/rc5-open-index-package.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Integrated regressions
+        run: node --test ops/maps/*.test.mjs ops/notifications/*.test.mjs ops/chat/room-integration.test.mjs
+      - name: Download independently licensed regional open data
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps pyarrow shapely
+          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/places.parquet
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          curl --fail --location --max-time 120 --retry 1 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
+          osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/th.osm.pbf -o /tmp/bkk.osm.pbf
+          osmium tags-filter /tmp/bkk.osm.pbf w/building r/building w/shop=mall r/shop=mall w/landuse=retail r/landuse=retail -o /tmp/retail.osm.pbf
+          osmium export /tmp/retail.osm.pbf --attributes=type,id --geometry-types=polygon -f geojsonseq -o /tmp/retail.geojsonseq
+      - name: Build actual static index and existing Worker package
+        run: |
+          python ops/maps/thai-worker/build-open-index.py --places /tmp/places.parquet --osm /tmp/retail.geojsonseq --out /tmp/rc5-package/open-index
+          node ops/maps/thai-worker/package-index-worker.mjs /tmp/rc5-package
+      - name: Wrangler package dry run without Cloudflare credentials
+        working-directory: /tmp/rc5-package
+        run: |
+          npx --yes wrangler@4 deploy --dry-run --config wrangler.jsonc --outdir /tmp/rc5-wrangler-dry
+          test -s /tmp/rc5-package/open-index/manifest.json
+          echo 'EXISTING_WORKER_PACKAGE_DRY_RUN_PASS; productionWrites=0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc5-open-index-package
+          path: /tmp/rc5-package/
+          retention-days: 1
+          if-no-files-found: error
