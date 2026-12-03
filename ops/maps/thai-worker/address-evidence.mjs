@@ -92,14 +92,32 @@ export function matchAddressIndex(target,name,rows,aliases=[]){
   const {names,postal,closed,country,confidence,...place}=row;
   return {status:'verified-independent-address',place};
 }
+// Small immutable index shards. Compound addresses share the first numeric
+// group; named malls have their own shard. The public query is never a filename.
+export function civicShardPaths(target){
+  if(!target||target.country!=='TH'||!/^\d{5}$/.test(target.postal))return [];
+  const numbers=[...String(target.title).matchAll(/(?:^|[^\d])(\d{1,7})(?=[^\d]|$)/g)]
+    .map(m=>m[1]).filter(n=>n!==target.postal).map(n=>Number(n)%32);
+  const keys=[...new Set(numbers)].slice(0,6);
+  return [...keys.map(n=>'/TH/'+target.postal+'/n'+String(n).padStart(2,'0')+'.json'),'/TH/'+target.postal+'/mall.json'];
+}
+async function readAddressRows(env,target){
+  const paths=env.OPEN_INDEX_LAYOUT==='civic-v1'?civicShardPaths(target):['/TH/'+target.postal+'.json'];
+  const chunks=await Promise.all(paths.map(async path=>{
+    const r=await env.OPEN_PLACE_INDEX.fetch('https://open-place-index.voyage.internal'+path,{redirect:'manual',signal:AbortSignal.timeout(5000)});
+    if(r.status===404&&env.OPEN_INDEX_LAYOUT==='civic-v1')return [];
+    if(!r.ok)throw Error('open index unavailable');
+    if(Number(r.headers.get('content-length'))>16000000)throw Error('open index size');
+    const rows=await r.json();
+    if(!Array.isArray(rows)||rows.length>50000)throw Error('open index format');
+    return rows;
+  }));
+  return [...new Map(chunks.flat().map(row=>[row.id+':'+row.postal+':'+row.address,row])).values()];
+}
 export async function lookupAddressIndex(env,target,name,translate){
   if(!target||!env.OPEN_PLACE_INDEX)return null;
   try{
-    const url='https://open-place-index.voyage.internal/TH/'+target.postal+'.json';
-    const r=await env.OPEN_PLACE_INDEX.fetch(url,{redirect:'manual',signal:AbortSignal.timeout(5000)});
-    if(!r.ok)return {status:'provider-unavailable'};
-    const rows=await r.json();
-    if(!Array.isArray(rows)||rows.length>50000)return {status:'provider-unavailable'};
+    const rows=await readAddressRows(env,target);
     const direct=matchAddressIndex(target,name,rows);
     if(direct?.status!=='no-address-match'||typeof translate!=='function')return direct;
     const terms=localQueryTerms(target);
