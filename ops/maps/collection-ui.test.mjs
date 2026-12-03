@@ -18,6 +18,7 @@ const button=(label)=>E('button',{text:label});
 const mapSource=read('../../v2-review-20261112/voyage-collection-map.js');
 const exact='https://www.google.com/maps/search/?api=1&query=13.750123456%2C100.520123456';
 const old='https://maps.app.goo.gl/qaWrong';
+const resolvedShort='https://maps.app.goo.gl/qaExplicitRedirect';
 const point={status:'located',place:{lat:13.750123456,lon:100.520123456}};
 const tick=()=>new Promise(r=>setImmediate(r));
 function harness(store=new Map()){
@@ -28,7 +29,7 @@ function harness(store=new Map()){
  vm.createContext(ctx);
  const cutoff=mapSource.indexOf('  function makePanel(');assert.ok(cutoff>0);
  vm.runInContext(mapSource.slice(0,cutoff)+'\n globalThis.qa={schedule,geo,renderLocationBadge,statusLabel,resumePending,scannedTrips,recoverTripPins,loadRecovery,groupLocatedRows,knownMetadata};\n})();',ctx);
- return {qa:ctx.qa,pending,store,window:ctx.window,setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
+ return {qa:ctx.qa,pending,store,window:ctx.window,offline:()=>{ctx.navigator.onLine=false;},setCurrent:t=>{current=t;},advance:ms=>{currentTime+=ms;}};
 }
 test('actual frontend queue and badge: editing clears prior warning, late old reply cannot replace new point, share links remain neutral',async()=>{
  const {qa,pending,setCurrent}=harness(),trip={id:'qa',countryCode:'TH'},item={id:'food-1',name:'Synthetic',url:old,notes:'one\ntwo'};
@@ -38,9 +39,9 @@ test('actual frontend queue and badge: editing clears prior warning, late old re
  const badge=()=>row.querySelector('.voyage-location-badge'),reason=()=>row.querySelector('.voyage-location-reason');
  qa.schedule(trip,item);await tick();assert.equal(pending.length,1);pending[0].respond({status:'unknown',reason:'verification'});await tick();redraw();
  assert.equal(badge().textContent,'待重新定位 ⓘ');assert.equal(reason().hidden,true);badge().onclick({stopPropagation(){}});assert.equal(reason().hidden,false);
- item.url=exact;qa.schedule(trip,item);redraw();assert.equal(badge().textContent,'定位中…');assert.equal(reason().hidden,true);assert.equal(reason().textContent,'');
+ item.url=resolvedShort;qa.schedule(trip,item);redraw();assert.equal(badge().textContent,'定位中…');assert.equal(reason().hidden,true);assert.equal(reason().textContent,'');
  await tick();pending[1].respond(point);await tick();redraw();assert.equal(badge().textContent,'已定位');assert.equal(reason().hidden,true);assert.equal(qa.geo(trip,item).place.lat,point.place.lat);
- item.url=old;qa.schedule(trip,item);await tick();assert.equal(pending.length,3);item.url=exact;qa.schedule(trip,item);pending[2].respond({status:'unknown',reason:'verification'});await tick();redraw();assert.equal(badge().textContent,'已定位');
+ item.url=old;qa.schedule(trip,item);await tick();assert.equal(pending.length,3);item.url=resolvedShort;qa.schedule(trip,item);pending[2].respond({status:'unknown',reason:'verification'});await tick();redraw();assert.equal(badge().textContent,'已定位');
  item.url='https://www.instagram.com/p/synthetic/';qa.schedule(trip,item);redraw();assert.equal(badge().textContent,'分享連結 · 未釘選');assert.equal(badge().dataset.tone,'neutral');assert.equal(pending.length,3);assert.equal(reason().hidden,true);
  assert.equal(item.id,'food-1');assert.equal(item.notes,'one\ntwo');
 });
@@ -66,9 +67,9 @@ test('an edit runs immediately even while both initial location slots are busy',
  for(const item of trip.foodWishlist)qa.schedule(trip,item);
  qa.scannedTrips.add(trip);
  await tick();assert.equal(pending.length,2);
- trip.foodWishlist[2].url=exact;
+ trip.foodWishlist[2].url=resolvedShort;
  qa.schedule(trip,trip.foodWishlist[2]);
- await tick();assert.equal(pending[2].url,exact);
+ await tick();assert.equal(pending[2].url,resolvedShort);
  pending[2].respond(point);
  await tick();
  assert.equal(qa.geo(trip,trip.foodWishlist[2]).status,'located');
@@ -102,20 +103,20 @@ test('expired authentication can recover without changing the saved collection U
  setCurrent(trip);qa.schedule(trip,item);await tick();pending[0].respond({status:'pending',reason:'authentication-required',retryable:false,final:true});await tick();advance(30000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(point);await tick();assert.equal(qa.geo(trip,item).status,'located');assert.equal(item.url,old);
 });
 
-test('actual frontend: original pin renders immediately, background Thai match updates display only, cached raw point survives reload and cannot leak to another name',async()=>{
+test('actual frontend: original pin renders immediately and never moves after a background Thai match, reload or name edit',async()=>{
  const store=new Map(),h=harness(store),{qa,pending,setCurrent,advance}=h;
- const item={id:'match1',name:'Fixture Restaurant',url:exact,notes:'original note'},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);
+ const item={id:'match1',name:'Fixture Restaurant',url:resolvedShort,notes:'original note'},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);
  const initial={status:'located',final:true,enrichmentPending:true,enrichmentUntil:45001,place:{id:'url-point',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'submitted-url'}};
  const match={...initial,enrichmentPending:false,matchedFor:'fixture restaurant',matchedPlace:{id:'node/123',lat:13.75015,lon:100.52017,source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],positionPrecision:'內建地圖同名位置'}};
  qa.schedule(trip,item);await tick();pending[0].respond(initial);await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
- advance(3000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(match);await tick();assert.equal(qa.geo(trip,item).place.lat,match.matchedPlace.lat);
- assert.equal(JSON.parse([...store.values()][0]).place.lat,initial.place.lat);assert.equal(item.notes,'original note');assert.equal(item.url,exact);
- const cold=harness(store);cold.setCurrent(trip);cold.qa.schedule(trip,item);await tick();assert.equal(cold.qa.geo(trip,item).place.lat,match.matchedPlace.lat);assert.equal(cold.pending.length,0);
+ advance(3000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(match);await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
+ assert.equal(JSON.parse([...store.values()][0]).place.lat,initial.place.lat);assert.equal(qa.geo(trip,item).place.lon,initial.place.lon);assert.equal(qa.geo(trip,item).matchedPlace.lat,match.matchedPlace.lat);assert.equal(item.notes,'original note');assert.equal(item.url,resolvedShort);
+ const cold=harness(store);cold.setCurrent(trip);cold.qa.schedule(trip,item);await tick();assert.equal(cold.qa.geo(trip,item).place.lat,initial.place.lat);assert.equal(cold.pending.length,0);
  item.name='Another Restaurant';cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lat,initial.place.lat);
  advance(50000);qa.resumePending();await tick();assert.equal(pending.length,2);
 });
 test('actual frontend: match refresh failure cannot erase or replace saved original coordinate',async()=>{
- const {qa,pending,setCurrent,advance}=harness(),item={id:'match2',name:'Fixture',url:exact},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);
+ const {qa,pending,setCurrent,advance}=harness(),item={id:'match2',name:'Fixture',url:resolvedShort},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);
  const initial={status:'located',enrichmentPending:true,enrichmentUntil:45001,place:{id:'url-point',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'submitted-url'}};
  qa.schedule(trip,item);await tick();pending[0].respond(initial);await tick();advance(3000);qa.resumePending();await tick();pending[1].respond({status:'pending',reason:'provider-unavailable'});await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
  advance(3000);qa.resumePending();await tick();pending[2].respond({...initial,place:{...initial.place,lat:0}});await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
@@ -159,4 +160,15 @@ test('verified public reference accepts exact matching identity, preserves earli
  assert.equal(qa.geo(trip,item).place.lat,point.place.lat);
  assert.equal(qa.geo(trip,item).place.lon,point.place.lon);
  assert.equal(item.url,url);
+});
+
+test('explicit submitted destination renders immediately on device with zero network requests, including offline reload and name edit',()=>{
+ const h=harness(),item={id:'local',name:'Original',url:exact,notes:'keep'},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};h.setCurrent(trip);h.offline();
+ h.qa.schedule(trip,item);assert.equal(h.qa.geo(trip,item).status,'located');assert.equal(h.qa.geo(trip,item).place.lat,13.750123456);assert.equal(h.qa.geo(trip,item).place.lon,100.520123456);assert.equal(h.pending.length,0);
+ const cold=harness(h.store);cold.setCurrent(trip);cold.offline();item.name='Changed';cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lon,100.520123456);assert.equal(cold.pending.length,0);assert.equal(item.notes,'keep');assert.equal(item.url,exact);
+});
+test('local explicit URL parser agrees with backend; never pin camera center, directions, lists or ambiguous coordinates',async()=>{
+ const {parse,explicitSharePoint}=await import('./map-url.mjs');
+ const cases=[exact,'https://www.google.com/maps/place/Example/@13.5,100.1,12z/data=!4m5!3m4!1s0x1:0x499602d2!8m2!3d13.750123456!4d100.520123456','https://www.google.com/maps/place/Example/@13.5,100.1,12z','https://www.google.com/maps/dir/?origin=13,100&query=13,100','https://maps.google.com/?cid=1234567890&q=13,100','https://www.google.com/maps/place/Example/data=!3d13!4d100!1s0x1:0x499602d2','https://www.google.com/maps/place/Example/data=!3d13!4d100!3d14!4d101','https://www.google.com/maps?q=99,100','https://www.google.com.evil.test/maps?q=13,100'];
+ for(const url of cases){const h=harness(),item={id:'x',name:'Fixture',url},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};h.setCurrent(trip);h.offline();h.qa.schedule(trip,item);const expected=explicitSharePoint(parse(url));const actual=h.qa.geo(trip,item);assert.equal(actual.status==='located',Boolean(expected),url);if(expected){assert.equal(actual.place.lat,expected.lat);assert.equal(actual.place.lon,expected.lon);}}
 });
