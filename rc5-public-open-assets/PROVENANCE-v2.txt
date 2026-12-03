@@ -1,0 +1,1 @@
+Public Overture Places and OpenStreetMap data only. Complete source: Actions run 47018815700, verified OSM named-business and retail layers. No travel data or credentials.
