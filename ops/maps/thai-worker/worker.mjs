@@ -190,8 +190,9 @@ async function locate(url,env,name='',country='TH'){
   if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
     const indexed=await lookupAddressIndex(env,destinationAddress(resolved.url,country),name,thaiTranslator(env,regions[country].language));
     if(indexed?.place&&withinRegion(indexed.place,country))result=indexed;
+    else if(indexed?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
   }
-  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable'].includes(result.fallbackStatus);
+  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
@@ -238,7 +239,7 @@ export default {
         if(ctx?.waitUntil){
           ctx.waitUntil(task.catch(()=>{}));
           let timer;
-          try{result=await Promise.race([task,new Promise(done=>{timer=setTimeout(()=>done({...failure('background-check',true),finalType:'google-maps-place',retryAfterMs:15000}),8000)})]);}
+          try{result=await Promise.race([task,new Promise(done=>{timer=setTimeout(()=>done({...failure('background-check',true),finalType:'google-maps-place',retryAfterMs:3000}),8000)})]);}
           finally{clearTimeout(timer);}
         }else result=await task;
       }else result=await resolve(url);
