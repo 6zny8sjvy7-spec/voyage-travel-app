@@ -102,15 +102,15 @@ test('expired authentication can recover without changing the saved collection U
  setCurrent(trip);qa.schedule(trip,item);await tick();pending[0].respond({status:'pending',reason:'authentication-required',retryable:false,final:true});await tick();advance(30000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(point);await tick();assert.equal(qa.geo(trip,item).status,'located');assert.equal(item.url,old);
 });
 
-test('actual frontend: original pin renders immediately, background Thai match updates display only, cached raw point survives reload and cannot leak to another name',async()=>{
+test('actual frontend: original pin renders immediately and never moves after a background Thai match, reload or name edit',async()=>{
  const store=new Map(),h=harness(store),{qa,pending,setCurrent,advance}=h;
  const item={id:'match1',name:'Fixture Restaurant',url:exact,notes:'original note'},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};setCurrent(trip);
  const initial={status:'located',final:true,enrichmentPending:true,enrichmentUntil:45001,place:{id:'url-point',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'submitted-url'}};
  const match={...initial,enrichmentPending:false,matchedFor:'fixture restaurant',matchedPlace:{id:'node/123',lat:13.75015,lon:100.52017,source:'OpenStreetMap',licenses:[['OpenStreetMap contributors','ODbL-1.0']],positionPrecision:'內建地圖同名位置'}};
  qa.schedule(trip,item);await tick();pending[0].respond(initial);await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
- advance(3000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(match);await tick();assert.equal(qa.geo(trip,item).place.lat,match.matchedPlace.lat);
- assert.equal(JSON.parse([...store.values()][0]).place.lat,initial.place.lat);assert.equal(item.notes,'original note');assert.equal(item.url,exact);
- const cold=harness(store);cold.setCurrent(trip);cold.qa.schedule(trip,item);await tick();assert.equal(cold.qa.geo(trip,item).place.lat,match.matchedPlace.lat);assert.equal(cold.pending.length,0);
+ advance(3000);qa.resumePending();await tick();assert.equal(pending.length,2);pending[1].respond(match);await tick();assert.equal(qa.geo(trip,item).place.lat,initial.place.lat);
+ assert.equal(JSON.parse([...store.values()][0]).place.lat,initial.place.lat);assert.equal(qa.geo(trip,item).place.lon,initial.place.lon);assert.equal(qa.geo(trip,item).matchedPlace.lat,match.matchedPlace.lat);assert.equal(item.notes,'original note');assert.equal(item.url,exact);
+ const cold=harness(store);cold.setCurrent(trip);cold.qa.schedule(trip,item);await tick();assert.equal(cold.qa.geo(trip,item).place.lat,initial.place.lat);assert.equal(cold.pending.length,0);
  item.name='Another Restaurant';cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lat,initial.place.lat);
  advance(50000);qa.resumePending();await tick();assert.equal(pending.length,2);
 });
