@@ -36,10 +36,10 @@ jobs:
               aid=a['id']
               st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b')
               if st==200 and d.get('result',{}).get('name')=='voyage-location':
-                  for suffix in ['/browser-run/sessions','/workers/subdomain','/workers/scripts/voyage-location/settings']:
+                  for suffix in ['/browser-rendering/devtools/session','/workers/subdomain','/workers/scripts/voyage-location-candidate/settings','/workers/scripts/voyage-location-candidate/script-settings']:
                       st,obj=get('/accounts/'+aid+suffix)
                       print('CF_READ_ONLY',suffix,st)
                       if st==200 and suffix.endswith('/settings'):
-                          print('CF_BROWSER_BINDING_PRESENT',any(b.get('type')=='browser' for b in obj.get('result',{}).get('bindings',[])))
+                          print('CF_BROWSER_BINDING_PRESENT',any(b.get('type')=='browser' and b.get('name')=='BROWSER' for b in obj.get('result',{}).get('bindings',[])))
                   break
           PY
