@@ -33,8 +33,12 @@ for(const [name,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   const send=async(type,pts)=>{
    if(client){await client.send('Input.dispatchTouchEvent',{type,touchPoints:pts});return}
    await rail.evaluate((el,{type,pts})=>{
-    const touches=pts.map(p=>new Touch({identifier:p.id,target:el,clientX:p.x,clientY:p.y,screenX:p.x,screenY:p.y}));
-    const evt=new TouchEvent(type.toLowerCase(),{touches,targetTouches:touches,changedTouches:touches,bubbles:true,cancelable:true});
+    // Playwright WebKit does not expose a constructible Touch on this runner.
+    // Exercise the handler with explicit touch-shaped event data; real device
+    // gesture delivery remains a separate acceptance item.
+    const touches=pts.map(p=>({identifier:p.id,target:el,clientX:p.x,clientY:p.y,screenX:p.x,screenY:p.y}));
+    const evt=new Event(type.toLowerCase(),{bubbles:true,cancelable:true});
+    for(const prop of ['touches','targetTouches','changedTouches'])Object.defineProperty(evt,prop,{value:touches});
     el.dispatchEvent(evt);if(!evt.defaultPrevented)throw Error('map gesture not canceled');
    },{type,pts});
   };
@@ -44,7 +48,7 @@ for(const [name,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   const beforePan=await readView();await send('touchStart',[{x,y,id:1}]);await send('touchMove',[{x:x+30,y:y+24,id:1}]);await send('touchEnd',[]);assert.notEqual(await readView(),beforePan,'one finger pans map');
   assert.ok(Math.abs(await page.evaluate(()=>scrollY)-originalScroll)<=1,'touch map should not scroll app');await client?.detach();
   await box.getByRole('button',{name:'重置',exact:true}).click();
-  console.log('TOUCH_PASS '+name+' pinch out/in, pan, unchanged document scroll; '+(client?'native CDP touches':'dispatched WebKit TouchEvents'));
+  console.log('TOUCH_PASS '+name+' pinch out/in, pan, unchanged document scroll; '+(client?'native CDP touches':'synthetic WebKit touch-shaped events'));
 
   await box.getByRole('button',{name:'全螢幕',exact:true}).click();assert.match(await box.getAttribute('class'),/vrm-full/);await box.getByRole('button',{name:'關閉全螢幕',exact:true}).click();
   async function pick(code,action){await box.locator('[data-station="'+code+'"]').focus();await page.keyboard.press('Enter');await box.getByRole('button',{name:action,exact:true}).click()}
