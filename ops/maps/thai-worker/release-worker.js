@@ -524,7 +524,7 @@ const __rc5_module_6=(()=>{
 const {inputKey,parse}=__rc5_module_0;
 
 const batch=4;
-const resolverRevision="20261204-browser-bookmark3";
+const resolverRevision="20261204-browser-bookmark4";
 const backoff=[60000,300000,1800000,21600000,86400000];
 const due = `(result IS NULL OR (json_extract(result,'$.status') IN ('pending','unknown') AND json_extract(result,'$.final')=0))`;
 const keyFor=async url=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -553,12 +553,16 @@ function jobURL(raw){
 const countryOf=id=>/^(KR|JP|TW):/.exec(id)?.[1]||'TH';
 async function enqueue(db,url,now=Date.now(),name='',address='',recheck=false,country='TH'){
   const original=await keyFor(url);
-  const key=name||address?await keyFor(JSON.stringify([url,name.trim(),address.trim()])):original;
-  const id=country==='TH'?key:country+':'+key;
+  const short=/^https:\/\/(?:maps\.app\.goo\.gl\/|goo\.gl\/maps\/)/.test(url);
+  const key=!short&&(name||address)?await keyFor(JSON.stringify([url,name.trim(),address.trim()])):original;
+  let id=country==='TH'?key:country+':'+key;
   // Reuse a verified position for the identical URL, irrespective of name edits.
   // Never treat a previous miss as a permanent answer for a new edit context.
   const saved=await db.prepare(`SELECT id FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located' AND CASE WHEN ?='TH' THEN instr(id,':')=0 ELSE substr(id,1,3)=?||':' END LIMIT 1`).bind(url,country,country).first();
   if(saved)return saved.id;
+  // Short-link resolution is independent of display name/address. Reuse one
+  // existing legacy job without deleting any historical records.
+  if(short){const prior=await db.prepare("SELECT id FROM location_queue WHERE url=? AND CASE WHEN ?='TH' THEN instr(id,':')=0 ELSE substr(id,1,3)=?||':' END ORDER BY id LIMIT 1").bind(url,country,country).first();if(prior)id=prior.id;}
   await db.prepare(`INSERT INTO location_queue (id,url,next_at,name) VALUES (?,?,?,?)
     ON CONFLICT(id) DO NOTHING`).bind(id,url,now,name).run();
   await db.prepare(`UPDATE location_queue SET result=NULL,attempts=0,next_at=?,expires_at=0,lease_until=0
@@ -573,7 +577,7 @@ async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
     RETURNING url,name,attempts,lease_until`).bind(now+90000,id,now,now).first();
   if(!job){
     const row=await db.prepare('SELECT result,next_at FROM location_queue WHERE id=?').bind(id).first();
-    if(row?.result){let value=JSON.parse(row.result);if(value.enrichmentPending&&Number(value.enrichmentUntil)<=now)value={...value,enrichmentPending:false};return value.final===false?{...value,retryAfterMs:Math.max(15000,(row.next_at||now)-now)}:value;}
+    if(row?.result){let value=JSON.parse(row.result);if(value.enrichmentPending&&Number(value.enrichmentUntil)<=now)value={...value,enrichmentPending:false};return value.final===false?{...value,retryAfterMs:Math.max(1000,(row.next_at||now)-now)}:value;}
     return {status:'pending',reason:'background-check',final:false,finalType:'google-maps-place',retryAfterMs:3000};
   }
   let result;
@@ -585,7 +589,8 @@ async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
   }
   const bounded=['no-redirect','share-destination-unconfirmed'].includes(result.reason);
   const retry=(!bounded||job.attempts<3)&&['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate'].includes(result.reason));
-  const wait=retry?(result.retryable===true?backoff[Math.min(job.attempts-1,backoff.length-1)]:86400000):0;
+  const slotWait=['browser-rate-limit','browser-quota-or-wait','browser-local-daily-cap','browser-daily-cap'].includes(result.reason);
+  const wait=retry?(slotWait?Math.max(1000,Math.min(86400000,Number(result.retryAfterMs)||20000)):result.retryable===true?backoff[Math.min(job.attempts-1,backoff.length-1)]:86400000):0;
   const value={...result,final:!retry,retryable:retry,resolverRevision,...(retry?{retryAfterMs:wait,finalType:'google-maps-place'}:{})};
   // Keep successful results and failure evidence; retry only transient failures,
   // at most daily after initial backoff. A new resolver revision reopens misses.
@@ -596,14 +601,12 @@ async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
 }
 
 async function runQueue(db,locate,now=Date.now(),afterLocated){
-  // Reopen terminal misses once per resolver revision, never successful positions.
-  // Limit work per tick and leave original URL/name intact.
-  await db.prepare(`UPDATE location_queue SET result=NULL,attempts=0,next_at=?,expires_at=0,lease_until=0
-    WHERE id IN (SELECT id FROM location_queue WHERE json_extract(result,'$.status') IN ('pending','unknown')
-    AND COALESCE(json_extract(result,'$.resolverRevision'),'')<>? AND lease_until<=? LIMIT ?)`).bind(now,resolverRevision,now,batch).run();
+  // A new revision reopens old misses when an active collection submits them.
+  // Do not burn the free browser budget by scanning every historical failure.
+  // Current-revision retries remain supported while the app is closed.
   const {results}=await db.prepare(`SELECT id FROM location_queue WHERE ${due}
-    AND next_at<=? AND lease_until<=? ORDER BY next_at LIMIT ?`).bind(now,now,batch).all();
-  await Promise.all(results.map(job=>resolveQueued(db,job.id,locate,now,afterLocated)));
+    AND next_at<=? AND lease_until<=? AND (result IS NULL OR json_extract(result,'$.resolverRevision')=?) ORDER BY next_at LIMIT ?`).bind(now,now,resolverRevision,batch).all();
+  for(const job of results)await resolveQueued(db,job.id,locate,now,afterLocated);
 }
 
 return {jobURL,enqueue,resolveQueued,runQueue};
@@ -1086,9 +1089,10 @@ async function lookupAddressIndex(env,target,name,translate){
 return {destinationAddress,localQueryTerms,matchLocalAddressIndex,matchNestedRetailVenue,matchAddressIndex,civicShardPaths,explicitVenueNames,matchVenueLayer,matchPremiseLayer,matchOfflineStreetAliases,lookupAddressIndex};
 })();
 const __rc5_module_9=(()=>{
-// Isolated quota ledger: does not run migrations or touch production data.
+// Shared local reservation ledger; does not modify trip or collection records.
 // Conservative reservation, not an account-wide provider billing measurement.
 const DAY=86400000, CAP=600000, RESERVE=20000, GAP=20000;
+const nextUtcDay=now=>DAY*(Math.floor(now/DAY)+1)-now;
 const quotaSchema='CREATE TABLE IF NOT EXISTS browser_qa_budget (day INTEGER PRIMARY KEY, reserved INTEGER NOT NULL, last_start INTEGER NOT NULL)';
 function warningBand(ms){return [95,85,70,50].find(p=>ms>=CAP*p/100)||0}
 async function reserveBrowser(db,{now=Date.now(),freeConfirmed=false,accountUsageMs=null,localOnly=false,activeSessions=0,allowedAcquisitions=0}={}){
@@ -1106,15 +1110,31 @@ async function reserveBrowser(db,{now=Date.now(),freeConfirmed=false,accountUsag
  ON CONFLICT(day) DO UPDATE SET reserved=max(reserved,?)+?,last_start=?
  WHERE last_start<=? AND max(reserved,?)+?<=?
  RETURNING reserved`).bind(day,accountUsageMs,RESERVE,now,accountUsageMs,RESERVE,CAP,accountUsageMs,RESERVE,now,now-GAP,accountUsageMs,RESERVE,CAP).first();
- return row?{allowed:true,reservedMs:row.reserved,warning:warningBand(row.reserved)}:{allowed:false,reason:'quota-or-acquisition-wait'};
+ if(row)return {allowed:true,reservedMs:row.reserved,warning:warningBand(row.reserved),day,reservedAt:now};
+ const current=await db.prepare('SELECT reserved,last_start FROM browser_qa_budget WHERE day=?').bind(day).first();
+ const atCap=Math.max(current?.reserved||0,accountUsageMs)+RESERVE>CAP;
+ return {allowed:false,reason:atCap?'daily-reservation-cap':'acquisition-wait',retryAfterMs:atCap?nextUtcDay(now):Math.max(1000,(current?.last_start||now)+GAP-now)};
+
 }
 
-return {quotaSchema,warningBand,reserveBrowser};
+ // Only refund after a verified close, against the exact reservation receipt.
+ // Measured wall time plus 1s is a conservative local estimate, not billed usage.
+ // A CAS on last_start prevents duplicate refunds after another launch.
+async function settleBrowser(db,slot,elapsedMs){
+   if(!slot?.allowed||!Number.isSafeInteger(slot.day)||!Number.isSafeInteger(slot.reservedAt)||!Number.isFinite(elapsedMs)||elapsedMs<0)return false;
+   const actual=Math.max(1000,Math.ceil(elapsedMs)+1000);
+   const delta=actual-RESERVE;
+   if(delta===0)return true;
+   const result=await db.prepare('UPDATE browser_qa_budget SET reserved=max(0,reserved+?) WHERE day=? AND last_start=? AND reserved=?').bind(delta,slot.day,slot.reservedAt,slot.reservedMs).run();
+   return !!result.meta.changes;
+ }
+
+return {nextUtcDay,quotaSchema,warningBand,reserveBrowser,settleBrowser};
 })();
 const __rc5_module_10=(()=>{
 const {parse,isMaps,singlePlace,placeIdentifier,identityKey,explicitSharePoint,shortKind,inputKey}=__rc5_module_0;
 const {lockDestination,publishLockedPosition}=__rc5_module_1;
-const {reserveBrowser,quotaSchema}=__rc5_module_9;
+const {reserveBrowser,quotaSchema,settleBrowser,nextUtcDay}=__rc5_module_9;
 const pending=(reason,retryable=false)=>({status:'pending',reason,retryable,final:!retryable,finalType:'google-maps-place'});
 const denied=new Set(['verification','rate-limited','provider-unavailable','network']);
 const identity=u=>identityKey(placeIdentifier(u));
@@ -1146,13 +1166,13 @@ async function inspectPage({page},target){
  }
  page.on('framenavigated',frame=>{if(frame===page.mainFrame())record(frame.url());});
  let response;
- try{response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:5000});}catch(e){if(rejected)return {unsafe:true};throw e;}
+ try{response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:11000});}catch(e){if(rejected)return {unsafe:true};return {navigationError:/timeout/i.test(String(e?.message||''))?'timeout':'navigation'};}
  if(rejected)return {unsafe:true};
  if([403,429].includes(response?.status()))return {blocked:true,http:response.status()};
  const chain=response?.request()?.redirectChain()||[];
  for(const request of chain)if(!allowed(request.url()))return {unsafe:true};
  if(!navigations.length){for(const request of chain)record(request.url());record(response?.url());}
- while(Date.now()-started<6500){
+ while(Date.now()-started<14000){
    const value=await page.evaluate(()=>{
      const p=decodeURIComponent(location.pathname);
      const body=document.body?.innerText||'';
@@ -1163,7 +1183,7 @@ async function inspectPage({page},target){
      return null;
    });
    if(rejected)return {unsafe:true};
-   if(value)return {...value,navigations:[...navigations]};
+   if(value){if(value.url)record(value.url);return {...value,navigations:[...navigations]};}
    await new Promise(r=>setTimeout(r,100));
  }
  return {missing:true};
@@ -1172,6 +1192,7 @@ function isolatedBrowserPoint(original,observed,name='',preview=true){
  const source=parse(original),dest=parse(observed?.url);
  if(observed?.blocked||[403,429].includes(observed?.http))return pending('verification');
  if(observed?.unsafe)return pending('unsafe-redirect');
+ if(observed?.navigationError)return {...pending(observed.navigationError==='timeout'?'browser-navigation-timeout':'browser-navigation-error',true),browserStage:'navigation'};
  if(!source||!dest||!isMaps(dest)||!singlePlace(dest)||!identity(dest)||!explicitSharePoint(dest))return pending('browser-destination-unverified');
  if(shortKind(source)==='maps'){
    const trace=Array.isArray(observed.navigations)?observed.navigations.map(parse):[];
@@ -1187,40 +1208,58 @@ async function locateWithBrowser(resolved,env,name=''){
  if(!browserEligible(resolved,env))return null;
  const b=env.BROWSER;
  let limits;
- try{limits=await b.limits();}catch{return pending('browser-provider-unavailable',true)}
- if(!Array.isArray(limits?.activeSessions)||!Number.isInteger(limits?.allowedBrowserAcquisitions))return pending('browser-limit-unverified');
- if(limits.allowedBrowserAcquisitions<1||limits.activeSessions.length>=Math.min(3,limits.maxConcurrentSessions||3))return pending('browser-rate-limit',true);
+ const diagnostic=(reason,stage,retryable=true,extra={})=>({...pending(reason,retryable),browserStage:stage,...extra});
+ try{limits=await b.limits();}catch{return diagnostic('browser-provider-unavailable','limits')}
+ if(!Array.isArray(limits?.activeSessions)||!Number.isInteger(limits?.allowedBrowserAcquisitions))return diagnostic('browser-limit-unverified','limits',true,{retryAfterMs:60000});
+ if(limits.allowedBrowserAcquisitions<1||limits.activeSessions.length>=Math.min(3,limits.maxConcurrentSessions||3))return diagnostic('browser-rate-limit','limits',true,{retryAfterMs:Math.max(1000,Math.min(60000,Number(limits.timeUntilNextAllowedBrowserAcquisition)||20000))});
  const preview=env.ISOLATED_PREVIEW==='1';
  // The user confirmed Workers Free. Provider cap remains authoritative; local reservations are not account billing.
  const usage=preview?Number(env.BROWSER_QA_ACCOUNT_USAGE_MS):null;
  if(preview&&(env.BROWSER_QA_ACCOUNT_USAGE_MS==null||env.BROWSER_QA_ACCOUNT_USAGE_MS===''||!Number.isFinite(usage)||usage<0))return pending('browser-usage-unverified');
+ let slot;
  try{
    await env.LOCATIONS.prepare(quotaSchema).bind().run();
-   const slot=await reserveBrowser(env.LOCATIONS,{freeConfirmed:true,accountUsageMs:usage,localOnly:!preview,activeSessions:limits.activeSessions.length,allowedAcquisitions:limits.allowedBrowserAcquisitions});
-   if(!slot.allowed)return pending('browser-quota-or-wait',true);
+   slot=await reserveBrowser(env.LOCATIONS,{freeConfirmed:true,accountUsageMs:usage,localOnly:!preview,activeSessions:limits.activeSessions.length,allowedAcquisitions:limits.allowedBrowserAcquisitions});
+   if(!slot.allowed)return diagnostic(slot.reason==='daily-reservation-cap'?'browser-local-daily-cap':'browser-quota-or-wait','quota',true,{retryAfterMs:slot.retryAfterMs||20000});
    if(!preview&&slot.warning)console.info('voyage-browser-reservation-band',slot.warning);
- }catch{return pending('browser-quota-unavailable')}
- const start=Date.now();let id=null,closed=false,result=null;
+ }catch{return diagnostic('browser-quota-unavailable','quota',true,{retryAfterMs:60000})}
+ const start=Date.now();let id=null,closed=false,result=null,stage='acquire';
  try{
    const session=await b.acquire({keepAlive:10000,recording:false});
    id=session?.sessionId;
    if(!id)throw Error('missing session');
+   stage='script';
    const code='async (ctx) => ('+inspectPage.toString()+')(ctx,'+JSON.stringify(resolved.url.href)+')';
-   const response=await b.script(code,{sessionId:id,library:'puppeteer',timeout:7000});
-   if(response.status===429)result=pending('browser-rate-limit',true);
-   else if(response.status===403)result=pending('browser-provider-denied');
-   else if(!response.ok)result=pending('browser-provider-unavailable',true);
+   const response=await b.script(code,{sessionId:id,library:'puppeteer',timeout:17000});
+   if(!response.ok){
+     const status=response.status, message=(await response.text().catch(()=>'' )).slice(0,2000);
+     const retryHeader=response.headers?.get('retry-after');
+     const retryAfterMs=retryHeader&&Number.isFinite(Number(retryHeader))?Math.max(1000,Number(retryHeader)*1000):20000;
+     const daily=status===429&&/time limit exceeded for today|daily browser|browser time limit/i.test(message);
+     result=diagnostic(daily?'browser-daily-cap':status===429?'browser-rate-limit':status===401||status===403?'browser-provider-denied':status===408?'browser-script-timeout':status===422?'browser-script-error':'browser-provider-unavailable',stage,![401,403,422].includes(status),{browserHttp:status,...(daily?{retryAfterMs:nextUtcDay(Date.now())}:status===429?{retryAfterMs}:{})});
+   }
    else {
      const body=await response.json();
      result=body?.success===true?isolatedBrowserPoint(resolved.url.href,body.result,name,preview):pending('browser-destination-unverified');
    }
- }catch(e){const status=Number(e?.status||e?.statusCode)||Number(String(e?.message||'').match(/\b(403|429)\b/)?.[1]);result=status===429||/browser limit reached/i.test(String(e?.message||''))?pending('browser-rate-limit',true):status===403?pending('browser-provider-denied'):pending('browser-provider-unavailable',true)}
+ }catch(e){
+   const message=String(e?.message||'');
+   const status=Number(e?.status||e?.statusCode)||Number(message.match(/\b(401|403|408|422|429|503)\b/)?.[1]);
+   const daily=/time limit exceeded for today|daily browser|browser time limit/i.test(message);
+   const reason=daily?'browser-daily-cap':status===429||/browser limit reached/i.test(message)?'browser-rate-limit':status===401||status===403?'browser-provider-denied':status===408||/timeout/i.test(message)?'browser-script-timeout':status===422?'browser-script-error':'browser-provider-unavailable';
+   result=diagnostic(reason,stage,!['browser-provider-denied','browser-script-error'].includes(reason),{...(Number.isFinite(status)?{browserHttp:status}:{}),...(daily?{retryAfterMs:nextUtcDay(Date.now())}:reason==='browser-rate-limit'?{retryAfterMs:20000}:{})});
+ }
  finally{
    if(id)try{const end=await b.closeSession(id);closed=end==='closed'||end?.status==='closed';if(!closed&&typeof b.getSession==='function'){const session=await b.getSession(id);closed=session===null||!!session?.endTime;}}catch{}
  }
- if(!id)return result||pending('browser-provider-unavailable',true);
- if(!closed)return pending('browser-close-unconfirmed',true);
- return {...result,browserElapsedMs:Date.now()-start,browserClosed:true};
+ const elapsed=Date.now()-start;
+ if(!id)return result||diagnostic('browser-provider-unavailable','acquire');
+ if(closed){try{await settleBrowser(env.LOCATIONS,slot,elapsed)}catch{}}
+ // Never erase a verified point because its session closure is uncertain.
+ if(!closed&&result?.status!=='located')return {...diagnostic('browser-close-unconfirmed','close',true),browserElapsedMs:elapsed};
+ const value={...result,browserElapsedMs:elapsed,browserClosed:closed};
+ if(!preview&&value.status!=='located')console.info(JSON.stringify({kind:'voyage-location-stage',stage:value.browserStage||'inspect',reason:value.reason,http:value.browserHttp||null,elapsedMs:elapsed,closed}));
+ return value;
 }
 
 return {browserEligible,isolatedBrowserPoint,locateWithBrowser};

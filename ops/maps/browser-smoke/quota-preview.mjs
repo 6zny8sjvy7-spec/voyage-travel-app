@@ -1,4 +1,4 @@
-// Isolated quota ledger: does not run migrations or touch production data.
+// Shared local reservation ledger; does not modify trip or collection records.
 // Conservative reservation, not an account-wide provider billing measurement.
 const DAY=86400000, CAP=600000, RESERVE=20000, GAP=20000;
 export const nextUtcDay=now=>DAY*(Math.floor(now/DAY)+1)-now;
@@ -29,7 +29,7 @@ export async function reserveBrowser(db,{now=Date.now(),freeConfirmed=false,acco
  // Only refund after a verified close, against the exact reservation receipt.
  // Measured wall time plus 1s is a conservative local estimate, not billed usage.
  // A CAS on last_start prevents duplicate refunds after another launch.
- export async function settleBrowser(db,slot,elapsedMs){
+export async function settleBrowser(db,slot,elapsedMs){
    if(!slot?.allowed||!Number.isSafeInteger(slot.day)||!Number.isSafeInteger(slot.reservedAt)||!Number.isFinite(elapsedMs)||elapsedMs<0)return false;
    const actual=Math.max(1000,Math.ceil(elapsedMs)+1000);
    const delta=actual-RESERVE;
