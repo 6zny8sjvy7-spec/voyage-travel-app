@@ -1,0 +1,43 @@
+name: Live deployed location acceptance (one public sample)
+on:
+  push:
+    branches: [qa/browser-location-20261204]
+    paths: [.github/workflows/qa-location-live-once.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check live website and real authenticated locator (no trip or collection writes)
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const origin='https://6zny8sjvy7-spec.github.io';
+          const page=await fetch(origin+'/voyage-travel-app/?qa_release='+process.env.GITHUB_RUN_ID,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+          const html=await page.text();
+          console.log('SITE',page.status,html.match(/name="voyage-release" content="([^"]+)"/)?.[1]);
+          const source=readFileSync('v2-review-20261112/voyage-friends-v1.js','utf8');
+          const cfg=source.match(/const URL_BASE="([^"]+)",KEY="([^"]+)"/);
+          if(!cfg)throw Error('Missing public client configuration');
+          const [,base,key]=cfg;
+          const nickname='VOYAGE_LOCATION_QA_'+process.env.GITHUB_RUN_ID;
+          const signup=await fetch(base+'/auth/v1/signup',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({data:{nickname}}),signal:AbortSignal.timeout(15000)});
+          const session=await signup.json();
+          console.log('TEST_LOGIN',signup.status,Boolean(session.access_token));
+          if(!signup.ok||!session.access_token)throw Error('No scoped test session');
+          console.log('QA_USER_ID',session.user.id);
+          const endpoint='https://voyage-location-candidate.kngb2sjjd7.workers.dev/v1/locate';
+          const req=async(url,country)=>{const start=Date.now();const response=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({url,country}),signal:AbortSignal.timeout(20000)});let v;try{v=await response.json()}catch{v={status:'invalid-response'}};console.log('LOCATE',JSON.stringify({http:response.status,ms:Date.now()-start,status:v.status,reason:v.reason,source:v.place?.bookmarkOrigin,lat:v.place?.lat,lon:v.place?.lon,final:v.final,browserElapsedMs:v.browserElapsedMs,revision:v.resolverRevision,retryAfterMs:v.retryAfterMs}));return v};
+          try{
+            const url='https://maps.app.goo.gl/y8VN2WUwFK1WrxBv9';
+            let v=await req(url,'TW');
+            for(let i=0;i<3&&v.reason==='background-check';i++){await new Promise(r=>setTimeout(r,3500));v=await req(url,'TW')}
+            if(v.status!=='located'||v.place?.bookmarkOrigin!=='browser-resolved-url')process.exitCode=1;
+          }finally{await fetch(base+'/auth/v1/logout',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(10000)}).catch(()=>{})}
+          NODE
