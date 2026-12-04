@@ -1,4 +1,4 @@
-name: Live deployed location acceptance (one public sample)
+name: Live deployed location acceptance (bookmark4, one sample)
 on:
   push:
     branches: [qa/browser-location-20261204]
@@ -33,11 +33,12 @@ jobs:
           if(!signup.ok||!session.access_token)throw Error('No scoped test session');
           console.log('QA_USER_ID',session.user.id);
           const endpoint='https://voyage-location-candidate.kngb2sjjd7.workers.dev/v1/locate';
-          const req=async(url,country)=>{const start=Date.now();const response=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({url,country}),signal:AbortSignal.timeout(20000)});let v;try{v=await response.json()}catch{v={status:'invalid-response'}};console.log('LOCATE',JSON.stringify({http:response.status,ms:Date.now()-start,status:v.status,reason:v.reason,source:v.place?.bookmarkOrigin,lat:v.place?.lat,lon:v.place?.lon,final:v.final,browserElapsedMs:v.browserElapsedMs,revision:v.resolverRevision,retryAfterMs:v.retryAfterMs}));return v};
+          const req=async(url,country)=>{const start=Date.now();const response=await fetch(endpoint,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({url,country}),signal:AbortSignal.timeout(20000)});let v;try{v=await response.json()}catch{v={status:'invalid-response'}};console.log('LOCATE',JSON.stringify({http:response.status,ms:Date.now()-start,status:v.status,reason:v.reason,source:v.place?.bookmarkOrigin,lat:v.place?.lat,lon:v.place?.lon,final:v.final,browserElapsedMs:v.browserElapsedMs,browserStage:v.browserStage,browserHttp:v.browserHttp,browserProviderCode:v.browserProviderCode,browserClosed:v.browserClosed,revision:v.resolverRevision,retryAfterMs:v.retryAfterMs}));return v};
           try{
             const url='https://maps.app.goo.gl/y8VN2WUwFK1WrxBv9';
             let v=await req(url,'TW');
             for(let i=0;i<3&&v.reason==='background-check';i++){await new Promise(r=>setTimeout(r,3500));v=await req(url,'TW')}
-            if(v.status!=='located'||v.place?.bookmarkOrigin!=='browser-resolved-url')process.exitCode=1;
+            if(v.status!=='located'||v.place?.bookmarkOrigin!=='browser-resolved-url'||v.resolverRevision!=='20261204-browser-bookmark4'||!Number.isFinite(v.place?.lat)||!Number.isFinite(v.place?.lon)){process.exitCode=1;}
+            else {const cached=await req(url,'TW');if(cached.status!=='located'||cached.place?.lat!==v.place.lat||cached.place?.lon!==v.place.lon)process.exitCode=1;}
           }finally{await fetch(base+'/auth/v1/logout',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(10000)}).catch(()=>{})}
           NODE
