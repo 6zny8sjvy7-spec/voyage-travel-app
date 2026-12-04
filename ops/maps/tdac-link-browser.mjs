@@ -25,7 +25,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
     const open=async a=>{const [popup]=await Promise.all([ctx.waitForEvent('page'),a.click()]);await popup.waitForURL(official);await popup.close();assert.equal(await page.evaluate(()=>JSON.stringify(VoyageUI.current())),before)};
     await open(link);
     assert.equal(await checkbox.isChecked(),false);
-    await card.getByRole('button',{name:/旅行小提醒/}).click();
+    await card.getByRole('button',{name:'前往行李清單管理旅行提醒',exact:true}).click();
     const modal=page.locator('dialog.voyage-country-tasks'),detail=modal.getByRole('link',{name:/TDAC 官方填寫入口/});
     await detail.waitFor();assert.equal(await detail.getAttribute('href'),official);
     assert.equal(await detail.evaluate(a=>a.closest('label')===null),true);
@@ -42,7 +42,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await ctx.addInitScript(t=>{localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id)},{...trip,country:'日本',countryCode:'JP',city:'東京',currency:'JPY'});
    const p=await ctx.newPage();await p.goto(app,{waitUntil:'domcontentloaded'});
    const card=p.locator('#v2Home .voyage-story-reminder');await card.getByText(/Visit Japan Web/).waitFor();assert.equal(await card.locator('.voyage-tdac-link').count(),0);
-   await card.getByRole('button',{name:/旅行小提醒/}).click();const d=p.locator('dialog.voyage-country-tasks');await d.waitFor();assert.equal(await d.locator('.voyage-tdac-link').count(),0);assert.ok(await d.getByRole('link',{name:'官方查核'}).count()>0);
+   await card.getByRole('button',{name:'前往行李清單管理旅行提醒',exact:true}).click();const d=p.locator('dialog.voyage-country-tasks');await d.waitFor();assert.equal(await d.locator('.voyage-tdac-link').count(),0);assert.ok(await d.getByRole('link',{name:'官方查核'}).count()>0);
   }finally{await ctx.close()}
   console.log('TDAC_PASS '+name+' home and detail links, independent checkboxes, unchanged trip, 320/390 width, non-Thailand unchanged');
  }finally{await browser.close()}
