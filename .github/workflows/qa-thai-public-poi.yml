@@ -1,0 +1,39 @@
+name: Licensed Thai public POI coverage
+on:
+  push:
+    branches: [qa/location-address-fallback-20261204]
+    paths: ['.github/workflows/qa-thai-public-poi.yml']
+permissions:
+  contents: read
+jobs:
+  thai-open-data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect official restaurant data and regional open POI coverage
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json,unicodedata
+          u='https://datacatalog.tat.or.th/dataset/6d8193a1-7187-4625-a22d-504ab69b427d/resource/53af01a0-9ef5-459a-88c1-befe4690b1f2/download/restaurant.json'
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',s).lower() if unicodedata.category(c)[0] in 'LMN')
+          names=['Smoothies Drink Healthy','Auntie Mhoo','เจ๊หมูสะพานหัน']
+          try:
+              with urllib.request.urlopen(u,timeout=30) as r:raw=r.read(40000001)
+              if len(raw)>40000000:raise ValueError('dataset size')
+              j=json.loads(raw)
+              def records(v):
+                  if isinstance(v,list):
+                      for x in v:yield from records(x)
+                  elif isinstance(v,dict):
+                      if any(isinstance(x,(str,int,float)) for x in v.values()):yield v
+                      for x in v.values():
+                          if isinstance(x,(list,dict)):yield from records(x)
+              rows=list(records(j))
+              counts=[0]*len(names)
+              for row in rows:
+                  text=norm(' '.join(str(x) for x in row.values() if isinstance(x,str)))
+                  for i,n in enumerate(names):
+                      if norm(n) in text:counts[i]+=1
+              print('TAT_DATA',len(raw),'bytes',len(rows),'records','first_keys',sorted(rows[0]) if rows else [],'actual_name_matches',counts)
+          except Exception as e: print('TAT_SOURCE_UNAVAILABLE',type(e).__name__,str(e)[:140])
+          PY
