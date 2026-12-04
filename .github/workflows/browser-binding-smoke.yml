@@ -14,29 +14,37 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Check existing token, worker binding, and plan without changing settings
+      - name: Check scoped preview credential, existing binding, and plan without changing settings
         id: access
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+          CF_DISCOVERY_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_VOYAGE_BROWSER_QA_TOKEN }}
         run: |
           python3 - <<'PY'
           import os,json,urllib.request,urllib.error
           token=os.environ.get('CLOUDFLARE_API_TOKEN')
+          discovery=os.environ.get('CF_DISCOVERY_TOKEN')
+          if not token:
+              print('SCOPED_PREVIEW_TOKEN_MISSING; remote test not attempted')
+              raise SystemExit(0)
+          if not discovery:
+              print('DISCOVERY_TOKEN_MISSING');raise SystemExit(0)
           root='https://api.cloudflare.com/client/v4'
-          def get(path):
+          def get(path,credential=token):
               try:
-                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+credential})
                   with urllib.request.urlopen(req,timeout=15) as r:return r.status,json.load(r)
               except urllib.error.HTTPError as e:return e.code,{}
-          st,a=get('/accounts?per_page=50')
+          st,a=get('/accounts?per_page=50',discovery)
           print('ACCOUNT_READ',st)
           for row in a.get('result',[]):
               aid=row['id']
-              st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b')
+              st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b',discovery)
               if st!=200 or d.get('result',{}).get('name')!='voyage-location':continue
               print('::add-mask::'+aid)
               st,s=get('/accounts/'+aid+'/workers/scripts/voyage-location-candidate/settings')
               binding=st==200 and any(x.get('name')=='BROWSER' and x.get('type')=='browser' for x in s.get('result',{}).get('bindings',[]))
+              print('BINDING_SETTINGS_HTTP',st)
               print('BINDING_PRESENT',binding)
               st,subs=get('/accounts/'+aid+'/subscriptions')
               print('SUBSCRIPTION_READ',st)
@@ -59,10 +67,10 @@ jobs:
           npm install --no-save --no-package-lock @cloudflare/puppeteer wrangler
           npx wrangler deploy --dry-run --outdir .qa-bundle
       - name: Open remote binding proxy, then one neutral-page smoke only if free plan verified
-        if: steps.access.outputs.binding == 'true'
+        if: steps.access.outputs.binding == 'true' && steps.access.outputs.free == 'true'
         working-directory: ops/maps/browser-smoke
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_VOYAGE_BROWSER_QA_TOKEN }}
           FREE_VERIFIED: ${{ steps.access.outputs.free }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
