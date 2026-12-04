@@ -27,3 +27,10 @@ jobs:
           node ops/maps/expense-ui-browser.mjs
           node ops/maps/rail-map-browser.mjs
           node ops/maps/itinerary-single-map-browser.mjs
+      - name: Public FX providers (read-only real HTTP, no account or trip)
+        run: |
+          node --input-type=module <<'NODE'
+          const checks=[['Frankfurter','https://api.frankfurter.dev/v2/rate/THB/TWD',x=>[Number(x.rate),x.date]],['ExchangeRate-API','https://open.er-api.com/v6/latest/THB',x=>[Number(x.rates?.TWD),x.time_last_update_utc]]];
+          const results=await Promise.all(checks.map(async ([name,url,parse])=>{try{const r=await fetch(url,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);const [rate,date]=parse(await r.json());if(!Number.isFinite(rate)||rate<=0||!Number.isFinite(Date.parse(date)))throw Error('Invalid provider result');console.log('LIVE_FX',name,r.status,rate,date);return true}catch(e){console.log('LIVE_FX',name,'unavailable',String(e.message));return false}}));
+          if(!results.some(Boolean))process.exitCode=1;
+          NODE

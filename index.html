@@ -733,7 +733,7 @@ function expenseEditor(){
   }catch{if(v!==revision||!input.isConnected)return;rateField.hidden=false;fxInfo.textContent="暫無有效參考匯率，請手動輸入或重新查詢。";recalc()}
  }
  select.onchange=()=>refresh();amount.oninput=recalc;
- fxRow.append(converted,fxInfo,E("div",{class:"v1-actions"},[button("手動調整",()=>{rateField.hidden=!rateField.hidden}),button("重新取得匯率",()=>refresh(true))]),E("div",{class:"v1-sub"},[E("a",{href:"https://frankfurter.dev/",target:"_blank",rel:"noopener noreferrer",text:"Frankfurter"}),E("span",{text:" ／ "}),E("a",{href:"https://www.exchangerate-api.com",target:"_blank",rel:"noopener noreferrer",text:"Rates By ExchangeRate-API"})]));
+ fxRow.append(converted,fxInfo,E("div",{class:"v1-actions"},[button("手動調整",()=>{if(select.value!=="TWD")rateField.hidden=!rateField.hidden}),button("重新取得匯率",()=>refresh(true))]),E("div",{class:"v1-sub"},[E("a",{href:"https://frankfurter.dev/",target:"_blank",rel:"noopener noreferrer",text:"Frankfurter"}),E("span",{text:" ／ "}),E("a",{href:"https://www.exchangerate-api.com",target:"_blank",rel:"noopener noreferrer",text:"Rates By ExchangeRate-API"})]));
  updateShare();refresh();
 }
 U.addExpense=expenseEditor;

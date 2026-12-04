@@ -19,7 +19,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await ctx.addInitScript(t=>{localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id)},fixture);
   const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(app,{waitUntil:'domcontentloaded'});
-  await page.evaluate(()=>{window.VoyageFriendsIdentity={name:()=> 'C'};window.VoyageUI.showPage('expenses')});
+  await page.evaluate(()=>{window.VoyageFriendsIdentity={...window.VoyageFriendsIdentity,name:()=> 'C',isShared:()=>false};window.VoyageUI.showPage('expenses')});
   const content=page.locator('#v1Content');
   await content.getByText('個人支出',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.getElementById('v2FXResult')?.textContent.includes('Frankfurter'),null,{timeout:12000}).catch(async e=>{console.log('FX_TEST_DIAGNOSTIC',seen,errors,await page.locator('#v2FXResult').textContent());throw e});
