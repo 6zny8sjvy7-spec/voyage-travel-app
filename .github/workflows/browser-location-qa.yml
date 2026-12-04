@@ -10,7 +10,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: node --test ops/maps/thai-worker/browser-location-preview.test.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs
       - name: Check Cloudflare existing credential capability without browser execution or deployment
         env:
           CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}

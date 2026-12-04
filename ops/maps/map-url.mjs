@@ -130,7 +130,10 @@ export function explicitSharePoint(url) {
   if(matches.length===1&&feature&&matches[0].index<feature.index)return null;
   const q=url.searchParams.get('query')||url.searchParams.get('q')||'';
   const query=q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-  const m=matches.length===1&&/\/maps\/place(?:\/|$)/.test(path)?matches[0]:matches.length===0&&!placeIdentifier(url)?query:null;
+  // A coordinate-only place path is an explicit dropped pin, not a camera.
+  // Do not infer a destination from a viewport or a named place ID alone.
+  const coordinatePath=/^\/maps\/place\/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\/)?$/.exec(path);
+  const m=matches.length===1&&/\/maps\/place(?:\/|$)/.test(path)?matches[0]:matches.length===0&&!placeIdentifier(url)?(coordinatePath||query):null;
   if(!m)return null;
   const lat=Number(m[1]),lon=Number(m[2]);
   return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;

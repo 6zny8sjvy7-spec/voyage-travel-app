@@ -182,16 +182,8 @@ async function locate(url,env,name='',country='TH'){
     const cached=publish(retained?.status==='verified-independent'?retained:null);
     if(cached)return cached;
   }
-  const target=destinationAddress(resolved.url,country);
-  const translate=thaiTranslator(env,regions[country].language);
-  let indexed=null;
-  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
-    indexed=await lookupAddressIndex(env,target,name);
-    const point=publish(indexed);
-    if(point)return point;
-  }
-  // Only after cache and local evidence miss, try the optional canonical
-  // redirect. Initial share URLs with explicit points have already returned.
+  // Before remote open-index/name lookups, resolve a normal canonical redirect.
+  // A saved exact identity remains the fastest path; do not replace it.
   if(!locked){
     resolved=await destination(resolved.url.href,fetch);
     if(resolved.url){
@@ -202,6 +194,14 @@ async function locate(url,env,name='',country='TH'){
         if(lockedResult.status==='located')return !lockedResult.previewOnly&&name.trim()?{...lockedResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:lockedResult;
       }
     }
+  }
+  const target=destinationAddress(resolved.url,country);
+  const translate=thaiTranslator(env,regions[country].language);
+  let indexed=null;
+  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&target){
+    indexed=await lookupAddressIndex(env,target,name);
+    const point=publish(indexed);
+    if(point)return point;
   }
   let result=retained?.status==='verified-independent'?retained:await independentLookup(env)(id,country);
   if(!locked){
