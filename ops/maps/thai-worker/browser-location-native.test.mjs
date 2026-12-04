@@ -31,3 +31,22 @@ test('verification closes the browser and returns no pin',async t=>{const {env,c
 test('unconfirmed close never reports a located result',async t=>{const {env}=fixture(t,{close:'closing'});assert.equal((await locateWithBrowser(q,env)).reason,'browser-close-unconfirmed')});
 test('provider acquisition unavailable never launches',async t=>{const {env,calls}=fixture(t,{limits:{activeSessions:[],allowedBrowserAcquisitions:0}});assert.equal((await locateWithBrowser(q,env)).reason,'browser-rate-limit');assert.deepEqual(calls,[])});
 test('missing quota evidence never launches',async t=>{const {env,calls}=fixture(t);delete env.BROWSER_QA_ACCOUNT_USAGE_MS;assert.equal((await locateWithBrowser(q,env)).reason,'browser-usage-unverified');assert.deepEqual(calls,[])});
+
+test('two authenticated members reuse the same authorized ordinary redirect point without browser or duplicate D1 result; existing row is unchanged',async t=>{
+ const {env,calls,sqlite}=fixture(t);
+ delete env.ISOLATED_PREVIEW;
+ env.AUTH={fetch:async(_u,init)=>Response.json({id:init.headers.Authorization==='Bearer first'?'member-one':'member-two'})};
+ t.mock.method(globalThis,'fetch',async u=>{
+   if(new URL(u).hostname==='maps.app.goo.gl')return new Response(null,{status:302,headers:{location:dest}});
+   throw Error('metadata unavailable');
+ });
+ const request=async(token,name)=>await(await worker.fetch(new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer '+token},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureShared123',country:'TH',name})}),env)).json();
+ const first=await request('first','Fixture A');
+ assert.equal(first.status,'located');assert.equal(first.previewOnly,false);
+ const before=sqlite.prepare('select id,result from location_queue').get();
+ const second=await request('second','Fixture B');
+ assert.deepEqual([second.place.lat,second.place.lon],[first.place.lat,first.place.lon]);
+ assert.deepEqual(sqlite.prepare('select id,result from location_queue').get(),before);
+ assert.equal(sqlite.prepare('select count(*) n from location_queue').get().n,1);
+ assert.deepEqual(calls,[]);
+});

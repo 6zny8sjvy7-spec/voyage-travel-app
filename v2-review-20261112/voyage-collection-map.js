@@ -399,7 +399,10 @@ function explicitSharePoint(url) {
             const next=mergeLocation(previous,entry.value);
             localStorage.setItem(storageKey(entry.positionKey),JSON.stringify(next));
             entry.value=next;
-            for(const other of results.values())if(other!==entry&&other.positionKey===entry.positionKey&&other.value.status==='located')other.value=mergeLocation(other.value,next);
+            for(const other of results.values())if(other!==entry&&other.positionKey===entry.positionKey){
+              other.value=mergeLocation(other.value,next);
+              if(other.value.status==='located'&&!other.value.enrichmentPending)other.nextCheck=0;
+            }
           }catch{}
         }
       })

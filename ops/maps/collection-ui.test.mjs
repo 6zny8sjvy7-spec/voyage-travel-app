@@ -219,3 +219,20 @@ test('note hyperlink parsing retains exact text, query string, punctuation, mult
  assert.equal(qa.noteParts('').length,0);
  assert.equal(qa.noteParts('http://example.com/')[0].href,'http://example.com/');
 });
+
+test('same URL on two distinct collection cards shares the first verified point immediately and rejects late failure; offline device reload preserves both',async()=>{
+ const store=new Map(),h=harness(store),a={id:'a',name:'Fixture A',url:resolvedShort,notes:'A'},b={id:'b',name:'Fixture B',url:resolvedShort,notes:'B'},trip={id:'qa-shared',countryCode:'TH',foodWishlist:[a,b]};
+ h.setCurrent(trip);h.qa.schedule(trip,a);h.qa.schedule(trip,b);await tick();assert.equal(h.pending.length,2);
+ const value={status:'located',final:true,place:{id:'fixture-url',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'normal-url-redirect'}};
+ h.pending[0].respond(value);await tick();
+ assert.equal(h.qa.geo(trip,a).place.lat,value.place.lat);assert.equal(h.qa.geo(trip,b).place.lat,value.place.lat);
+ h.pending[1].respond({status:'pending',reason:'network',retryable:true});await tick();
+ assert.equal(h.qa.geo(trip,b).place.lon,value.place.lon);
+ const cold=harness(store);cold.setCurrent(trip);cold.offline();cold.qa.schedule(trip,a);cold.qa.schedule(trip,b);assert.equal(cold.qa.geo(trip,b).place.lat,value.place.lat);assert.equal(cold.pending.length,0);
+ assert.equal(a.notes,'A');assert.equal(b.notes,'B');assert.notEqual(a.id,b.id);
+});
+test('browser QA preview point cannot enter normal UI or offline storage',async()=>{
+ const h=harness(),item={id:'preview',name:'Fixture',url:resolvedShort},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};h.setCurrent(trip);h.qa.schedule(trip,item);await tick();
+ h.pending[0].respond({status:'located',previewOnly:true,place:{id:'preview',lat:13.75,lon:100.52,previewOnly:true}});await tick();
+ assert.equal(h.qa.geo(trip,item).status,'pending');assert.equal(h.store.size,0);
+});
