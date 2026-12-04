@@ -16,7 +16,7 @@ export function publishLockedPosition(lock,{allowIsolatedPreview=false,bookmarkO
   if(!validPoint(lock))throw new TypeError('Invalid destination point');
   // A private bookmark point is the numeric destination encoded in the selected link.
   // Keep its provenance; do not represent it as licensed open data or a Google API grant.
-  if(!allowIsolatedPreview&&lock.coordinateOrigin==='google-share-url'&&['submitted-url','normal-url-redirect'].includes(bookmarkOrigin)){
+  if(!allowIsolatedPreview&&lock.coordinateOrigin==='google-share-url'&&['submitted-url','normal-url-redirect','browser-resolved-url'].includes(bookmarkOrigin)){
     return {status:'located',final:true,finalType:'google-maps-place',previewOnly:false,
       place:{...lock,name,address,level,previewOnly:false,source:'收藏網址座標',
         coordinateOrigin:'bookmark-url-point',bookmarkOrigin,positionPrecision:'網址明示目的地（原始數值）',enrichment:'coordinate-only'}};
@@ -63,7 +63,7 @@ const sources=new Set(['Overture Places','Wikidata','OpenStreetMap','Taiwan Gove
 export function isSavablePlace(place) {
   if(place?.previewOnly)return false;
   if(place?.source==='收藏網址座標')return validPoint(place)&&typeof place.id==='string'&&place.id.length>0&&
-    place.coordinateOrigin==='bookmark-url-point'&&['submitted-url','normal-url-redirect'].includes(place.bookmarkOrigin);
+    place.coordinateOrigin==='bookmark-url-point'&&['submitted-url','normal-url-redirect','browser-resolved-url'].includes(place.bookmarkOrigin);
   if (place?.source === 'Taiwan Government Open Data' &&
       (!['座標','NLSC lon/lat'].includes(place.positionField) || !place.licenseUrl || !place.sourceUrl ||
        !place.licenses?.some(row=>row?.[1]==='TW-OGL-1.0'))) return false;

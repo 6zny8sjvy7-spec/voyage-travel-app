@@ -92,7 +92,7 @@
     if(value?.status!=='located'||value.previewOnly||value.place?.previewOnly)return false;
     const p=value.place;
     if(!p||!Number.isFinite(p.lat)||Math.abs(p.lat)>90||!Number.isFinite(p.lon)||Math.abs(p.lon)>180)return false;
-    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&(['submitted-url','normal-url-redirect'].includes(p.bookmarkOrigin)||(['prior-verified-redirect','prior-verified-same-identity'].includes(p.bookmarkOrigin)&&verifiedRecovery(value)));
+    if(p.source==='收藏網址座標')return typeof p.id==='string'&&p.id.length>0&&p.coordinateOrigin==='bookmark-url-point'&&(['submitted-url','normal-url-redirect','browser-resolved-url'].includes(p.bookmarkOrigin)||(['prior-verified-redirect','prior-verified-same-identity'].includes(p.bookmarkOrigin)&&verifiedRecovery(value)));
     const policy={
       Wikidata:['CC0-1.0'],OpenStreetMap:['ODbL-1.0'],'Taiwan Government Open Data':['TW-OGL-1.0'],
       'Overture Places':['CC0-1.0','CDLA-Permissive-2.0','ODbL-1.0','Apache-2.0','MIT']

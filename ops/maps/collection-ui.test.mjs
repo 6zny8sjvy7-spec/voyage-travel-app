@@ -236,3 +236,10 @@ test('browser QA preview point cannot enter normal UI or offline storage',async(
  h.pending[0].respond({status:'located',previewOnly:true,place:{id:'preview',lat:13.75,lon:100.52,previewOnly:true}});await tick();
  assert.equal(h.qa.geo(trip,item).status,'pending');assert.equal(h.store.size,0);
 });
+
+test('browser-resolved exact bookmark persists and reloads offline without a new lookup',async()=>{
+ const h=harness(),item={id:'qa-browser',name:'Fixture',url:resolvedShort},trip={id:'qa',countryCode:'TH',foodWishlist:[item]};h.setCurrent(trip);h.qa.schedule(trip,item);await tick();
+ const value={status:'located',final:true,previewOnly:false,place:{id:'cid:123',lat:13.750123456,lon:100.520123456,source:'收藏網址座標',coordinateOrigin:'bookmark-url-point',bookmarkOrigin:'browser-resolved-url'}};
+ h.pending[0].respond(value);await tick();assert.equal(h.qa.geo(trip,item).place.lat,value.place.lat);assert.equal(h.store.size,1);
+ const cold=harness(h.store);cold.setCurrent(trip);cold.offline();cold.qa.schedule(trip,item);assert.equal(cold.qa.geo(trip,item).place.lon,value.place.lon);assert.equal(cold.pending.length,0);
+});

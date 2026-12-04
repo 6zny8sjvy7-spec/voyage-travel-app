@@ -5,9 +5,9 @@ const pending=(reason,retryable=false)=>({status:'pending',reason,retryable,fina
 const denied=new Set(['verification','rate-limited','provider-unavailable','network']);
 const identity=u=>identityKey(placeIdentifier(u));
 export function browserEligible(resolved,env){
- // Until the source-use decision is documented, only an isolated Worker
- // with a separate database may run this provider. Not a production flag.
- return env.ISOLATED_PREVIEW==='1'&&env.BROWSER_LOCATION_QA==='1'&&env.BROWSER_FREE_CONFIRMED==='1'&&
+ const preview=env.ISOLATED_PREVIEW==='1';
+ const enabled=preview?env.BROWSER_LOCATION_QA==='1'&&env.BROWSER_FREE_CONFIRMED==='1':env.BROWSER_LOCATION_QA!=='1'&&env.BROWSER_BOOKMARKS!=='0'&&env.BOOKMARK_URL_POINTS!=='0';
+ return enabled&&
    !!env.BROWSER&&!!resolved?.url&&isMaps(resolved.url)&&singlePlace(resolved.url)&&
    !!identity(resolved.url)&&!explicitSharePoint(resolved.url)&&!denied.has(resolved.lookupReason);
 }
@@ -31,12 +31,12 @@ async function inspectPage({page},target){
  }
  return {missing:true};
 }
-export function isolatedBrowserPoint(original,observed,name=''){
+export function isolatedBrowserPoint(original,observed,name='',preview=true){
  const source=parse(original),dest=parse(observed?.url);
  if(observed?.blocked||[403,429].includes(observed?.http))return pending('verification');
  if(!source||!dest||!isMaps(source)||!isMaps(dest)||!singlePlace(source)||!singlePlace(dest)||!identity(source)||identity(source)!==identity(dest)||!explicitSharePoint(dest))return pending('browser-destination-unverified');
  const point=lockDestination(dest);
- return publishLockedPosition(point,{allowIsolatedPreview:true,name});
+ return publishLockedPosition(point,{allowIsolatedPreview:preview,bookmarkOrigin:preview?null:'browser-resolved-url',name});
 }
 export async function locateWithBrowser(resolved,env,name=''){
  if(!browserEligible(resolved,env))return null;
@@ -45,14 +45,15 @@ export async function locateWithBrowser(resolved,env,name=''){
  try{limits=await b.limits();}catch{return pending('browser-provider-unavailable',true)}
  if(!Array.isArray(limits?.activeSessions)||!Number.isInteger(limits?.allowedBrowserAcquisitions))return pending('browser-limit-unverified');
  if(limits.allowedBrowserAcquisitions<1||limits.activeSessions.length>=Math.min(3,limits.maxConcurrentSessions||3))return pending('browser-rate-limit',true);
- // Isolated ledger only. An explicit observed day-usage value is required;
- // never assume an unavailable account balance is zero.
- const usage=Number(env.BROWSER_QA_ACCOUNT_USAGE_MS);
- if(env.BROWSER_QA_ACCOUNT_USAGE_MS==null||env.BROWSER_QA_ACCOUNT_USAGE_MS===''||!Number.isFinite(usage)||usage<0)return pending('browser-usage-unverified');
+ const preview=env.ISOLATED_PREVIEW==='1';
+ // The user confirmed Workers Free. Provider cap remains authoritative; local reservations are not account billing.
+ const usage=preview?Number(env.BROWSER_QA_ACCOUNT_USAGE_MS):null;
+ if(preview&&(env.BROWSER_QA_ACCOUNT_USAGE_MS==null||env.BROWSER_QA_ACCOUNT_USAGE_MS===''||!Number.isFinite(usage)||usage<0))return pending('browser-usage-unverified');
  try{
    await env.LOCATIONS.prepare(quotaSchema).bind().run();
-   const slot=await reserveBrowser(env.LOCATIONS,{freeConfirmed:true,accountUsageMs:usage,activeSessions:limits.activeSessions.length,allowedAcquisitions:limits.allowedBrowserAcquisitions});
+   const slot=await reserveBrowser(env.LOCATIONS,{freeConfirmed:true,accountUsageMs:usage,localOnly:!preview,activeSessions:limits.activeSessions.length,allowedAcquisitions:limits.allowedBrowserAcquisitions});
    if(!slot.allowed)return pending('browser-quota-or-wait',true);
+   if(!preview&&slot.warning)console.info('voyage-browser-reservation-band',slot.warning);
  }catch{return pending('browser-quota-unavailable')}
  const start=Date.now();let id=null,closed=false,result=null;
  try{
@@ -66,7 +67,7 @@ export async function locateWithBrowser(resolved,env,name=''){
    else if(!response.ok)result=pending('browser-provider-unavailable',true);
    else {
      const body=await response.json();
-     result=body?.success===true?isolatedBrowserPoint(resolved.url.href,body.result,name):pending('browser-destination-unverified');
+     result=body?.success===true?isolatedBrowserPoint(resolved.url.href,body.result,name,preview):pending('browser-destination-unverified');
    }
  }catch{result=pending('browser-provider-unavailable',true)}
  finally{

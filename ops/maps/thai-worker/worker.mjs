@@ -197,11 +197,11 @@ async function locate(url,env,name='',country='TH'){
     }
   }
   // Native Binding fallback is now wired into the authenticated resolver.
-  // Isolated-only until browser-derived coordinates have a confirmed publication policy.
+  // Single user-selected bookmark URL only; no bulk crawling or page content storage.
   let browserResult=null;
   if(!locked&&retained?.status!=='identity-conflict'){
     browserResult=await locateWithBrowser(resolved,env,name);
-    if(browserResult?.status==='located'&&browserResult.previewOnly)return browserResult;
+    if(browserResult?.status==='located')return !browserResult.previewOnly&&name.trim()?{...browserResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:browserResult;
     if(browserResult?.reason==='verification')return browserResult;
   }
   const target=destinationAddress(resolved.url,country);

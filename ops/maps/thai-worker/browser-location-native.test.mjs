@@ -50,3 +50,15 @@ test('two authenticated members reuse the same authorized ordinary redirect poin
  assert.equal(sqlite.prepare('select count(*) n from location_queue').get().n,1);
  assert.deepEqual(calls,[]);
 });
+
+test('production bookmark URL resolves once and second member reuses stored point',async t=>{
+ const {env,calls,sqlite}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;delete env.BROWSER_QA_ACCOUNT_USAGE_MS;
+ env.AUTH={fetch:async(_u,init)=>Response.json({id:init.headers.Authorization==='Bearer first'?'member-one':'member-two'})};
+ t.mock.method(globalThis,'fetch',async u=>{if(new URL(u).hostname==='www.google.com')return new Response('fixture');throw Error('metadata unavailable')});
+ const request=async(token,name)=>await(await worker.fetch(new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer '+token},body:JSON.stringify({url:src,country:'TH',name})}),env)).json();
+ const first=await request('first','Fixture A');
+ assert.equal(first.status,'located');assert.equal(first.previewOnly,false);assert.equal(first.place.bookmarkOrigin,'browser-resolved-url');assert.deepEqual([first.place.lat,first.place.lon],[13.123456,100.234567]);assert.deepEqual(calls,['acquire','script','close']);
+ const second=await request('second','Fixture B');assert.deepEqual([second.place.lat,second.place.lon],[first.place.lat,first.place.lon]);assert.deepEqual(calls,['acquire','script','close']);
+ const saved=JSON.parse(sqlite.prepare('SELECT result FROM location_queue').get().result);assert.equal(saved.place.bookmarkOrigin,'browser-resolved-url');assert.equal(saved.place.previewOnly,false);
+});
+test('production explicit opt-out never launches',async t=>{const {env,calls}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;env.BROWSER_BOOKMARKS='0';assert.equal(await locateWithBrowser(q,env),null);assert.deepEqual(calls,[])});
