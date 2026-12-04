@@ -141,7 +141,7 @@ function explicitSharePoint(url) {
   return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?{lat,lon}:null;
 }
 
-return {parse,isMaps,inputKey,destination,singlePlace,placeIdentifier,identityKey,explicitSharePoint};
+return {parse,shortKind,isMaps,inputKey,destination,singlePlace,placeIdentifier,identityKey,explicitSharePoint};
 })();
 const __rc5_module_1=(()=>{
 const {explicitSharePoint, identityKey, placeIdentifier, inputKey, singlePlace}=__rc5_module_0;
@@ -524,7 +524,7 @@ const __rc5_module_6=(()=>{
 const {inputKey,parse}=__rc5_module_0;
 
 const batch=4;
-const resolverRevision="20261204-browser-bookmark2";
+const resolverRevision="20261204-browser-bookmark3";
 const backoff=[60000,300000,1800000,21600000,86400000];
 const due = `(result IS NULL OR (json_extract(result,'$.status') IN ('pending','unknown') AND json_extract(result,'$.final')=0))`;
 const keyFor=async url=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -1112,7 +1112,7 @@ async function reserveBrowser(db,{now=Date.now(),freeConfirmed=false,accountUsag
 return {quotaSchema,warningBand,reserveBrowser};
 })();
 const __rc5_module_10=(()=>{
-const {parse,isMaps,singlePlace,placeIdentifier,identityKey,explicitSharePoint}=__rc5_module_0;
+const {parse,isMaps,singlePlace,placeIdentifier,identityKey,explicitSharePoint,shortKind,inputKey}=__rc5_module_0;
 const {lockDestination,publishLockedPosition}=__rc5_module_1;
 const {reserveBrowser,quotaSchema}=__rc5_module_9;
 const pending=(reason,retryable=false)=>({status:'pending',reason,retryable,final:!retryable,finalType:'google-maps-place'});
@@ -1122,14 +1122,36 @@ function browserEligible(resolved,env){
  const preview=env.ISOLATED_PREVIEW==='1';
  const enabled=preview?env.BROWSER_LOCATION_QA==='1'&&env.BROWSER_FREE_CONFIRMED==='1':env.BROWSER_LOCATION_QA!=='1'&&env.BROWSER_BOOKMARKS!=='0'&&env.BOOKMARK_URL_POINTS!=='0';
  return enabled&&
-   !!env.BROWSER&&!!resolved?.url&&isMaps(resolved.url)&&singlePlace(resolved.url)&&
-   !!identity(resolved.url)&&!explicitSharePoint(resolved.url)&&!denied.has(resolved.lookupReason);
+   !!env.BROWSER&&!!resolved?.url&&!denied.has(resolved.lookupReason)&&
+   (shortKind(resolved.url)==='maps'||isMaps(resolved.url)&&singlePlace(resolved.url)&&!!identity(resolved.url)&&!explicitSharePoint(resolved.url));
 }
 // Runs only in the provider browser; no credentials, clicks or challenge bypass.
 async function inspectPage({page},target){
  const started=Date.now();
- const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:5000});
+ const navigations=[];
+ let rejected=false;
+ // The browser follows only ordinary, allowlisted top-level Google Maps links.
+ // No challenge interaction, credentials, proxy rotation or retry of denied access.
+ const allowed=raw=>{try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&(
+   (['maps.app.goo.gl','goo.gl'].includes(u.hostname))||
+   (['google.com','www.google.com','maps.google.com','www.google.co.th','maps.google.co.th','www.google.co.jp','maps.google.co.jp','www.google.co.kr','maps.google.co.kr','www.google.com.tw','maps.google.com.tw'].includes(u.hostname)&&
+     (/^\/(?:maps|sorry)(?:\/|$)/.test(u.pathname)||u.hostname.startsWith('maps.google.')&&u.pathname==='/'))); }catch{return false}};
+ const record=url=>{if(url&&url!=='about:blank'&&navigations.at(-1)!==url)navigations.push(url)};
+ if(typeof page.setRequestInterception==='function'){
+   await page.setRequestInterception(true);
+   page.on('request',req=>{if(req.isNavigationRequest()&&req.frame()===page.mainFrame()){
+     if(!allowed(req.url())){rejected=true;return req.abort().catch(()=>{});}
+     record(req.url());
+   }return req.continue().catch(()=>{});});
+ }
+ page.on('framenavigated',frame=>{if(frame===page.mainFrame())record(frame.url());});
+ let response;
+ try{response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:5000});}catch(e){if(rejected)return {unsafe:true};throw e;}
+ if(rejected)return {unsafe:true};
  if([403,429].includes(response?.status()))return {blocked:true,http:response.status()};
+ const chain=response?.request()?.redirectChain()||[];
+ for(const request of chain)if(!allowed(request.url()))return {unsafe:true};
+ if(!navigations.length){for(const request of chain)record(request.url());record(response?.url());}
  while(Date.now()-started<6500){
    const value=await page.evaluate(()=>{
      const p=decodeURIComponent(location.pathname);
@@ -1140,7 +1162,8 @@ async function inspectPage({page},target){
      if(p.startsWith('/maps/place/')&&id&&matches.length===1&&matches[0].index>id.index)return {url:location.href};
      return null;
    });
-   if(value)return value;
+   if(rejected)return {unsafe:true};
+   if(value)return {...value,navigations:[...navigations]};
    await new Promise(r=>setTimeout(r,100));
  }
  return {missing:true};
@@ -1148,7 +1171,15 @@ async function inspectPage({page},target){
 function isolatedBrowserPoint(original,observed,name='',preview=true){
  const source=parse(original),dest=parse(observed?.url);
  if(observed?.blocked||[403,429].includes(observed?.http))return pending('verification');
- if(!source||!dest||!isMaps(source)||!isMaps(dest)||!singlePlace(source)||!singlePlace(dest)||!identity(source)||identity(source)!==identity(dest)||!explicitSharePoint(dest))return pending('browser-destination-unverified');
+ if(observed?.unsafe)return pending('unsafe-redirect');
+ if(!source||!dest||!isMaps(dest)||!singlePlace(dest)||!identity(dest)||!explicitSharePoint(dest))return pending('browser-destination-unverified');
+ if(shortKind(source)==='maps'){
+   const trace=Array.isArray(observed.navigations)?observed.navigations.map(parse):[];
+   if(!trace.length||!trace[0]||inputKey(trace[0])!==inputKey(source)||
+     trace.some(u=>!u||(!shortKind(u)&&(!isMaps(u)||!singlePlace(u)))||
+       isMaps(u)&&identity(u)&&identity(u)!==identity(dest))||
+     !trace.some(u=>isMaps(u)&&identity(u)===identity(dest)))return pending('browser-destination-unverified');
+ }else if(!isMaps(source)||!singlePlace(source)||!identity(source)||identity(source)!==identity(dest))return pending('browser-destination-unverified');
  const point=lockDestination(dest);
  return publishLockedPosition(point,{allowIsolatedPreview:preview,bookmarkOrigin:preview?null:'browser-resolved-url',name});
 }
@@ -1185,7 +1216,7 @@ async function locateWithBrowser(resolved,env,name=''){
    }
  }catch(e){const status=Number(e?.status||e?.statusCode)||Number(String(e?.message||'').match(/\b(403|429)\b/)?.[1]);result=status===429||/browser limit reached/i.test(String(e?.message||''))?pending('browser-rate-limit',true):status===403?pending('browser-provider-denied'):pending('browser-provider-unavailable',true)}
  finally{
-   if(id)try{const end=await b.closeSession(id);closed=end==='closed'||end?.status==='closed';}catch{}
+   if(id)try{const end=await b.closeSession(id);closed=end==='closed'||end?.status==='closed';if(!closed&&typeof b.getSession==='function'){const session=await b.getSession(id);closed=session===null||!!session?.endTime;}}catch{}
  }
  if(!id)return result||pending('browser-provider-unavailable',true);
  if(!closed)return pending('browser-close-unconfirmed',true);
@@ -1195,7 +1226,7 @@ async function locateWithBrowser(resolved,env,name=''){
 return {browserEligible,isolatedBrowserPoint,locateWithBrowser};
 })();
 const __rc5_module_11=(()=>{
-const {destination,placeIdentifier,identityKey,singlePlace,parse,explicitSharePoint}=__rc5_module_0;
+const {destination,placeIdentifier,identityKey,singlePlace,parse,explicitSharePoint ,shortKind}=__rc5_module_0;
 const {lockDestination,publishLockedPosition,publishIndependentPosition,enrichDestination,isSavablePlace}=__rc5_module_1;
 const {createWikidataIdentityLookup}=__rc5_module_3;
 
@@ -1356,6 +1387,16 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
   return unavailable?{status:'provider-unavailable'}:null;
 }
 async function locate(url,env,name='',country='TH'){
+  // A Maps-only short bookmark is opened by the ordinary browser as its FIRST
+  // provider request. No preliminary HTTP probe that can reject navigation.
+  // If the browser is disabled or not bound, retain the original resolver.
+  const initial=parse(url);
+  if(initial&&shortKind(initial)==='maps'&&browserEligible({url:initial},env)){
+    const direct=await locateWithBrowser({url:initial},env,name);
+    if(direct?.status==='located')return !direct.previewOnly&&name.trim()?{...direct,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:direct;
+    // Never retry a rejected provider via a different access path.
+    if(direct)return direct;
+  }
   let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
@@ -1438,7 +1479,7 @@ async function locate(url,env,name='',country='TH'){
     }
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
   }
-  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
+  const retry=resolved.lookupReason!=='verification'&&browserResult?.reason!=='browser-provider-denied'&&(['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus));
   if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||browserResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
