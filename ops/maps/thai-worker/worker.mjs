@@ -6,7 +6,7 @@ import {nearbySearch} from './nearby.mjs';
 import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
-import {destinationAddress,lookupAddressIndex,submittedAddress,lookupBookmarkName,localQueryTerms} from './address-evidence.mjs';
+import {destinationAddress,lookupAddressIndex,submittedAddress,lookupBookmarkName,localQueryTerms,originalDestinationName} from './address-evidence.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -195,6 +195,7 @@ async function locate(url,env,name='',country='TH',address=''){
     const cached=publish(retained?.status==='verified-independent'?retained:null);
     if(cached)return cached;
   }
+  const originalName=originalDestinationName(resolved.url);
   const target=destinationAddress(resolved.url,country);
   const cardTarget=submittedAddress(name,address,country);
   const translate=thaiTranslator(env,regions[country].language);
@@ -219,9 +220,12 @@ async function locate(url,env,name='',country='TH',address=''){
   }
   // The verified destination URL always wins. If it supplies no point, the card's
   // separately licensed name/address can locate the business without inventing a Google identity.
-  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX&&cardTarget){
-    const matched=await lookupAddressIndex(env,cardTarget,name,translate);
-    const point=publish(matched);if(point)return point;
+  if(!locked&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
+    if(cardTarget){const matched=await lookupAddressIndex(env,cardTarget,name);const point=publish(matched);if(point)return point;}
+    // Fast original/native exact name index before optional remote identity providers.
+    const direct=await lookupBookmarkName(env,{name:originalName||name,address,country,nativeNames:[name,localQueryTerms(target)?.name].filter(Boolean)});
+    const point=publish(direct);if(point)return point;
+    if(cardTarget){const matched=await lookupAddressIndex(env,cardTarget,originalName||name,translate);const translated=publish(matched);if(translated)return translated;}
   }
   let result=retained?.status==='verified-independent'?retained:id?await independentLookup(env)(id,country):{status:'identity-not-indexed'};
   if(!locked){
@@ -248,7 +252,7 @@ async function locate(url,env,name='',country='TH',address=''){
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
   }
   if(!result.place&&!locked&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.OPEN_PLACE_INDEX){
-    const fallback=await lookupBookmarkName(env,{name,address,country,translate,nativeNames:[localQueryTerms(target)?.name,...(result.names||[])].filter(Boolean)});
+    const fallback=await lookupBookmarkName(env,{name,address,country,translate,nativeNames:[originalName,localQueryTerms(target)?.name,...(result.names||[])].filter(Boolean)});
     const point=publish(fallback);if(point)return point;
     if(fallback?.status==='provider-unavailable')result={...result,fallbackStatus:'open-index-unavailable'};
   }

@@ -9,7 +9,7 @@ const miss=()=>({status:'pending',reason:'destination-coordinate-unverified',ret
 const point=()=>({status:'located',place:{lat:13.75,lon:100.52,source:'Wikidata',licenses:[['Wikidata','CC0-1.0']]}});
 const result=(sqlite,id)=>JSON.parse(sqlite.prepare('SELECT result FROM location_queue WHERE id=?').get(id).result);
 test('new work executes immediately and repeated same-context submissions deduplicate',async t=>{const {db,sqlite}=database(t);const id=await enqueue(db,url,1000,'name','address');assert.equal(await enqueue(db,url,1001,'name','address'),id);let calls=0;await resolveQueued(db,id,async()=>{calls++;return point()},1001);await resolveQueued(db,id,async()=>{calls++;return point()},1002);assert.equal(calls,1);assert.equal(sqlite.prepare('SELECT count(*) n FROM location_queue').get().n,1);});
-test('old terminal failure is reopened once by new resolver revision, successful row is untouched',async t=>{const {db,sqlite}=database(t);sqlite.prepare('INSERT INTO location_queue(id,url,name,next_at,result) VALUES (?,?,?,?,?)').run('old',url,'name',0,JSON.stringify({...miss(),final:true}));sqlite.prepare('INSERT INTO location_queue(id,url,name,next_at,result) VALUES (?,?,?,?,?)').run('ok',url+'2','ok',0,JSON.stringify(point()));let n=0;await runQueue(db,async()=>{n++;return miss()},1000);assert.equal(n,1);assert.equal(result(sqlite,'old').resolverRevision,'20261204-address-fallback1');await runQueue(db,async()=>{n++;return miss()},2000);assert.equal(n,1);assert.deepEqual(result(sqlite,'ok'),point());});
+test('old terminal failure is reopened once by new resolver revision, successful row is untouched',async t=>{const {db,sqlite}=database(t);sqlite.prepare('INSERT INTO location_queue(id,url,name,next_at,result) VALUES (?,?,?,?,?)').run('old',url,'name',0,JSON.stringify({...miss(),final:true}));sqlite.prepare('INSERT INTO location_queue(id,url,name,next_at,result) VALUES (?,?,?,?,?)').run('ok',url+'2','ok',0,JSON.stringify(point()));let n=0;await runQueue(db,async()=>{n++;return miss()},1000);assert.equal(n,1);assert.equal(result(sqlite,'old').resolverRevision,'20261204-address-fallback2');await runQueue(db,async()=>{n++;return miss()},2000);assert.equal(n,1);assert.deepEqual(result(sqlite,'ok'),point());});
 test('editing name or address starts distinct context; explicit re-edit reopens terminal miss',async t=>{const {db,sqlite}=database(t);const a=await enqueue(db,url,1000,'old','a');await resolveQueued(db,a,miss,1000);const b=await enqueue(db,url,2000,'new','a');const c=await enqueue(db,url,2000,'new','b');assert.notEqual(a,b);assert.notEqual(b,c);await resolveQueued(db,b,miss,2000);assert.equal(await enqueue(db,url,3000,'new','a',true),b);assert.equal(result(sqlite,b),null);await resolveQueued(db,b,point,3000);assert.equal(await enqueue(db,url,4000,'other','c',true),b);assert.equal(result(sqlite,b).status,'located');});
 test('transient failure keeps reason and auto retries after backoff without UI or SQL reset',async t=>{const {db,sqlite}=database(t);const id=await enqueue(db,url,1000,'name');const first=await resolveQueued(db,id,()=>({status:'pending',reason:'network',retryable:true}),1000);assert.equal(first.final,false);assert.equal(result(sqlite,id).reason,'network');await runQueue(db,point,61000);assert.equal(result(sqlite,id).status,'located');});
 test('concurrent requests do not run duplicate lookups; successful result is retained after time advance',async t=>{const {db,sqlite}=database(t);const id=await enqueue(db,url,1000,'name');let done;const a=resolveQueued(db,id,()=>new Promise(r=>done=r),1000);await new Promise(r=>setImmediate(r));const b=await resolveQueued(db,id,()=>assert.fail('duplicate lookup'),1000);assert.equal(b.final,false);assert.equal(b.retryAfterMs,3000);done(point());await a;await runQueue(db,()=>assert.fail('do not replace confirmed point'),1000+31*86400000);assert.equal(result(sqlite,id).status,'located');});
@@ -28,15 +28,13 @@ test('foreground Worker starts locating immediately and cached result reads do n
  assert.equal(sqlite.prepare('SELECT hits FROM usage_day WHERE actor=?').get('qa-user').hits,1);
 });
 
-test('verification remains terminal until the bookmark is edited instead of consuming daily retries',async t=>{
- const {db,sqlite}=database(t);
- const id=await enqueue(db,url,1000,'name');
- const first=await resolveQueued(db,id,()=>({status:'pending',reason:'verification',retryable:false}),1000);
- assert.equal(first.final,true);
- await runQueue(db,()=>assert.fail('verification must not run again daily'),86401000);
- await enqueue(db,url,86402000,'name','',true);
- await resolveQueued(db,id,point,86402000);
- assert.equal(result(sqlite,id).status,'located');
+test('verification retry is bounded and never retries successful coordinates',async t=>{
+ const {db,sqlite}=database(t);const id=await enqueue(db,url,1000,'name');
+ const denied=()=>({status:'pending',reason:'verification',retryable:false});
+ const first=await resolveQueued(db,id,denied,1000);assert.equal(first.final,false);
+ await runQueue(db,denied,61000);await runQueue(db,denied,361000);
+ assert.equal(result(sqlite,id).final,true);assert.equal(sqlite.prepare('SELECT attempts FROM location_queue WHERE id=?').get(id).attempts,3);
+ await runQueue(db,()=>assert.fail('bounded retry exceeded'),90000000);
 });
 
 

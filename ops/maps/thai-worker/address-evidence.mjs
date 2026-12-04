@@ -6,6 +6,14 @@ const postalOf=s=>[...String(s||'').matchAll(/(?:^|[^\d])(\d{5})(?=[^\d]|$)/g)].
 const nameSet=row=>[...new Set([row.name,...(row.names||[])].map(clean).filter(Boolean))];
 const literalIn=(text,needle)=>norm(needle).length>=4&&norm(text).includes(norm(needle));
 // A card's independently matched address is not proof of its Google identifier.
+// Preserve the complete original destination label, including its branch.
+// Do not reduce a bilingual branch name to an unrelated chain name.
+export function originalDestinationName(url){
+  if(!url||!isMaps(url)||!singlePlace(url))return '';
+  const q=clean(url.searchParams.get('q')||url.searchParams.get('query'));
+  if(q&&!/^place_id:/i.test(q)&&!/^[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?$/.test(q))return q.slice(0,300);
+  try{return clean(decodeURIComponent(url.pathname.match(/\/maps\/place\/([^/]+)/)?.[1]||'').replaceAll('+',' ')).slice(0,300)}catch{return ''}
+}
 export function submittedAddress(name,address,country){
   if(country!=='TH'||!clean(name)||!clean(address))return null;
   const postal=postalOf(address);
@@ -352,7 +360,7 @@ export async function lookupAddressIndex(env,target,name,translate){
    Names with multiple genuinely different positions are not guessed. */
 export async function lookupBookmarkName(env,{name,address,country,translate,nativeNames=[]}){
   if(country!=='TH'||!env.OPEN_PLACE_INDEX||!clean(name))return null;
-  const terms=[...new Set([name,...nativeNames].map(clean).filter(Boolean))].slice(0,3);
+  const terms=[...new Set([name,...nativeNames].map(clean).filter(Boolean))].slice(0,4);
   const postal=postalOf(address),full=submittedAddress(name,address,country);
   async function find(values){
     const keys=[...new Set(values.map(norm).filter(k=>k.length>=4))];

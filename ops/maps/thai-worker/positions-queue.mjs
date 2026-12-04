@@ -1,7 +1,7 @@
 import {inputKey,parse} from '../map-url.mjs';
 
 const batch=4;
-const resolverRevision="20261204-address-fallback1";
+const resolverRevision="20261204-address-fallback2";
 const backoff=[60000,300000,1800000,21600000,86400000];
 // Existing D1 schema: retain the address alongside the public name, without rewriting legacy rows.
 const encodeContext=(name,address)=>address?JSON.stringify({v:1,name,address}):name;
@@ -37,7 +37,7 @@ export async function enqueue(db,url,now=Date.now(),name='',address='',recheck=f
   const id=country==='TH'?key:country+':'+key;
   // Reuse a verified position for the identical URL, irrespective of name edits.
   // Never treat a previous miss as a permanent answer for a new edit context.
-  const saved=await db.prepare(`SELECT id FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located' AND CASE WHEN ?='TH' THEN instr(id,':')=0 ELSE substr(id,1,3)=?||':' END LIMIT 1`).bind(url,country,country).first();
+  const saved=await db.prepare(`SELECT id FROM location_queue WHERE url=? AND json_extract(result,'$.status')='located' AND (COALESCE(json_extract(result,'$.place.matchEvidence'),'')<>'independent-exact-name' OR id=?) AND CASE WHEN ?='TH' THEN instr(id,':')=0 ELSE substr(id,1,3)=?||':' END LIMIT 1`).bind(url,id,country,country).first();
   if(saved)return saved.id;
   await db.prepare(`INSERT INTO location_queue (id,url,next_at,name) VALUES (?,?,?,?)
     ON CONFLICT(id) DO NOTHING`).bind(id,url,now,encodeContext(name,address)).run();
@@ -65,8 +65,8 @@ export async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
     if(result.status==='located'&&afterLocated)await Promise.resolve().then(()=>afterLocated(result,context.name,id,countryOf(id))).catch(()=>{});
     return result;
   }
-  const bounded=['no-redirect','share-destination-unconfirmed'].includes(result.reason);
-  const retry=(!bounded||job.attempts<3)&&['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate'].includes(result.reason));
+  const bounded=['no-redirect','share-destination-unconfirmed','verification'].includes(result.reason);
+  const retry=(!bounded||job.attempts<3)&&['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate','verification'].includes(result.reason));
   const wait=retry?backoff[Math.min(job.attempts-1,backoff.length-1)]:0;
   const value={...result,final:!retry,retryable:retry,resolverRevision,...(retry?{retryAfterMs:wait,finalType:'google-maps-place'}:{})};
   // Keep successful results and failure evidence; retry only transient failures,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {submittedAddress,lookupBookmarkName} from './thai-worker/address-evidence.mjs';
+import {submittedAddress,lookupBookmarkName,originalDestinationName} from './thai-worker/address-evidence.mjs';
 import worker from './thai-worker/worker.mjs';
 const row={id:'test-place',country:'TH',postal:'10200',name:'Fixture Juice',names:['Fixture Juice','ร้านทดสอบ'],address:'570 Sample Road',lat:13.75,lon:100.52,source:'Overture Places',licenses:[['Overture','CDLA-Permissive-2.0']],level:'place'};
 test('exact name fallback preserves independent source, translation and conflicts',async()=>{
@@ -25,4 +25,12 @@ test('actual Worker reads submitted address after identity-only redirect, no Goo
  mode='verification';const blocked=await(await worker.fetch(request('https://maps.app.goo.gl/fixtureblocked'),env)).json();assert.equal(blocked.status,'located');assert.equal(blocked.originalLinkVerification,'unavailable');assert.equal(blocked.place.id,row.id);
  mode='missing';const missing=await(await worker.fetch(request('https://maps.app.goo.gl/fixturemissing'),env)).json();assert.notEqual(missing.status,'located');
  const external=await(await worker.fetch(request('https://example.com/not-a-map'),env)).json();assert.notEqual(external.status,'located');
+});
+
+test('identity-only redirected URL retains complete original branch label for lookup',()=>{
+ const original='Fixture Juice สาขา ทดสอบ';
+ const url=new URL('https://maps.google.com/?ftid=0x1:0x499602d2&q='+encodeURIComponent(original));
+ assert.equal(originalDestinationName(url),original);
+ assert.equal(originalDestinationName(new URL('https://maps.google.com/?q=13.75,100.52')),'');
+ assert.equal(originalDestinationName(new URL('https://maps.google.com/?q=place_id:123456789')),'');
 });
