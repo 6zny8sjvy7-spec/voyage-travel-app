@@ -433,7 +433,8 @@ body:not(.dark) #v2Home .v2-quick-grid > .v2-link > small{
 #v1DialogFields .voyage-expense-people{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 #v1DialogFields .voyage-expense-people label{display:flex;align-items:center;gap:6px;padding:8px;background:var(--soft,#eeedf8);border-radius:9px;min-width:0;overflow-wrap:anywhere}
 #v1DialogFields .voyage-expense-people input{width:auto;min-width:16px;margin:0;padding:0;flex-shrink:0}
-#v1DialogFields [hidden]{display:none!important}
+#v1DialogFields .voyage-expense-rate[hidden]{display:none!important}
+#v1DialogFields #vExFX,#v1DialogFields .voyage-expense-share{grid-column:1/-1}
 #v1Content .voyage-expense-group{margin:8px 0}
 #v1Content .voyage-expense-group summary,#v1Content .voyage-expense-entry summary{cursor:pointer;overflow-wrap:anywhere}
 #v1Content .voyage-expense-entry{padding:9px 2px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -663,7 +664,7 @@ function currency(t){if(t.currency&&t.currency!=="TWD")return t.currency;const s
 // Shared browser-local FX cache: no cloud writes, no key or map service.
 const expenseFX=(()=>{
  const pending=new Map(),memory=new Map();
- const day=(d=new Date(),tz)=>{try{const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",...(tz?{timeZone:tz}:{})}).formatToParts(d).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day}catch{return ""}};
+ const day=(d=new Date(),tz)=>{try{if(!Number.isFinite(d.getTime()))return "";const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",...(tz?{timeZone:tz}:{})}).formatToParts(d).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day}catch{return ""}};
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d+"T00:00:00Z"))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
  const valid=r=>r&&Number.isFinite(r.rate)&&r.rate>0&&validDate(r.date)&&["Frankfurter","ExchangeRate-API","TWD 本幣"].includes(r.source);
  const key=cur=>"voyage-expense-fx-v1-"+cur;
@@ -707,7 +708,7 @@ function expenseEditor(){
  const setShares=arr=>{selected.clear();for(const p of arr)selected.add(p);for(const [p,c] of checks)c.checked=selected.has(p);updateShare()};
  function updateShare(){const a=Number($v("vExAmount")?.value),cur=$v("vExCurrency")?.value||initial;shareLabel.textContent=selected.size+" 人分攤"+(selected.size&&Number.isFinite(a)&&a>0?" · 每人約 "+D.money(a/selected.size,cur):"")}
  shareBox.append(E("strong",{text:"分攤對象"}),E("div",{class:"v1-actions"},[button("全部旅伴",()=>setShares(people)),button("只有自己",()=>setShares([people.includes(who)?who:defaultPayer]))]),choices,shareLabel);
- const rateField=field("vExRate","每 1 原幣換算台幣（可自行調整）","number","",{min:0,step:"any",full:true});rateField.hidden=true;
+ const rateField=field("vExRate","每 1 原幣換算台幣（可自行調整）","number","",{min:0,step:"any",full:true});rateField.classList.add("voyage-expense-rate");rateField.hidden=true;
  const fxInfo=E("div",{class:"v1-sub",text:"正在取得參考匯率…"}),converted=E("strong",{text:"約台幣 —"}),fxRow=E("div",{class:"full v1-box",id:"vExFX"});
  openDialog("＋ 新增旅行費用",[
  field("vExTitle","費用名稱","text","",{full:true,placeholder:"水果、餅乾、車票…"}),
@@ -718,7 +719,7 @@ function expenseEditor(){
  ],()=>{
   const title=get("vExTitle"),a=D.amount(get("vExAmount")),rate=Number(get("vExRate")),paidBy=get("vExPaid"),date=get("vExDate"),cur=get("vExCurrency");
   const live=current(),shared=people.filter(p=>selected.has(p));
-  if(live!==t||!title||a===null||!rateReady||!Number.isFinite(rate)||rate<=0||!live.people.includes(paidBy)||!shared.length||shared.some(p=>!live.people.includes(p))||!expenseFX.validDate(date))throw Error("請填妥名稱、金額、日期、有效匯率及分攤成員；若匯率尚未取得可手動輸入。");
+  if(live!==t||!title||get("vExAmount")===""||a===null||!rateReady||!Number.isFinite(rate)||rate<=0||!live.people.includes(paidBy)||!shared.length||shared.some(p=>!live.people.includes(p))||!expenseFX.validDate(date))throw Error("請填妥名稱、金額、日期、有效匯率及分攤成員；若匯率尚未取得可手動輸入。");
   t.expenses.push({id:D.uid(),title,category:"other",amount:a,currency:cur,rate,rateSource,rateAt,twd:Math.round(a*rate*100)/100,paidBy,sharedWith:shared,note:get("vExNote"),expenseDate:date,createdAt:new Date().toISOString()});
   toast("費用已保存，原幣與當時匯率已鎖定");return true
  });
