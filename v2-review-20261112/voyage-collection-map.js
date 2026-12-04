@@ -40,6 +40,8 @@
     'browser-navigation-error':'地點網頁載入錯誤',
     'browser-script-error':'瀏覽器腳本執行錯誤',
     'browser-script-timeout':'瀏覽器腳本執行逾時',
+    'browser-session-expired':'瀏覽器工作階段已失效，將重新建立',
+    'google-rate-limited':'Google 暫時限制此地點的請求頻率，依回傳時間重試',
     'browser-quota-or-wait':'瀏覽器免費額度或啟動間隔限制，稍後自動重試',
     'browser-quota-unavailable':'瀏覽器額度帳本暫時無法讀寫',
     'browser-limit-unverified':'瀏覽器服務未回傳有效額度資訊',

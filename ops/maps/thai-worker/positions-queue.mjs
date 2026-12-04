@@ -66,7 +66,7 @@ export async function resolveQueued(db,id,locate,now=Date.now(),afterLocated){
   }
   const bounded=['no-redirect','share-destination-unconfirmed'].includes(result.reason);
   const retry=(!bounded||job.attempts<3)&&['pending','unknown'].includes(result.status)&&(result.retryable===true||['destination-coordinate-unverified','no-explicit-destination-coordinate'].includes(result.reason));
-  const slotWait=['browser-rate-limit','browser-quota-or-wait','browser-local-daily-cap','browser-daily-cap'].includes(result.reason);
+  const slotWait=['browser-rate-limit','browser-quota-or-wait','browser-local-daily-cap','browser-daily-cap','google-rate-limited'].includes(result.reason);
   const wait=retry?(slotWait?Math.max(1000,Math.min(86400000,Number(result.retryAfterMs)||20000)):result.retryable===true?backoff[Math.min(job.attempts-1,backoff.length-1)]:86400000):0;
   const value={...result,final:!retry,retryable:retry,resolverRevision,...(retry?{retryAfterMs:wait,finalType:'google-maps-place'}:{})};
   // Keep successful results and failure evidence; retry only transient failures,
