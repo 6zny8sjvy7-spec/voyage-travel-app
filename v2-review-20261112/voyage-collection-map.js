@@ -389,10 +389,9 @@ function explicitSharePoint(url) {
   }
   function run() {
     if (navigator.onLine === false) return;
-    while (queue.length && active<1) {
+    while (queue.length && (active<2||active===2&&queue[0].priority)) {
       const entry = queue.shift();
       if(entry.inFlight||!needsLookup(entry))continue;
-       if([...results.values()].some(other=>other!==entry&&other.positionKey===entry.positionKey&&other.inFlight)){queue.push(entry);break;}
       // A queued item may belong to a trip which is no longer active. Do not
       // leave a permanent loading entry; a later visit must enqueue it again.
       if(!isLive(entry)){if(results.get(entry.key)===entry)results.delete(entry.key);continue;}
