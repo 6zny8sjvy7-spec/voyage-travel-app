@@ -7,6 +7,7 @@ import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
 import {destinationAddress,lookupAddressIndex} from './address-evidence.mjs';
+import {locateWithBrowser} from './browser-location-native.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -195,6 +196,14 @@ async function locate(url,env,name='',country='TH'){
       }
     }
   }
+  // Native Binding fallback is now wired into the authenticated resolver.
+  // Isolated-only until browser-derived coordinates have a confirmed publication policy.
+  let browserResult=null;
+  if(!locked&&retained?.status!=='identity-conflict'){
+    browserResult=await locateWithBrowser(resolved,env,name);
+    if(browserResult?.status==='located'&&browserResult.previewOnly)return browserResult;
+    if(browserResult?.reason==='verification')return browserResult;
+  }
   const target=destinationAddress(resolved.url,country);
   const translate=thaiTranslator(env,regions[country].language);
   let indexed=null;
@@ -229,7 +238,7 @@ async function locate(url,env,name='',country='TH'){
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
-    return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry),
+    return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||browserResult?.reason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
   }
   const published=publishIndependentPosition(result.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'});

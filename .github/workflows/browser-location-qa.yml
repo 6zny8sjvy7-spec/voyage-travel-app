@@ -13,4 +13,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test ops/maps/browser-smoke/quota-preview.test.mjs ops/maps/browser-smoke/binding-lifecycle.test.mjs ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs
+      - run: node --test ops/maps/thai-worker/browser-location-native.test.mjs ops/maps/browser-smoke/quota-preview.test.mjs ops/maps/browser-smoke/binding-lifecycle.test.mjs ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs
