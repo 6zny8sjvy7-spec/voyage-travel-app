@@ -1,0 +1,42 @@
+name: VOYAGE browser fallback isolated checks
+on:
+  push:
+    branches: [qa/browser-location-20261204]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test ops/maps/thai-worker/browser-location-preview.test.mjs
+      - name: Check Cloudflare existing credential capability without browser execution or deployment
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error
+          token=os.environ.get('CF_QA_TOKEN')
+          if not token:
+              print('CF_BROWSER_PERMISSION missing credential');raise SystemExit(0)
+          root='https://api.cloudflare.com/client/v4'
+          def get(path):
+              try:
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=20) as res:return res.status,json.load(res)
+              except urllib.error.HTTPError as exc:return exc.code,{}
+          status,accounts=get('/accounts?per_page=50')
+          if status!=200:
+              print('CF_ACCOUNT_LOOKUP',status);raise SystemExit(0)
+          for a in accounts.get('result',[]):
+              aid=a['id']
+              st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b')
+              if st==200 and d.get('result',{}).get('name')=='voyage-location':
+                  for suffix in ['/browser-run/sessions','/workers/subdomain','/workers/scripts/voyage-location/settings']:
+                      st,obj=get('/accounts/'+aid+suffix)
+                      print('CF_READ_ONLY',suffix,st)
+                      if st==200 and suffix.endswith('/settings'):
+                          print('CF_BROWSER_BINDING_PRESENT',any(b.get('type')=='browser' for b in obj.get('result',{}).get('bindings',[])))
+                  break
+          PY

@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inspectBrowserDestination,shouldInspectBrowser,inspectBrowserFallback} from './browser-location-preview.mjs';
+const src='https://www.google.com/maps?ftid=0xabc:0x12345678';
+const dest='https://www.google.com/maps/place/Example/@13.111,100.222,17z/data=!4m5!3m4!1s0xabc:0x12345678!8m2!3d13.123456!4d100.234567';
+const inspect=(url,extra={})=>inspectBrowserDestination(src,{url,status:200,...extra});
+test('unique same-id point only confirms, no coordinate publication',()=>{const result=inspect(dest);assert.equal(result.coordinateConfirmed,true);assert.equal(result.status,'pending');assert.equal('place' in result,false);assert.equal('lat' in result,false)});
+test('camera only cannot confirm',()=>assert.equal(inspect(dest.replace('!3d13.123456!4d100.234567','')).coordinateConfirmed,undefined));
+test('other shop never confirms',()=>assert.equal(inspect(dest.replace('0x12345678','0x98765432')).coordinateConfirmed,undefined));
+test('multiple points never confirm',()=>assert.equal(inspect(dest+'!3d13.2!4d100.3').coordinateConfirmed,undefined));
+test('challenge stops',()=>assert.equal(inspect(dest,{blocked:true}).reason,'verification'));
+test('403 stops',()=>assert.equal(inspect(dest,{status:403}).reason,'verification'));
+test('429 stops',()=>assert.equal(inspect(dest,{status:429}).reason,'verification'));
+test('unknown host stops',()=>assert.equal(inspect(dest.replace('www.google.com','example.com')).coordinateConfirmed,undefined));
+test('explicit URL skips browser',()=>assert.equal(shouldInspectBrowser({url:new URL(dest)},{BROWSER_LOCATION_QA:'1',BROWSER_LOCATION_PROBE:{inspect(){}}}),false));
+test('off by default',()=>assert.equal(shouldInspectBrowser({url:new URL(src)},{}),false));
+test('verification never relaunches',()=>assert.equal(shouldInspectBrowser({url:new URL(src),lookupReason:'verification'},{BROWSER_LOCATION_QA:'1',BROWSER_LOCATION_PROBE:{inspect(){}}}),false));
+test('eligible URL only uses injected diagnostic',async()=>{let n=0;const result=await inspectBrowserFallback({url:new URL(src)},{BROWSER_LOCATION_QA:'1',BROWSER_LOCATION_PROBE:{inspect:async()=>{n++;return {url:dest,status:200}}}});assert.equal(n,1);assert.equal(result.coordinateConfirmed,true)});
