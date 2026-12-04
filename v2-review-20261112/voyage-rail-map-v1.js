@@ -99,7 +99,7 @@ function point(e){const m=map.getScreenCTM();if(!m)return null;const p=map.creat
 function pan(old,next){const a=point(old),b=point(next);if(a&&b){view[0]-=b.x-a.x;view[1]-=b.y-a.y;apply()}}
 function midpoint(a,b){return {clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2}}
 function distance(a,b){return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)}
-function fingers(e){return [...e.targetTouches].slice(0,2).map(t=>({identifier:t.identifier,clientX:t.clientX,clientY:t.clientY}))}
+function fingers(e){return Array.from(e.touches).filter(t=>map.contains(t.target)).sort((a,b)=>a.identifier-b.identifier).slice(0,2).map(t=>({identifier:t.identifier,clientX:t.clientX,clientY:t.clientY}))}
 function stopNative(e){if(e.cancelable)e.preventDefault()}
 map.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||e.button!==0)return;moved=false;pointers.set(e.pointerId,{clientX:e.clientX,clientY:e.clientY});});
 map.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const old=pointers.get(e.pointerId);if(!old)return;const next={clientX:e.clientX,clientY:e.clientY};if(!moved&&distance(old,next)<4)return;moved=true;try{map.setPointerCapture(e.pointerId)}catch{}pointers.set(e.pointerId,next);pan(old,next)});
