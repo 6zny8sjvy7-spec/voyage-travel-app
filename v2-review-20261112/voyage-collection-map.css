@@ -144,3 +144,6 @@
 /* Notes retain whitespace and inline text; links do not become separate cards. */
 .voyage-food-notes p,.ideas-note p,.voyage-location-notes{white-space:pre-wrap;overflow-wrap:anywhere}
 .voyage-food-notes a.voyage-note-link,.ideas-note a.voyage-note-link,.voyage-location-detail a.voyage-note-link{display:inline;margin:0;color:#215798;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;word-break:break-word}
+
+/* Map surface alone owns mobile pan and pinch; toolbar, notes and page scroll remain native. */
+.voyage-map-canvas,.voyage-map-canvas .maplibregl-canvas-container,.voyage-map-canvas .maplibregl-canvas,.voyage-map-canvas.leaflet-container{touch-action:none;overscroll-behavior:contain}

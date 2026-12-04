@@ -22,6 +22,30 @@ for(const [name,launcher] of [['Chromium',chromium],['WebKit',webkit]]){
   await box.locator('[data-line="suk"]').click();
   const v=await box.locator('svg').getAttribute('viewBox');await box.getByRole('button',{name:'放大',exact:true}).click();assert.notEqual(await box.locator('svg').getAttribute('viewBox'),v);
   await box.getByRole('button',{name:'重置',exact:true}).click();assert.equal(await box.locator('svg').getAttribute('viewBox'),v);
+  // Verify full app touch input on the actual SVG; native Chromium touch via CDP.
+  const rail=box.locator('svg');await rail.scrollIntoViewIfNeeded();await page.waitForTimeout(150);
+  const widthOf=async()=>Number((await rail.getAttribute('viewBox')).split(/ +/)[2]);
+  const readView=async()=>await rail.getAttribute('viewBox');
+  const originalWidth=await widthOf();const originalScroll=await page.evaluate(()=>scrollY);
+  const rect=await rail.boundingBox();const x=rect.x+rect.width*.45,y=rect.y+rect.height*.45;
+  const fingers=(d,dx=0,dy=0)=>[{x:x-d+dx,y:y+dy,id:1},{x:x+d+dx,y:y+dy,id:2}];
+  const client=name==='Chromium'?await ctx.newCDPSession(page):null;
+  const send=async(type,pts)=>{
+   if(client){await client.send('Input.dispatchTouchEvent',{type,touchPoints:pts});return}
+   await rail.evaluate((el,{type,pts})=>{
+    const touches=pts.map(p=>new Touch({identifier:p.id,target:el,clientX:p.x,clientY:p.y,screenX:p.x,screenY:p.y}));
+    const evt=new TouchEvent(type.toLowerCase(),{touches,targetTouches:touches,changedTouches:touches,bubbles:true,cancelable:true});
+    el.dispatchEvent(evt);if(!evt.defaultPrevented)throw Error('map gesture not canceled');
+   },{type,pts});
+  };
+  await send('touchStart',fingers(30));await send('touchMove',fingers(45));await send('touchMove',fingers(65));await send('touchEnd',[]);
+  assert.ok(await widthOf()<originalWidth,'pinch out must zoom in');
+  const zoomed=await widthOf();await send('touchStart',fingers(65));await send('touchMove',fingers(42));await send('touchMove',fingers(25));await send('touchEnd',[]);assert.ok(await widthOf()>zoomed,'pinch in must zoom out');
+  const beforePan=await readView();await send('touchStart',[{x,y,id:1}]);await send('touchMove',[{x:x+30,y:y+24,id:1}]);await send('touchEnd',[]);assert.notEqual(await readView(),beforePan,'one finger pans map');
+  assert.ok(Math.abs(await page.evaluate(()=>scrollY)-originalScroll)<=1,'touch map should not scroll app');await client?.detach();
+  await box.getByRole('button',{name:'重置',exact:true}).click();
+  console.log('TOUCH_PASS '+name+' pinch out/in, pan, unchanged document scroll; '+(client?'native CDP touches':'dispatched WebKit TouchEvents'));
+
   await box.getByRole('button',{name:'全螢幕',exact:true}).click();assert.match(await box.getAttribute('class'),/vrm-full/);await box.getByRole('button',{name:'關閉全螢幕',exact:true}).click();
   async function pick(code,action){await box.locator('[data-station="'+code+'"]').focus();await page.keyboard.press('Enter');await box.getByRole('button',{name:action,exact:true}).click()}
   await box.locator('[data-station="CEN"] circle').first().tap();await box.getByRole('button',{name:'設為出發站',exact:true}).click();await pick('E4','設為抵達站');

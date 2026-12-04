@@ -39,8 +39,9 @@ const style=make('style');style.textContent=`
 #voyageRailMap button{font:inherit;cursor:pointer}
 #voyageRailMap .vrm-filter{padding:5px 9px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);font-size:12px;font-weight:700;white-space:nowrap}
 #voyageRailMap .vrm-filter[aria-pressed=true]{background:#405fc7;color:white;border-color:#405fc7}
-#voyageRailMap .vrm-frame{position:relative;background:#f7faf9;border:1px solid #dce5e3;border-radius:12px;overflow:hidden}
-#voyageRailMap svg{display:block;width:100%;height:clamp(260px,58vw,550px);touch-action:none;user-select:none}
+#voyageRailMap .vrm-frame{position:relative;background:#f7faf9;border:1px solid #dce5e3;border-radius:12px;overflow:hidden;touch-action:none;overscroll-behavior:contain}
+#voyageRailMap svg{display:block;width:100%;height:clamp(260px,58vw,550px);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#voyageRailMap svg *{touch-action:none}
 #voyageRailMap .vrm-controls{position:absolute;right:7px;top:7px;display:grid;gap:5px}
 #voyageRailMap .vrm-controls button{width:35px;height:35px;padding:0;border:1px solid #dce3e6;border-radius:8px;background:white;color:#34415b;font-size:20px}
 #voyageRailMap .vrm-info{background:var(--soft,#f0f3fc);padding:10px;border-radius:11px;margin-top:10px;min-width:0}
@@ -91,11 +92,36 @@ const plus=btn('＋',()=>zoom(1.45)),minus=btn('−',()=>zoom(1/1.45)),resetButt
 for(const [b,label] of [[plus,'放大'],[minus,'縮小'],[resetButton,'重置'],[expand,'全螢幕']]){b.setAttribute('aria-label',label);controls.append(b)}
 function toggleFull(on){if(full===on)return;full=on;if(on){oldOverflow=D.body.style.overflow;D.body.style.overflow='hidden'}else D.body.style.overflow=oldOverflow;details.classList.toggle('vrm-full',on);expand.textContent=on?'×':'⛶';expand.setAttribute('aria-label',on?'關閉全螢幕':'全螢幕');if(on)details.open=true}
 D.addEventListener('keydown',e=>{if(e.key==='Escape'&&full)toggleFull(false)});details.addEventListener('toggle',()=>{if(!details.open&&full)toggleFull(false)});
-const pointers=new Map();let lastDistance=0;
+// Mouse/pen use pointer events. Touch uses a non-passive SVG-local gesture
+// handler, including Safari. Do not disable scrolling anywhere else.
+const pointers=new Map();let touchState=null;
 function point(e){const m=map.getScreenCTM();if(!m)return null;const p=map.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(m.inverse())}
-map.addEventListener('pointerdown',e=>{if(pointers.size===0)moved=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2){const [a,b]=[...pointers.values()];lastDistance=Math.hypot(a.x-b.x,a.y-b.y);moved=true}});
-map.addEventListener('pointermove',e=>{const old=pointers.get(e.pointerId);if(!old)return;const next={x:e.clientX,y:e.clientY};if(pointers.size===2){pointers.set(e.pointerId,next);const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(lastDistance>0&&d>0){const p=point({clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2});if(p)zoom(d/lastDistance,p.x,p.y)}lastDistance=d;return}const dx=next.x-old.x,dy=next.y-old.y;if(!moved&&Math.abs(dx)+Math.abs(dy)<4)return;moved=true;try{map.setPointerCapture(e.pointerId)}catch{}pointers.set(e.pointerId,next);const p=point(e),q=point({clientX:old.x,clientY:old.y});if(p&&q){view[0]-=p.x-q.x;view[1]-=p.y-q.y;apply()}});
-const end=e=>{pointers.delete(e.pointerId);lastDistance=0};map.addEventListener('pointerup',end);map.addEventListener('pointercancel',end);map.addEventListener('lostpointercapture',end);map.addEventListener('wheel',e=>{e.preventDefault();const p=point(e);if(p)zoom(e.deltaY<0?1.18:1/1.18,p.x,p.y)},{passive:false});
+function pan(old,next){const a=point(old),b=point(next);if(a&&b){view[0]-=b.x-a.x;view[1]-=b.y-a.y;apply()}}
+function midpoint(a,b){return {clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2}}
+function distance(a,b){return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)}
+function fingers(e){return [...e.targetTouches].slice(0,2).map(t=>({identifier:t.identifier,clientX:t.clientX,clientY:t.clientY}))}
+function stopNative(e){if(e.cancelable)e.preventDefault()}
+map.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||e.button!==0)return;moved=false;pointers.set(e.pointerId,{clientX:e.clientX,clientY:e.clientY});});
+map.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const old=pointers.get(e.pointerId);if(!old)return;const next={clientX:e.clientX,clientY:e.clientY};if(!moved&&distance(old,next)<4)return;moved=true;try{map.setPointerCapture(e.pointerId)}catch{}pointers.set(e.pointerId,next);pan(old,next)});
+const end=e=>pointers.delete(e.pointerId);map.addEventListener('pointerup',end);map.addEventListener('pointercancel',end);map.addEventListener('lostpointercapture',end);map.addEventListener('pointerleave',e=>{if(!map.hasPointerCapture(e.pointerId))end(e)});
+map.addEventListener('touchstart',e=>{stopNative(e);const points=fingers(e);if(!points.length)return;
+ if(!touchState){moved=false;touchState={points,station:e.target.closest?.('[data-station]')||null,start:points[0]};}
+ else touchState.points=points;
+ if(points.length>1){moved=true;touchState.station=null;}
+},{passive:false});
+map.addEventListener('touchmove',e=>{stopNative(e);if(!touchState)return;const next=fingers(e),old=touchState.points;if(!next.length)return;
+ if(old.length!==next.length||next.some((p,i)=>p.identifier!==old[i].identifier)){touchState.points=next;if(next.length>1){moved=true;touchState.station=null}return}
+ if(next.length===2){moved=true;touchState.station=null;const prior=distance(old[0],old[1]),current=distance(next[0],next[1]),from=midpoint(old[0],old[1]),to=midpoint(next[0],next[1]);const anchor=point(from);if(anchor&&prior>0&&current>0){zoom(current/prior,anchor.x,anchor.y);pan(from,to)}}
+ else{if(!moved&&distance(touchState.start,next[0])<4)return;moved=true;touchState.station=null;pan(old[0],next[0])}
+ touchState.points=next;
+},{passive:false});
+map.addEventListener('touchend',e=>{stopNative(e);if(!touchState)return;const remaining=fingers(e);if(remaining.length){touchState.points=remaining;return}
+ const station=!moved&&touchState.station;touchState=null;if(station?.isConnected)station.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:W}));
+},{passive:false});
+map.addEventListener('touchcancel',e=>{stopNative(e);touchState=null;moved=true},{passive:false});
+for(const type of ['gesturestart','gesturechange','gestureend'])map.addEventListener(type,stopNative,{passive:false});
+W.addEventListener('blur',()=>{touchState=null;pointers.clear();moved=true});
+map.addEventListener('wheel',e=>{e.preventDefault();const p=point(e);if(p)zoom(e.deltaY<0?1.18:1/1.18,p.x,p.y)},{passive:false});
 function refresh(){const trip=U.current(),isThai=W.VoyageRegionV4?.countryCode(trip)==='TH',key=String(trip?.id)+'|'+String(trip?.country);details.hidden=!isThai;if(lastTrip!==key){lastTrip=key;picked=null;updateInfo(null);if(full)toggleFull(false);details.open=false;filter='all';for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.line==='all'));render()}if(D.body.dataset.tab!=='transport'&&full)toggleFull(false)}
 D.addEventListener('voyage-trip-changed',refresh);new MutationObserver(refresh).observe(D.body,{attributes:true,attributeFilter:['data-tab']});refresh();
 W.VoyageRailMapQA={layout,refresh};
