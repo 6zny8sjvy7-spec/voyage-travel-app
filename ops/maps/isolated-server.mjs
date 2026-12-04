@@ -218,7 +218,7 @@ const server=http.createServer(async (req,res)=>{
           '/voyage-travel-app/v2-review-20261112/leaflet.');
       }
       res.setHeader('Content-Security-Policy',
-        "connect-src 'self' https://tiles.openfreemap.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com "+(process.env.VOYAGE_QA_WORKER_URL?new URL(process.env.VOYAGE_QA_WORKER_URL).origin:""));
+        "connect-src 'self' https://tiles.openfreemap.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com "+(process.env.VOYAGE_QA_FX_FIXTURE==='1'?"https://api.frankfurter.dev https://open.er-api.com ":"")+(process.env.VOYAGE_QA_WORKER_URL?new URL(process.env.VOYAGE_QA_WORKER_URL).origin:""));
     }
     res.writeHead(200,{'Content-Type':mime[path.extname(local)]||'application/octet-stream','Cache-Control':'no-store'});
     return res.end(bytes);

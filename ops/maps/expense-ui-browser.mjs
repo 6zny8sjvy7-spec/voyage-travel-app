@@ -22,7 +22,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await page.evaluate(()=>{window.VoyageFriendsIdentity={name:()=> 'C'};window.VoyageUI.showPage('expenses')});
   const content=page.locator('#v1Content');
   await content.getByText('個人支出',{exact:true}).waitFor();
-  await page.waitForFunction(()=>document.getElementById('v2FXResult')?.textContent.includes('Frankfurter'));
+  await page.waitForFunction(()=>document.getElementById('v2FXResult')?.textContent.includes('Frankfurter'),null,{timeout:12000}).catch(async e=>{console.log('FX_TEST_DIAGNOSTIC',seen,errors,await page.locator('#v2FXResult').textContent());throw e});
   const before=await page.evaluate(()=>JSON.stringify(VoyageUI.current()));
   await content.getByText(/2026\/12\/01 · 1 筆/).click();
   await content.getByText(/Old shared purchase/).click();
