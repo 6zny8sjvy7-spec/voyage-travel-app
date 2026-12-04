@@ -50,7 +50,7 @@ export async function locateWithBrowser(resolved,env,name=''){
  const usage=Number(env.BROWSER_QA_ACCOUNT_USAGE_MS);
  if(env.BROWSER_QA_ACCOUNT_USAGE_MS==null||env.BROWSER_QA_ACCOUNT_USAGE_MS===''||!Number.isFinite(usage)||usage<0)return pending('browser-usage-unverified');
  try{
-   await env.LOCATIONS.prepare(quotaSchema).run();
+   await env.LOCATIONS.prepare(quotaSchema).bind().run();
    const slot=await reserveBrowser(env.LOCATIONS,{freeConfirmed:true,accountUsageMs:usage,activeSessions:limits.activeSessions.length,allowedAcquisitions:limits.allowedBrowserAcquisitions});
    if(!slot.allowed)return pending('browser-quota-or-wait',true);
  }catch{return pending('browser-quota-unavailable')}
