@@ -63,16 +63,17 @@ export async function locateWithBrowser(resolved,env,name=''){
    const code='async (ctx) => ('+inspectPage.toString()+')(ctx,'+JSON.stringify(resolved.url.href)+')';
    const response=await b.script(code,{sessionId:id,library:'puppeteer',timeout:7000});
    if(response.status===429)result=pending('browser-rate-limit',true);
-   else if(response.status===403)result=pending('verification');
+   else if(response.status===403)result=pending('browser-provider-denied');
    else if(!response.ok)result=pending('browser-provider-unavailable',true);
    else {
      const body=await response.json();
      result=body?.success===true?isolatedBrowserPoint(resolved.url.href,body.result,name,preview):pending('browser-destination-unverified');
    }
- }catch{result=pending('browser-provider-unavailable',true)}
+ }catch(e){const status=Number(e?.status||e?.statusCode)||Number(String(e?.message||'').match(/\b(403|429)\b/)?.[1]);result=status===429||/browser limit reached/i.test(String(e?.message||''))?pending('browser-rate-limit',true):status===403?pending('browser-provider-denied'):pending('browser-provider-unavailable',true)}
  finally{
    if(id)try{const end=await b.closeSession(id);closed=end==='closed'||end?.status==='closed';}catch{}
  }
+ if(!id)return result||pending('browser-provider-unavailable',true);
  if(!closed)return pending('browser-close-unconfirmed',true);
  return {...result,browserElapsedMs:Date.now()-start,browserClosed:true};
 }

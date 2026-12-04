@@ -62,3 +62,20 @@ test('production bookmark URL resolves once and second member reuses stored poin
  const saved=JSON.parse(sqlite.prepare('SELECT result FROM location_queue').get().result);assert.equal(saved.place.bookmarkOrigin,'browser-resolved-url');assert.equal(saved.place.previewOnly,false);
 });
 test('production explicit opt-out never launches',async t=>{const {env,calls}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;env.BROWSER_BOOKMARKS='0';assert.equal(await locateWithBrowser(q,env),null);assert.deepEqual(calls,[])});
+
+test('clean identity uses normal browser directly after short redirect, not redundant HTTP probe',async t=>{
+ const {env,calls}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;delete env.BROWSER_QA_ACCOUNT_USAGE_MS;
+ const requests=[];
+ t.mock.method(globalThis,'fetch',async u=>{requests.push(new URL(u).hostname);if(new URL(u).hostname==='maps.app.goo.gl')return new Response(null,{status:302,headers:{location:src}});throw Error('unexpected HTTP probe')});
+ const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureBrowser123',country:'TH',name:'Fixture'})});
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located');assert.deepEqual(calls,['acquire','script','close']);assert.deepEqual(requests,['maps.app.goo.gl']);
+});
+test('explicit short-link 403 stops Google access without launching another browser',async t=>{
+ const {env,calls}=fixture(t);let hits=0;t.mock.method(globalThis,'fetch',async()=>{hits++;return new Response(null,{status:403})});
+ const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureDenied123',country:'TH'})});
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.reason,'verification');assert.equal(hits,1);assert.deepEqual(calls,[]);
+});
+test('acquisition failure retains its actual rate limit instead of claiming close failed',async t=>{
+ const {env,calls}=fixture(t);env.BROWSER.acquire=async()=>{calls.push('acquire');throw Error('Browser limit reached')};
+ const result=await locateWithBrowser(q,env);assert.equal(result.reason,'browser-rate-limit');assert.equal(result.retryable,true);assert.deepEqual(calls,['acquire']);
+});

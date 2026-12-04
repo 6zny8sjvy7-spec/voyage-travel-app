@@ -7,7 +7,7 @@ import {thaiTranslator,nativeTerm,termLanguage} from './translation.mjs';
 import {enqueue,jobURL,resolveQueued,runQueue} from './positions-queue.mjs';
 import {retainedIdentity,publicReference,referencePosition} from './public-reference.mjs';
 import {destinationAddress,lookupAddressIndex} from './address-evidence.mjs';
-import {locateWithBrowser} from './browser-location-native.mjs';
+import {locateWithBrowser,browserEligible} from './browser-location-native.mjs';
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -183,9 +183,19 @@ async function locate(url,env,name='',country='TH'){
     const cached=publish(retained?.status==='verified-independent'?retained:null);
     if(cached)return cached;
   }
+  // Clean canonical identities use ordinary browser navigation directly.
+  // Do not make an extra HTTP probe of the same page before browser navigation.
+  let browserResult=null;
+  const browserFirst=!locked&&retained?.status!=='identity-conflict'&&browserEligible(resolved,env);
+  if(browserFirst){
+    browserResult=await locateWithBrowser(resolved,env,name);
+    if(browserResult?.status==='located')return !browserResult.previewOnly&&name.trim()?{...browserResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:browserResult;
+    if(browserResult?.reason==='verification')resolved={...resolved,lookupReason:'verification'};
+    if(browserResult?.retryable)return browserResult;
+  }
   // Before remote open-index/name lookups, resolve a normal canonical redirect.
   // A saved exact identity remains the fastest path; do not replace it.
-  if(!locked){
+  if(!locked&&!browserFirst){
     resolved=await destination(resolved.url.href,fetch);
     if(resolved.url){
       locked=lockDestination(resolved.url);
@@ -198,12 +208,7 @@ async function locate(url,env,name='',country='TH'){
   }
   // Native Binding fallback is now wired into the authenticated resolver.
   // Single user-selected bookmark URL only; no bulk crawling or page content storage.
-  let browserResult=null;
-  if(!locked&&retained?.status!=='identity-conflict'){
-    browserResult=await locateWithBrowser(resolved,env,name);
-    if(browserResult?.status==='located')return !browserResult.previewOnly&&name.trim()?{...browserResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:browserResult;
-    if(browserResult?.reason==='verification')return browserResult;
-  }
+  // Browser is attempted at most once. Independent data remains usable on denial.
   const target=destinationAddress(resolved.url,country);
   const translate=thaiTranslator(env,regions[country].language);
   let indexed=null;
@@ -227,7 +232,7 @@ async function locate(url,env,name='',country='TH'){
     const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
     if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable')result={...result,fallbackStatus:'named-provider-unavailable'};
   }
-  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'){
+  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'&&!['verification','rate-limited'].includes(resolved.lookupReason)&&!browserResult?.reason?.includes('denied')){
     const ref=await publicReference({identity:id,name,country,language:regions[country].language,languageOf:termLanguage,
       translate,userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
     if(ref?.status==='verified-reference'&&withinRegion(ref.point,country)){
@@ -238,7 +243,7 @@ async function locate(url,env,name='',country='TH'){
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
-    return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||browserResult?.reason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
+    return {...lockedResult,...failure(lockedResult?.reason||browserResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
   }
   const published=publishIndependentPosition(result.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'});

@@ -33,6 +33,14 @@
     'share-destination-unconfirmed':'無法確認分享網址目的地',
     'authentication-required':'定位服務需要有效登入',
     'rate-limited':'定位服務暫時達到用量限制',
+    'browser-rate-limit':'瀏覽器目前有使用頻率限制，稍後自動重試',
+    'browser-quota-or-wait':'瀏覽器免費額度或啟動間隔限制，稍後自動重試',
+    'browser-quota-unavailable':'瀏覽器額度帳本暫時無法讀寫',
+    'browser-limit-unverified':'瀏覽器服務未回傳有效額度資訊',
+    'browser-provider-denied':'Cloudflare 瀏覽器服務拒絕請求，非店家網址錯誤',
+    'browser-provider-unavailable':'Cloudflare 瀏覽器暫時無法啟動或執行',
+    'browser-close-unconfirmed':'瀏覽器關閉狀態未確認',
+    'browser-destination-unverified':'瀏覽器未能確認目的地座標',
     'no-redirect':'短網址無法開啟，可更換 Google Maps 網址',
     'destination-coordinate-unverified':'尚缺同一地點的座標證據',
     'same-identity-coordinates-conflict':'同一地點的座標來源有差異',
@@ -46,7 +54,8 @@
   };
   function statusLabel(value){
     if(value.place)return '已定位';
-    if(['network','provider-unavailable','rate-limited','authentication-required','verification'].includes(value.reason))return '待重新定位';
+    if(['browser-rate-limit','browser-quota-or-wait'].includes(value.reason))return '等待定位額度';
+    if(String(value.reason||'').startsWith('browser-')||['network','provider-unavailable','rate-limited','authentication-required','verification'].includes(value.reason))return '待重新定位';
     if(value.reason==='google-coordinate-license-unverified'||value.reason==='location-service-unconfigured')return '定位服務待確認';
     if(value.reason==='background-check'||value.status==='loading')return '定位中…';
     if(value.reason==='destination-coordinate-unverified'||value.reason==='no-explicit-destination-coordinate')return '尚未取得座標';
