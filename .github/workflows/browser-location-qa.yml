@@ -13,33 +13,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs
-      - name: Check Cloudflare existing credential capability without browser execution or deployment
-        env:
-          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import os,json,urllib.request,urllib.error
-          token=os.environ.get('CF_QA_TOKEN')
-          if not token:
-              print('CF_BROWSER_PERMISSION missing credential');raise SystemExit(0)
-          root='https://api.cloudflare.com/client/v4'
-          def get(path):
-              try:
-                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
-                  with urllib.request.urlopen(req,timeout=20) as res:return res.status,json.load(res)
-              except urllib.error.HTTPError as exc:return exc.code,{}
-          status,accounts=get('/accounts?per_page=50')
-          if status!=200:
-              print('CF_ACCOUNT_LOOKUP',status);raise SystemExit(0)
-          for a in accounts.get('result',[]):
-              aid=a['id']
-              st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b')
-              if st==200 and d.get('result',{}).get('name')=='voyage-location':
-                  for suffix in ['/browser-rendering/devtools/session','/workers/subdomain','/workers/scripts/voyage-location-candidate/settings','/workers/scripts/voyage-location-candidate/script-settings']:
-                      st,obj=get('/accounts/'+aid+suffix)
-                      print('CF_READ_ONLY',suffix,st)
-                      if st==200 and suffix.endswith('/settings'):
-                          print('CF_BROWSER_BINDING_PRESENT',any(b.get('type')=='browser' and b.get('name')=='BROWSER' for b in obj.get('result',{}).get('bindings',[])))
-                  break
-          PY
+      - run: node --test ops/maps/browser-smoke/binding-lifecycle.test.mjs ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs
