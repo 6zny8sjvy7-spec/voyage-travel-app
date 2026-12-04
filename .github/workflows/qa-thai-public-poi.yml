@@ -37,3 +37,51 @@ jobs:
               print('TAT_DATA',len(raw),'bytes',len(rows),'records','first_keys',sorted(rows[0]) if rows else [],'actual_name_matches',counts)
           except Exception as e: print('TAT_SOURCE_UNAVAILABLE',type(e).__name__,str(e)[:140])
           PY
+
+  full-osm-and-aliases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download independent regional POIs, not Google data
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps pyarrow
+          overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/places.parquet
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          curl --fail --location --max-time 120 --retry 1 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
+          osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/th.osm.pbf -o /tmp/bkk.osm.pbf
+          osmium tags-filter /tmp/bkk.osm.pbf nwr/name nwr/name:en nwr/name:th nwr/alt_name nwr/addr:housenumber -o /tmp/named.osm.pbf
+          osmium export /tmp/named.osm.pbf --attributes=type,id -f geojsonseq -o /tmp/named.jsonl
+      - name: Public POI alias and specific civic address audit
+        run: |
+          python - <<'PY'
+          import json,unicodedata,pyarrow.parquet as pq
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',str(s or '')).lower() if unicodedata.category(c)[0] in 'LMN')
+          patterns=[norm(x) for x in ['Smoothies Drink','Smoothie Drink','เจ๊หมู','เจ๊หมูสะพานหัน','Auntie Mhoo','Aunty Mhoo','Auntie Moo','Aunty Moo','168 Hostel']]
+          def matches(names):return [i for i,p in enumerate(patterns) if any(p in norm(n) for n in names)]
+          def strings(v):
+              if isinstance(v,str):yield v
+              elif isinstance(v,dict):
+                  for x in v.values():yield from strings(x)
+              elif isinstance(v,list):
+                  for x in v:yield from strings(x)
+          counts=[0]*len(patterns)
+          for batch in pq.ParquetFile('/tmp/places.parquet').iter_batches(columns=['id','names','addresses','sources','operating_status'],batch_size=10000):
+              for row in batch.to_pylist():
+                  names=list(strings(row['names']))
+                  m=matches(names)
+                  for i in m:counts[i]+=1
+                  if m:print('OVERTURE_ALIAS',m,json.dumps({'id':row['id'],'names':row['names'],'addresses':row['addresses'],'status':row['operating_status'],'licenses':sorted(set(str(x.get('license')) for x in row['sources'] or []))},ensure_ascii=False))
+          print('OVERTURE_ALIAS_COUNTS',counts)
+          counts=[0]*len(patterns);total=0
+          for line in open('/tmp/named.jsonl'):
+              try:row=json.loads(line.lstrip('\x1e'))
+              except ValueError:continue
+              p=row.get('properties',{});total+=1
+              names=[v for k,v in p.items() if k=='name' or k.startswith('name:') or k in ('alt_name','official_name')]
+              m=matches(names)
+              for i in m:counts[i]+=1
+              if m or str(p.get('addr:housenumber')) in ('570','1230'):
+                  print('OSM_ALIAS',m,json.dumps({k:v for k,v in p.items() if k in ['@id','@type','name','name:en','name:th','alt_name','addr:housenumber','addr:street','addr:postcode','amenity','shop','building']},ensure_ascii=False),json.dumps(row.get('geometry'))[:350])
+          print('OSM_ALIAS_COUNTS',counts,'records',total)
+          PY
