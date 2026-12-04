@@ -7,7 +7,7 @@
 ## 免費與驗收
 Workers Free，不綁卡、不升級；600 秒/UTC 日、每 20 秒啟動一個新瀏覽器、最多三個並行。每次完成關閉，按已確認關閉的實測耗時校正本機保守預留；不把估計當帳務，實際 provider 為準。共用 session 可減少啟動次數但必須證明不耗空閒額度、跨請求不互相干擾、保護資料後才能採用；目前未上線共用 session。50/70/85/95% 帳號用量警報待實際驗證。
 ## 發布
-不重跑已完成的控制台單店 7.354 秒測試，不預熱使用者未定位收藏。候選必須通過隔離回歸、單檔一致性及真正正式 authenticated locator 的座標回傳/持久化/出釘，跨裝置同步待驗證不得誤稱完成。此前正式版本 bookmark3 真實測試 HTTP200 pending browser-provider-unavailable，7367ms，非成功。修正候選 bookmark4 尚未部署，實際失敗須以新增的安全階段診斷確認。原 Worker D1、BROWSER、變數、秘密及排程保留；未取得控制台寫權不得宣稱已部署。不要要求重建 token 或重複登入。
+不重跑已完成的控制台單店 7.354 秒測試，不預熱使用者未定位收藏。候選必須通過隔離回歸、單檔一致性及真正正式 authenticated locator 的座標回傳/持久化/出釘，跨裝置同步待驗證不得誤稱完成。此前正式版本 bookmark3 真實測試 HTTP200 pending browser-provider-unavailable，7367ms，非成功。bookmark4 已由使用者部署，獨立線上驗收 run 47299486924 成功：HTTP200、located、browser-resolved-url、24.8820179/121.2858766，3457ms、browserElapsedMs 1524、browserClosed true，第二次同一網址讀取 711ms 且兩座標完全一致。確認真實 resolverRevision bookmark4。此證據僅證實單筆線上定位、保存後讀取；尚未確認所有收藏、多人手機出釘、額度警報及長期穩定性。原 Worker D1、BROWSER、變數、秘密及排程保留；未取得控制台寫權不得宣稱已部署。不要要求重建 token 或重複登入。
 
 ## 本輪補充（唯一現行規則）
-正式腳本必須在真實 Chromium/Puppeteer 中執行同一個序列化函式，不能僅以假 BROWSER 回傳作為腳本驗收。以隔離 HTTPS 測試頁重現正常轉址、慢 DOM、同頁網址更新、403/429、外部轉址；不使用使用者收藏、不消耗 Cloudflare 額度。主文件 HTTP 2xx 且同一導航的明示目的地才可接受，403/429/驗證不繞過。腳本回傳分類及 provider 數字錯誤碼，不記錄網址或原始錯誤內容。真正 Cloudflare 仍須以 live authenticated result 驗收。
+正式腳本必須在真實 Chromium/Puppeteer 中執行同一個序列化函式，不能僅以假 BROWSER 回傳作為腳本驗收。以隔離 HTTPS 測試頁重現正常轉址、慢 DOM、同頁網址更新、403/429、外部轉址；不使用使用者收藏、不消耗 Cloudflare 額度。主文件 HTTP 2xx 且同一導航的明示目的地才可接受，403/429/驗證不繞過。腳本回傳分類及 provider 數字錯誤碼，不記錄網址或原始錯誤內容。真正 Cloudflare 單筆 authenticated locator 與快取讀取已通過，正式前端發布及實機出釘為後續確認項。
