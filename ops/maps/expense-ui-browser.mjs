@@ -28,7 +28,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await content.getByText(/Old shared purchase/).click();
   assert.match(await content.innerText(),/old locked/);
   await content.getByText(/泰銖.*待結算/).click();
-  assert.match(await content.innerText(),/B 應付給 A/);
+  await content.getByText(/B 應付給 A/).waitFor();assert.match(await content.innerText(),/B 應付給 A/);
   assert.equal(await page.evaluate(()=>JSON.stringify(VoyageUI.current())),before);
   await content.getByRole('button',{name:'＋ 新增費用',exact:true}).click();
   const dialog=page.locator('#v1Dialog');
@@ -56,12 +56,12 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   await content.getByRole('button',{name:'個人支出',exact:true}).click();
   assert.equal(await content.getByLabel('查看個人支出').inputValue(),'C');
   assert.match(await content.innerText(),/148\.20/);
-  await content.getByText(/2026\/12\/04 · 1 筆/).click();assert.match(await content.innerText(),/水果.*60\.00/);
+  await content.getByText(/2026\/12\/04 · 1 筆/).click();await content.getByText(/水果.*60\.00/).waitFor();assert.match(await content.innerText(),/水果.*60\.00/);
   await content.getByRole('button',{name:'← 返回費用紀錄',exact:true}).click();
   await content.getByRole('button',{name:'我的旅行結算',exact:true}).click();
   assert.equal(await content.getByLabel('查看旅伴結算').inputValue(),'C');
   assert.match(await content.innerText(),/曾替他人代墊/);assert.match(await content.innerText(),/抵銷後最終結算/);
-  await content.getByLabel('查看旅伴結算').selectOption('B');
+  await content.getByLabel('查看旅伴結算').selectOption('B');await page.waitForTimeout(100);
   assert.equal(await content.getByRole('button',{name:'登記付款',exact:true}).count(),0);
   await content.getByRole('button',{name:'← 返回費用紀錄',exact:true}).click();
   mode='fallback';const backup=await page.evaluate(()=>VoyageExpenseFX.get('THB',{force:true}));assert.equal(backup.source,'ExchangeRate-API');assert.equal(backup.rate,.98);

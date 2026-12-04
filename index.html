@@ -817,7 +817,7 @@ function recordSettlementPayment(t,who,x,cur){
 pages.personalSettlement=box=>{
  const t=current(),people=[...new Set(t.people||[])],key=String(t.id),identity=settlementIdentity(t),selected=people.includes(settlementSelected.get(key))?settlementSelected.get(key):identity||people[0];if(!selected)return;
  box.append(E("div",{class:"v1-actions"},[button("← 返回費用紀錄",()=>showPage("expenses"))]),E("h2",{text:"我的旅行結算"}),E("p",{class:"v1-sub",text:t.name+" · 依現有費用即時計算；不會鎖定旅行。"}));
- const chooser=E("select",{"aria-label":"查看旅伴結算"});for(const p of people)chooser.append(E("option",{value:p,text:p+(p===identity?"（自己）":"")}));chooser.value=selected;chooser.onchange=()=>{settlementSelected.set(key,chooser.value);renderMore()};box.append(chooser);
+ const chooser=E("select",{"aria-label":"查看旅伴結算"});for(const p of people)chooser.append(E("option",{value:p,text:p+(p===identity?"（自己）":"")}));chooser.value=selected;chooser.onchange=()=>{settlementSelected.set(key,chooser.value);U.renderMore()};box.append(chooser);
  const data=personalSettlement(t,selected),expanded=settlementExpanded.get(key+"|"+selected)||new Set();settlementExpanded.set(key+"|"+selected,expanded);
  box.append(E("div",{class:"v1-metrics"},[metric(D.money(data.twdShare,"TWD"),"個人總花費（約台幣）"),metric(D.money(data.twdPaid,"TWD"),"已支付（約台幣）"),metric(D.money(data.twdAdvance,"TWD"),"曾替他人代墊（約台幣）")]),E("p",{class:"v1-sub",text:"只計入已記帳費用；機票、住宿若未記帳不會自動計入。還款不算旅行花費。"}));
  if(data.missingRate||data.invalid)box.append(E("p",{class:"v1-warning",text:"部分帳目缺少匯率或有效分攤資料，總額可能不完整。"}));
