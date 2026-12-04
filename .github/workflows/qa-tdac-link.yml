@@ -1,0 +1,28 @@
+name: VOYAGE TDAC reminder acceptance
+on:
+  push:
+    branches: [qa/tdac-link-20261204]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Regression and offline shell
+        run: |
+          node --check v2-review-20261112/voyage-home-approved-cards.js
+          node --test ops/maps/collection-ui.test.mjs ops/maps/itinerary-single-map.test.mjs ops/maps/offline-shell.test.mjs ops/maps/current-hero.test.mjs ops/maps/rc4-lifecycle.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/thai-worker/browser-location-native.test.mjs
+      - name: Isolated TDAC mobile acceptance
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+          VOYAGE_QA_FX_FIXTURE=1 VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/tdac.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/tdac.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/tdac.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/maps/tdac-link-browser.mjs
