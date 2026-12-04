@@ -1481,3 +1481,94 @@ jobs:
                   finally:page.close()
               browser.close()
           PY
+
+  destination-identity-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: verify browser destination identity')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install --disable-pip-version-check playwright==1.51.0 && python -m playwright install --with-deps chromium
+      - name: One-time visible URL identity verification (no coordinate export)
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          import hashlib
+          from playwright.sync_api import sync_playwright
+          targets=['b3495b27910fae40e6b45eb52e96b014396d5d707d8ed537f3556445081be716','82bb787b490e55426a208d31292d6263823fe176ccfd0a114c98af66402228db']
+          rows=select("SELECT url FROM location_queue LIMIT 20000")
+          from urllib.parse import urlsplit,unquote,parse_qs
+          def identity(url):
+              u=urlsplit(url); q=parse_qs(u.query); path=unquote(u.path)
+              raw=next((q[k][0] for k in ('ftid','query_place_id','place_id','cid') if q.get(k)),'')
+              if not raw:
+                  for k in ('q','query'):
+                      v=(q.get(k) or [''])[0]
+                      if v.startswith('place_id:'):raw=v[9:];break
+              if not raw:
+                  m=re.search(r'!1s([\w:-]{8,})(?:!|$)',path)
+                  raw=m.group(1) if m else ''
+              if re.fullmatch(r'0x[0-9a-f]+:0x[0-9a-f]+',raw,re.I):return 'cid:'+str(int(raw.split(':')[1],16))
+              if raw.isdigit():return 'cid:'+str(int(raw))
+              return 'place:'+raw if raw else ''
+          def point(url):
+              u=urlsplit(url);path=unquote(u.path);q=parse_qs(u.query)
+              if '/maps/place/' not in path or '/maps/dir/' in path or 'origin' in q or 'waypoints' in q:return None
+              m=list(re.finditer(r'!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)',path))
+              feature=re.search(r'!1s[\w:-]{8,}(?:!|$)',path)
+              if len(m)!=1 or not feature or m[0].start()<feature.start():return None
+              pair=tuple(map(float,m[0].groups()))
+              return pair if abs(pair[0])<=90 and abs(pair[1])<=180 else None
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              for i,h in enumerate(targets,1):
+                  urls=list(set(row['url'] for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==h))
+                  if not urls:print('IDENTITY_CASE',i,'no source URL');continue
+                  page=browser.new_page(locale='en-US',viewport={'width':1280,'height':900})
+                  seen=[]
+                  page.on('framenavigated',lambda frame:seen.append(frame.url) if frame==page.main_frame else None)
+                  try:
+                      response=page.goto(urls[0],wait_until='domcontentloaded',timeout=30000)
+                      page.wait_for_timeout(6500)
+                      body=page.locator('body').inner_text(timeout=5000);u=urlsplit(page.url)
+                      if '/sorry' in u.path or u.hostname=='consent.google.com' or re.search(r'unusual traffic|verify you are human|not a robot',body,re.I):
+                          print('IDENTITY_CASE',i,'verification or consent; stop',flush=True);break
+                      headings=page.locator('h1').all_inner_texts()
+                      matched=any(['smoothies drink healthy','auntie mhoo'][i-1] in x.lower() for x in headings)
+                      chain=[]; req=response.request if response else None
+                      while req:
+                          chain.append(req.url);req=req.redirected_from
+                      known={'google.com','www.google.com','maps.google.com','www.google.co.th','maps.google.co.th'}
+                      initial=[identity(v) for v in reversed(chain) if urlsplit(v).hostname in known and identity(v)]
+                      first=initial[0] if initial else ''
+                      final=identity(page.url); pnt=point(page.url)
+                      camera=re.search(r'@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)',unquote(u.path))
+                      independent_of_camera=bool(pnt and camera and pnt!=tuple(map(float,camera.groups())))
+                      page.wait_for_timeout(1500)
+                      stable=bool(pnt and point(page.url)==pnt and identity(page.url)==final)
+                      print('IDENTITY_CASE',i,'heading_match',matched,'original_redirect_identity_present',bool(first),'final_identity_present',bool(final),'same_identity',bool(first and first==final),'unique_ordered_place_point',bool(pnt),'different_from_camera',independent_of_camera,'stable_visible_url',stable,'http',response.status if response else None,flush=True)
+                      # Boolean evidence only; no coordinates or URLs logged, exported,
+                      # persisted, nor transferred to the application. Stop on restrictions.
+                  except Exception as e:print('IDENTITY_CASE',i,type(e).__name__,flush=True)
+                  finally:page.close()
+              browser.close()
+          PY
