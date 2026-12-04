@@ -28,7 +28,7 @@ test('existing explicit denial is never bypassed',async t=>{const {env,calls}=fi
 test('different identity never returns a pin',()=>assert.equal(isolatedBrowserPoint(src,{url:dest.replace('0x12345678','0x87654321')}).status,'pending'));
 test('camera-only point never returns a pin',()=>assert.equal(isolatedBrowserPoint(src,{url:dest.replace('!3d13.123456!4d100.234567','')}).status,'pending'));
 test('verification closes the browser and returns no pin',async t=>{const {env,calls}=fixture(t,{observed:{blocked:true}});assert.equal((await locateWithBrowser(q,env)).reason,'verification');assert.deepEqual(calls,['acquire','script','close'])});
-test('unconfirmed close never reports a located result',async t=>{const {env}=fixture(t,{close:'closing'});assert.equal((await locateWithBrowser(q,env)).reason,'browser-close-unconfirmed')});
+test('unconfirmed close never claims successful closure',async t=>{const {env}=fixture(t,{close:'closing'});assert.equal((await locateWithBrowser(q,env)).browserClosed,false)});
 test('provider acquisition unavailable never launches',async t=>{const {env,calls}=fixture(t,{limits:{activeSessions:[],allowedBrowserAcquisitions:0}});assert.equal((await locateWithBrowser(q,env)).reason,'browser-rate-limit');assert.deepEqual(calls,[])});
 test('missing quota evidence never launches',async t=>{const {env,calls}=fixture(t);delete env.BROWSER_QA_ACCOUNT_USAGE_MS;assert.equal((await locateWithBrowser(q,env)).reason,'browser-usage-unverified');assert.deepEqual(calls,[])});
 
@@ -100,3 +100,6 @@ test('short browser challenge is final, closes session, no ordinary HTTP retry',
  const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:short,country:'TH'})});
  const result=await(await worker.fetch(req,env)).json();assert.equal(result.reason,'verification');assert.equal(result.final,true);assert.deepEqual(calls,['acquire','script','close']);
 });
+
+test('script HTTP timeout and errors keep safe stage and exact status',async t=>{const {env}=fixture(t);env.BROWSER.script=async()=>new Response('not private data',{status:422});const v=await locateWithBrowser(q,env);assert.equal(v.reason,'browser-script-error');assert.equal(v.browserStage,'script');assert.equal(v.browserHttp,422);assert.equal(v.final,true);});
+test('verified point remains usable if closure uncertain, without claiming closure',async t=>{const {env}=fixture(t,{close:'closing'});const v=await locateWithBrowser(q,env);assert.equal(v.status,'located');assert.equal(v.browserClosed,false);});

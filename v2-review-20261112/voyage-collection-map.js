@@ -33,7 +33,13 @@
     'share-destination-unconfirmed':'無法確認分享網址目的地',
     'authentication-required':'定位服務需要有效登入',
     'rate-limited':'定位服務暫時達到用量限制',
-    'browser-rate-limit':'瀏覽器目前有使用頻率限制，稍後自動重試',
+    'browser-rate-limit':'瀏覽器啟動間隔限制，依回傳可用時間重試',
+    'browser-daily-cap':'Cloudflare 今日瀏覽器用量已達上限，台灣時間早上 8 點重置',
+    'browser-local-daily-cap':'本機安全額度帳本已達預留上限，非帳號實際用量',
+    'browser-navigation-timeout':'地點網頁載入逾時，未取得座標',
+    'browser-navigation-error':'地點網頁載入錯誤',
+    'browser-script-error':'瀏覽器腳本執行錯誤',
+    'browser-script-timeout':'瀏覽器腳本執行逾時',
     'browser-quota-or-wait':'瀏覽器免費額度或啟動間隔限制，稍後自動重試',
     'browser-quota-unavailable':'瀏覽器額度帳本暫時無法讀寫',
     'browser-limit-unverified':'瀏覽器服務未回傳有效額度資訊',
@@ -54,7 +60,8 @@
   };
   function statusLabel(value){
     if(value.place)return '已定位';
-    if(['browser-rate-limit','browser-quota-or-wait'].includes(value.reason))return '等待定位額度';
+    if(['browser-daily-cap','browser-local-daily-cap'].includes(value.reason))return '今日定位額度暫停';
+    if(['browser-rate-limit','browser-quota-or-wait'].includes(value.reason))return '等待瀏覽器';
     if(String(value.reason||'').startsWith('browser-')||['network','provider-unavailable','rate-limited','authentication-required','verification'].includes(value.reason))return '待重新定位';
     if(value.reason==='google-coordinate-license-unverified'||value.reason==='location-service-unconfigured')return '定位服務待確認';
     if(value.reason==='background-check'||value.status==='loading')return '定位中…';
@@ -382,9 +389,10 @@ function explicitSharePoint(url) {
   }
   function run() {
     if (navigator.onLine === false) return;
-    while (queue.length && (active<2||active===2&&queue[0].priority)) {
+    while (queue.length && active<1) {
       const entry = queue.shift();
       if(entry.inFlight||!needsLookup(entry))continue;
+       if([...results.values()].some(other=>other!==entry&&other.positionKey===entry.positionKey&&other.inFlight)){queue.push(entry);break;}
       // A queued item may belong to a trip which is no longer active. Do not
       // leave a permanent loading entry; a later visit must enqueue it again.
       if(!isLive(entry)){if(results.get(entry.key)===entry)results.delete(entry.key);continue;}
