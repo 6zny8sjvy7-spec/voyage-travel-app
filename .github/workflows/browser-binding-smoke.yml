@@ -1,0 +1,88 @@
+name: Browser Binding remote development smoke (no deployment)
+on:
+  push:
+    branches: [qa/browser-location-20261204]
+    paths: ['ops/maps/browser-smoke/**','.github/workflows/browser-binding-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check existing token, worker binding, and plan without changing settings
+        id: access
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error
+          token=os.environ.get('CLOUDFLARE_API_TOKEN')
+          root='https://api.cloudflare.com/client/v4'
+          def get(path):
+              try:
+                  req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+                  with urllib.request.urlopen(req,timeout=15) as r:return r.status,json.load(r)
+              except urllib.error.HTTPError as e:return e.code,{}
+          st,a=get('/accounts?per_page=50')
+          print('ACCOUNT_READ',st)
+          for row in a.get('result',[]):
+              aid=row['id']
+              st,d=get('/accounts/'+aid+'/d1/database/99366358-c715-4ebb-bd0a-361367fc685b')
+              if st!=200 or d.get('result',{}).get('name')!='voyage-location':continue
+              print('::add-mask::'+aid)
+              st,s=get('/accounts/'+aid+'/workers/scripts/voyage-location-candidate/settings')
+              binding=st==200 and any(x.get('name')=='BROWSER' and x.get('type')=='browser' for x in s.get('result',{}).get('bindings',[]))
+              print('BINDING_PRESENT',binding)
+              st,subs=get('/accounts/'+aid+'/subscriptions')
+              print('SUBSCRIPTION_READ',st)
+              rows=subs.get('result',[])
+              workers=[]
+              for row in rows:
+                  rp=row.get('rate_plan') or {}
+                  label=' '.join(str(rp.get(k,'')) for k in ('id','public_name','scope','sets')).lower()
+                  if 'worker' in label or 'browser' in label:workers.append((label,row.get('price')))
+              # Explicitly positive free-plan evidence only; never launch on an unknown plan.
+              free=st==200 and any('free' in x[0] and x[1]==0 for x in workers) and all('free' in x[0] and x[1]==0 for x in workers)
+              print('EXPLICIT_WORKERS_FREE',free)
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('binding='+str(binding).lower()+'\nfree='+str(free).lower()+'\n')
+              with open(os.environ['GITHUB_ENV'],'a') as f:f.write('CLOUDFLARE_ACCOUNT_ID='+aid+'\n')
+              break
+          PY
+      - name: Build standalone smoke without D1 or production deployment
+        working-directory: ops/maps/browser-smoke
+        run: |
+          npm install --no-save --no-package-lock @cloudflare/puppeteer wrangler
+          npx wrangler deploy --dry-run --outdir .qa-bundle
+      - name: Open remote binding proxy, then one neutral-page smoke only if free plan verified
+        if: steps.access.outputs.binding == 'true'
+        working-directory: ops/maps/browser-smoke
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+          FREE_VERIFIED: ${{ steps.access.outputs.free }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          printf 'QA_NONCE=%s\n' "$nonce" > .dev.vars
+          npx wrangler dev --ip 127.0.0.1 --port 8788 > /tmp/voyage-smoke.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f .dev.vars' EXIT
+          ready=false
+          for n in $(seq 1 30); do
+            if curl --max-time 1 -s -o /dev/null http://127.0.0.1:8788/; then ready=true; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          echo "REMOTE_DEV_READY $ready"
+          grep -E 'ERROR|Authentication error|[Aa]uthorization|401|403|10000|10001' /tmp/voyage-smoke.log | head -12 | sed -E 's/[a-fA-F0-9]{32,}/[redacted]/g' || true
+          if [ "$ready" != true ] || [ "$FREE_VERIFIED" != true ]; then
+            echo 'BROWSER_SMOKE_SKIPPED: remote binding or free-plan evidence not confirmed'
+            exit 0
+          fi
+          curl --max-time 30 -sS -X POST -H "Authorization: Bearer $nonce" http://127.0.0.1:8788/qa-once
+          echo
