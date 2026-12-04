@@ -12,7 +12,7 @@ export function parse(raw) {
     return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
   } catch { return null; }
 }
-function shortKind(url) {
+export function shortKind(url) {
   if (url.hostname === 'share.google' && /^\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'share';
   if (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'maps';
   if (url.hostname === 'goo.gl' && /^\/maps\/[\w-]{3,128}\/?$/.test(url.pathname)) return 'maps';

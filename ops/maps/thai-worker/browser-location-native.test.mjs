@@ -34,7 +34,7 @@ test('missing quota evidence never launches',async t=>{const {env,calls}=fixture
 
 test('two authenticated members reuse the same authorized ordinary redirect point without browser or duplicate D1 result; existing row is unchanged',async t=>{
  const {env,calls,sqlite}=fixture(t);
- delete env.ISOLATED_PREVIEW;
+ delete env.ISOLATED_PREVIEW;env.BROWSER_BOOKMARKS='0';
  env.AUTH={fetch:async(_u,init)=>Response.json({id:init.headers.Authorization==='Bearer first'?'member-one':'member-two'})};
  t.mock.method(globalThis,'fetch',async u=>{
    if(new URL(u).hostname==='maps.app.goo.gl')return new Response(null,{status:302,headers:{location:dest}});
@@ -66,16 +66,37 @@ test('production explicit opt-out never launches',async t=>{const {env,calls}=fi
 test('clean identity uses normal browser directly after short redirect, not redundant HTTP probe',async t=>{
  const {env,calls}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;delete env.BROWSER_QA_ACCOUNT_USAGE_MS;
  const requests=[];
- t.mock.method(globalThis,'fetch',async u=>{requests.push(new URL(u).hostname);if(new URL(u).hostname==='maps.app.goo.gl')return new Response(null,{status:302,headers:{location:src}});throw Error('unexpected HTTP probe')});
- const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureBrowser123',country:'TH',name:'Fixture'})});
- const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located');assert.deepEqual(calls,['acquire','script','close']);assert.deepEqual(requests.filter(host=>host==='maps.app.goo.gl'||host==='www.google.com'),['maps.app.goo.gl']);
+ t.mock.method(globalThis,'fetch',async u=>{requests.push(new URL(u).hostname);if(new URL(u).hostname==='share.google')return new Response(null,{status:302,headers:{location:src}});throw Error('unexpected HTTP probe')});
+ const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://share.google/fixtureBrowser123',country:'TH',name:'Fixture'})});
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located');assert.deepEqual(calls,['acquire','script','close']);assert.deepEqual(requests.filter(host=>host==='share.google'||host==='www.google.com'),['share.google']);
 });
 test('explicit short-link 403 stops Google access without launching another browser',async t=>{
- const {env,calls}=fixture(t);let hits=0;t.mock.method(globalThis,'fetch',async()=>{hits++;return new Response(null,{status:403})});
+ const {env,calls}=fixture(t);delete env.BROWSER_LOCATION_QA;let hits=0;t.mock.method(globalThis,'fetch',async()=>{hits++;return new Response(null,{status:403})});
  const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureDenied123',country:'TH'})});
  const result=await(await worker.fetch(req,env)).json();assert.equal(result.reason,'verification');assert.equal(hits,1);assert.deepEqual(calls,[]);
 });
 test('acquisition failure retains its actual rate limit instead of claiming close failed',async t=>{
  const {env,calls}=fixture(t);env.BROWSER.acquire=async()=>{calls.push('acquire');throw Error('Browser limit reached')};
  const result=await locateWithBrowser(q,env);assert.equal(result.reason,'browser-rate-limit');assert.equal(result.retryable,true);assert.deepEqual(calls,['acquire']);
+});
+
+test('production Maps short link goes straight to browser; verified navigation persists exact point',async t=>{
+ const short='https://maps.app.goo.gl/fixtureBrowserDirect123';
+ const {env,calls,sqlite}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;delete env.BROWSER_QA_ACCOUNT_USAGE_MS;
+ env.BROWSER.script=async code=>{calls.push('script');assert.ok(code.includes(short));return Response.json({success:true,result:{url:dest,navigations:[short,src,dest]}})};
+ t.mock.method(globalThis,'fetch',async u=>{assert.notEqual(new URL(u).hostname,'maps.app.goo.gl');assert.notEqual(new URL(u).hostname,'www.google.com');return new Response(null,{status:503})});
+ const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:short,country:'TH'})});
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located',JSON.stringify(result));assert.deepEqual([result.place.lat,result.place.lon],[13.123456,100.234567]);assert.deepEqual(calls,['acquire','script','close']);assert.equal(JSON.parse(sqlite.prepare('SELECT result FROM location_queue').get().result).place.bookmarkOrigin,'browser-resolved-url');
+});
+test('short link trace requires original navigation and rejects changed identity or external pages',()=>{
+ const short='https://maps.app.goo.gl/fixtureTrace123';
+ assert.equal(isolatedBrowserPoint(short,{url:dest,navigations:[short,src,dest]},'',false).status,'located');
+ for(const trace of [[],[dest],[short,'https://example.com/',dest],[short,src.replace('12345678','87654321'),dest]])assert.equal(isolatedBrowserPoint(short,{url:dest,navigations:trace},'',false).status,'pending');
+});
+test('short browser challenge is final, closes session, no ordinary HTTP retry',async t=>{
+ const short='https://maps.app.goo.gl/fixtureChallenge123';const {env,calls}=fixture(t);delete env.ISOLATED_PREVIEW;delete env.BROWSER_LOCATION_QA;delete env.BROWSER_QA_ACCOUNT_USAGE_MS;
+ env.BROWSER.script=async()=>{calls.push('script');return Response.json({success:true,result:{blocked:true}})};
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('no second Google access'));
+ const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:short,country:'TH'})});
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.reason,'verification');assert.equal(result.final,true);assert.deepEqual(calls,['acquire','script','close']);
 });

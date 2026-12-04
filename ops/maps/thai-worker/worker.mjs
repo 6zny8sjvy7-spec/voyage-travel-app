@@ -1,4 +1,4 @@
-import {destination,placeIdentifier,identityKey,singlePlace,parse,explicitSharePoint} from '../map-url.mjs';
+import {destination,placeIdentifier,identityKey,singlePlace,parse,explicitSharePoint ,shortKind} from '../map-url.mjs';
 import {lockDestination,publishLockedPosition,publishIndependentPosition,enrichDestination,isSavablePlace} from '../destination-pin.mjs';
 import {createWikidataIdentityLookup} from '../wikidata-identity.mjs';
 
@@ -159,6 +159,16 @@ async function namedIndependentLookup(env,identity,name,nativeNames=[],country='
   return unavailable?{status:'provider-unavailable'}:null;
 }
 async function locate(url,env,name='',country='TH'){
+  // A Maps-only short bookmark is opened by the ordinary browser as its FIRST
+  // provider request. No preliminary HTTP probe that can reject navigation.
+  // If the browser is disabled or not bound, retain the original resolver.
+  const initial=parse(url);
+  if(initial&&shortKind(initial)==='maps'&&browserEligible({url:initial},env)){
+    const direct=await locateWithBrowser({url:initial},env,name);
+    if(direct?.status==='located')return !direct.previewOnly&&name.trim()?{...direct,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:direct;
+    // Never retry a rejected provider via a different access path.
+    if(direct)return direct;
+  }
   let resolved=await destination(url,fetch,{deferIdentityRedirect:true});
   if(!resolved.url)return resolved.result;
   if(!singlePlace(resolved.url))return failure('shared-list-not-single-place');
@@ -241,7 +251,7 @@ async function locate(url,env,name='',country='TH'){
     }
     if(ref?.status==='provider-unavailable')result={...result,fallbackStatus:'public-reference-unavailable'};
   }
-  const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
+  const retry=resolved.lookupReason!=='verification'&&browserResult?.reason!=='browser-provider-denied'&&(['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus));
   if(!result.place||!withinRegion(result.place,country)){
     return {...lockedResult,...failure(lockedResult?.reason||browserResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
