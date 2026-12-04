@@ -524,7 +524,7 @@ const __rc5_module_6=(()=>{
 const {inputKey,parse}=__rc5_module_0;
 
 const batch=4;
-const resolverRevision="20261204-browser-bookmark1";
+const resolverRevision="20261204-browser-bookmark2";
 const backoff=[60000,300000,1800000,21600000,86400000];
 const due = `(result IS NULL OR (json_extract(result,'$.status') IN ('pending','unknown') AND json_extract(result,'$.final')=0))`;
 const keyFor=async url=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -1177,16 +1177,17 @@ async function locateWithBrowser(resolved,env,name=''){
    const code='async (ctx) => ('+inspectPage.toString()+')(ctx,'+JSON.stringify(resolved.url.href)+')';
    const response=await b.script(code,{sessionId:id,library:'puppeteer',timeout:7000});
    if(response.status===429)result=pending('browser-rate-limit',true);
-   else if(response.status===403)result=pending('verification');
+   else if(response.status===403)result=pending('browser-provider-denied');
    else if(!response.ok)result=pending('browser-provider-unavailable',true);
    else {
      const body=await response.json();
      result=body?.success===true?isolatedBrowserPoint(resolved.url.href,body.result,name,preview):pending('browser-destination-unverified');
    }
- }catch{result=pending('browser-provider-unavailable',true)}
+ }catch(e){const status=Number(e?.status||e?.statusCode)||Number(String(e?.message||'').match(/\b(403|429)\b/)?.[1]);result=status===429||/browser limit reached/i.test(String(e?.message||''))?pending('browser-rate-limit',true):status===403?pending('browser-provider-denied'):pending('browser-provider-unavailable',true)}
  finally{
    if(id)try{const end=await b.closeSession(id);closed=end==='closed'||end?.status==='closed';}catch{}
  }
+ if(!id)return result||pending('browser-provider-unavailable',true);
  if(!closed)return pending('browser-close-unconfirmed',true);
  return {...result,browserElapsedMs:Date.now()-start,browserClosed:true};
 }
@@ -1203,7 +1204,7 @@ const {thaiTranslator,nativeTerm,termLanguage}=__rc5_module_5;
 const {enqueue,jobURL,resolveQueued,runQueue}=__rc5_module_6;
 const {retainedIdentity,publicReference,referencePosition}=__rc5_module_7;
 const {destinationAddress,lookupAddressIndex}=__rc5_module_8;
-const {locateWithBrowser}=__rc5_module_10;
+const {locateWithBrowser,browserEligible}=__rc5_module_10;
 
 const route='/v1/locate';
 const activityRoute='/v1/activity';
@@ -1379,9 +1380,19 @@ async function locate(url,env,name='',country='TH'){
     const cached=publish(retained?.status==='verified-independent'?retained:null);
     if(cached)return cached;
   }
+  // Clean canonical identities use ordinary browser navigation directly.
+  // Do not make an extra HTTP probe of the same page before browser navigation.
+  let browserResult=null;
+  const browserFirst=!locked&&retained?.status!=='identity-conflict'&&browserEligible(resolved,env);
+  if(browserFirst){
+    browserResult=await locateWithBrowser(resolved,env,name);
+    if(browserResult?.status==='located')return !browserResult.previewOnly&&name.trim()?{...browserResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:browserResult;
+    if(browserResult?.reason==='verification')resolved={...resolved,lookupReason:'verification'};
+    if(browserResult?.retryable)return browserResult;
+  }
   // Before remote open-index/name lookups, resolve a normal canonical redirect.
   // A saved exact identity remains the fastest path; do not replace it.
-  if(!locked){
+  if(!locked&&!browserFirst){
     resolved=await destination(resolved.url.href,fetch);
     if(resolved.url){
       locked=lockDestination(resolved.url);
@@ -1394,12 +1405,7 @@ async function locate(url,env,name='',country='TH'){
   }
   // Native Binding fallback is now wired into the authenticated resolver.
   // Single user-selected bookmark URL only; no bulk crawling or page content storage.
-  let browserResult=null;
-  if(!locked&&retained?.status!=='identity-conflict'){
-    browserResult=await locateWithBrowser(resolved,env,name);
-    if(browserResult?.status==='located')return !browserResult.previewOnly&&name.trim()?{...browserResult,enrichmentPending:true,enrichmentUntil:Date.now()+45000}:browserResult;
-    if(browserResult?.reason==='verification')return browserResult;
-  }
+  // Browser is attempted at most once. Independent data remains usable on denial.
   const target=destinationAddress(resolved.url,country);
   const translate=thaiTranslator(env,regions[country].language);
   let indexed=null;
@@ -1423,7 +1429,7 @@ async function locate(url,env,name='',country='TH'){
     const extra=await namedIndependentLookup(env,id,name,result.names||[],country);
     if(extra?.place)result=extra;else if(extra?.status==='provider-unavailable')result={...result,fallbackStatus:'named-provider-unavailable'};
   }
-  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'){
+  if(!result.place&&result.status!=='identity-conflict'&&retained?.status!=='identity-conflict'&&env.PUBLIC_REFERENCE==='1'&&env.BOOKMARK_URL_POINTS!=='0'&&!['verification','rate-limited'].includes(resolved.lookupReason)&&!browserResult?.reason?.includes('denied')){
     const ref=await publicReference({identity:id,name,country,language:regions[country].language,languageOf:termLanguage,
       translate,userAgent:env.DATA_USER_AGENT,originalUrl:submitted?.href});
     if(ref?.status==='verified-reference'&&withinRegion(ref.point,country)){
@@ -1434,7 +1440,7 @@ async function locate(url,env,name='',country='TH'){
   }
   const retry=['network','rate-limited','provider-unavailable'].includes(resolved.lookupReason)||result.status==='provider-unavailable'||['osm-identity-unavailable','named-provider-unavailable','public-reference-unavailable','open-index-unavailable'].includes(result.fallbackStatus);
   if(!result.place||!withinRegion(result.place,country)){
-    return {...lockedResult,...failure(lockedResult?.reason||resolved.lookupReason||browserResult?.reason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
+    return {...lockedResult,...failure(lockedResult?.reason||browserResult?.reason||resolved.lookupReason||'destination-coordinate-unverified',retry||browserResult?.retryable===true),
       identityLookup:result.status,identityFallback:result.fallbackStatus};
   }
   const published=publishIndependentPosition(result.place,{allowIsolatedPreview:env.ISOLATED_PREVIEW==='1'});
