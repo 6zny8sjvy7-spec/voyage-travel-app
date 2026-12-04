@@ -38,7 +38,7 @@ jobs:
           except Exception as e: print('TAT_SOURCE_UNAVAILABLE',type(e).__name__,str(e)[:140])
           PY
 
-  full-osm-and-aliases:
+  overture-aliases:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -46,12 +46,6 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check overturemaps pyarrow
           overturemaps download --bbox=100.40,13.60,100.72,13.90 --type=place -f geoparquet -o /tmp/places.parquet
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq osmium-tool
-          curl --fail --location --max-time 120 --retry 1 https://download.geofabrik.de/asia/thailand-latest.osm.pbf -o /tmp/th.osm.pbf
-          osmium extract -b 100.40,13.60,100.72,13.90 -s complete_ways /tmp/th.osm.pbf -o /tmp/bkk.osm.pbf
-          osmium tags-filter /tmp/bkk.osm.pbf nwr/name nwr/name:en nwr/name:th nwr/alt_name nwr/addr:housenumber -o /tmp/named.osm.pbf
-          osmium export /tmp/named.osm.pbf --attributes=type,id -f geojsonseq -o /tmp/named.jsonl
       - name: Public POI alias and specific civic address audit
         run: |
           python - <<'PY'
@@ -73,15 +67,27 @@ jobs:
                   for i in m:counts[i]+=1
                   if m:print('OVERTURE_ALIAS',m,json.dumps({'id':row['id'],'names':row['names'],'addresses':row['addresses'],'status':row['operating_status'],'licenses':sorted(set(str(x.get('license')) for x in row['sources'] or []))},ensure_ascii=False))
           print('OVERTURE_ALIAS_COUNTS',counts)
-          counts=[0]*len(patterns);total=0
-          for line in open('/tmp/named.jsonl'):
-              try:row=json.loads(line.lstrip('\x1e'))
-              except ValueError:continue
-              p=row.get('properties',{});total+=1
-              names=[v for k,v in p.items() if k=='name' or k.startswith('name:') or k in ('alt_name','official_name')]
-              m=matches(names)
-              for i in m:counts[i]+=1
-              if m or str(p.get('addr:housenumber')) in ('570','1230'):
-                  print('OSM_ALIAS',m,json.dumps({k:v for k,v in p.items() if k in ['@id','@type','name','name:en','name:th','alt_name','addr:housenumber','addr:street','addr:postcode','amenity','shop','building']},ensure_ascii=False),json.dumps(row.get('geometry'))[:350])
-          print('OSM_ALIAS_COUNTS',counts,'records',total)
+          PY
+
+  osm-small-areas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Query only small public areas near the two known business addresses
+        run: |
+          python - <<'PY'
+          import urllib.request,urllib.parse,json,unicodedata
+          def norm(s):return ''.join(c for c in unicodedata.normalize('NFKC',str(s or '')).lower() if unicodedata.category(c)[0] in 'LMN')
+          names=[norm(x) for x in ['Smoothies Drink','Smoothie Drink','เจ๊หมู','Auntie Mhoo','Aunty Mhoo','Auntie Moo','Aunty Moo','168 Hostel']]
+          for i,box in enumerate(['13.742,100.520,13.749,100.527','13.741,100.499,13.748,100.507'],1):
+              query='[out:json][timeout:20];(nwr('+box+')[name];nwr('+box+')["addr:housenumber"];);out center tags;'
+              url='https://overpass-api.de/api/interpreter?'+urllib.parse.urlencode({'data':query})
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'VOYAGE one-time public map verification'}),timeout=30) as r:j=json.load(r)
+                  rows=j.get('elements',[]);print('SMALL_AREA_COUNT',i,len(rows),'remark',bool(j.get('remark')))
+                  for row in rows:
+                      t=row.get('tags',{}); labels=[v for k,v in t.items() if k=='name' or k.startswith('name:') or k=='alt_name']
+                      if any(n in norm(v) for n in names for v in labels) or str(t.get('addr:housenumber')) in ['1230','570']:
+                          print('SMALL_AREA_RECORD',i,row['type'],row['id'],json.dumps({k:v for k,v in t.items() if k in ['name','name:en','name:th','alt_name','addr:housenumber','addr:street','addr:postcode','shop','amenity','building']},ensure_ascii=False),row.get('lat',row.get('center',{}).get('lat')),row.get('lon',row.get('center',{}).get('lon')))
+              except Exception as e:print('SMALL_AREA_UNAVAILABLE',i,type(e).__name__,str(e)[:100])
           PY
