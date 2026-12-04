@@ -14,3 +14,4 @@ jobs:
         with:
           node-version: '24'
       - run: node --test ops/maps/thai-worker/browser-location-native.test.mjs ops/maps/browser-smoke/quota-preview.test.mjs ops/maps/browser-smoke/binding-lifecycle.test.mjs ops/maps/thai-worker/browser-location-preview.test.mjs ops/maps/url-fast-path.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/destination-pin.test.mjs ops/maps/coordinate-first.test.mjs ops/maps/rc5-localized-worker.test.mjs ops/maps/collection-ui.test.mjs ops/maps/rc4-lifecycle.test.mjs ops/maps/rc5-continuation.test.mjs
+      - run: node ops/maps/thai-worker/build-standalone.mjs /tmp/worker.mjs && cmp /tmp/worker.mjs ops/maps/thai-worker/release-worker.js && node --check /tmp/worker.mjs && node -e "import('file:///tmp/worker.mjs').then(m=>{if(typeof m.default.fetch!=='function'||typeof m.default.scheduled!=='function')process.exit(1)})"
