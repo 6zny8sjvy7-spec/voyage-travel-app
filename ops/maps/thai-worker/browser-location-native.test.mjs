@@ -10,7 +10,7 @@ function fixture(t,{observed={url:dest},close='closed',limits={activeSessions:[]
  const {db,sqlite}=qaD1();t.after(()=>sqlite.close());
  const calls=[];
  const env={ISOLATED_PREVIEW:'1',BROWSER_LOCATION_QA:'1',BROWSER_FREE_CONFIRMED:'1',BROWSER_QA_ACCOUNT_USAGE_MS:'0',APP_ORIGIN:'https://qa.invalid',AUTH:{fetch:async()=>Response.json({id:'fixture-user'})},LOCATIONS:db,
- BROWSER:{limits:async()=>limits,acquire:async()=>{calls.push('acquire');return {sessionId:'fixture'}},script:async(code,options)=>{calls.push('script');assert.equal(options.sessionId,'fixture');assert.ok(code.includes(src));assert.equal(typeof new Function('return ('+code+')')(),'function');return Response.json({success:true,result:observed})},closeSession:async()=>{calls.push('close');return {status:close}}}};
+ BROWSER:{limits:async()=>limits,acquire:async()=>{calls.push('acquire');return {sessionId:'fixture'}},script:async(code,options)=>{calls.push('script');assert.equal(options.sessionId,'fixture');assert.ok(decodeURIComponent(code).includes(src));assert.equal(typeof new Function('return ('+code+')')(),'function');return Response.json({success:true,result:observed})},closeSession:async()=>{calls.push('close');return {status:close}}}};
  return {env,calls,sqlite};
 }
 test('real resolver integration produces an isolated pin without writing it to queue',async t=>{
@@ -18,7 +18,7 @@ test('real resolver integration produces an isolated pin without writing it to q
  t.mock.method(globalThis,'fetch',async url=>{assert.equal(new URL(url).hostname,'www.google.com');return new Response('fixture')});
  const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:src,country:'TH',name:'Fixture'})});
  const result=await(await worker.fetch(req,env)).json();
- assert.equal(result.status,'located');assert.equal(result.previewOnly,true);assert.deepEqual([result.place.lat,result.place.lon],[13.123456,100.234567]);assert.equal(result.browserClosed,true);
+ assert.equal(result.status,'located',JSON.stringify({result,calls}));assert.equal(result.previewOnly,true);assert.deepEqual([result.place.lat,result.place.lon],[13.123456,100.234567]);assert.equal(result.browserClosed,true);
  assert.deepEqual(calls,['acquire','script','close']);
  assert.equal(sqlite.prepare('select count(*) n from location_queue where result is not null').get().n,0);
 });
