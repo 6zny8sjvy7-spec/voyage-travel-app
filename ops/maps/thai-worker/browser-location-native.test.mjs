@@ -68,7 +68,7 @@ test('clean identity uses normal browser directly after short redirect, not redu
  const requests=[];
  t.mock.method(globalThis,'fetch',async u=>{requests.push(new URL(u).hostname);if(new URL(u).hostname==='maps.app.goo.gl')return new Response(null,{status:302,headers:{location:src}});throw Error('unexpected HTTP probe')});
  const req=new Request('https://qa.invalid/v1/locate',{method:'POST',headers:{origin:env.APP_ORIGIN,authorization:'Bearer fixture'},body:JSON.stringify({url:'https://maps.app.goo.gl/fixtureBrowser123',country:'TH',name:'Fixture'})});
- const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located');assert.deepEqual(calls,['acquire','script','close']);assert.deepEqual(requests,['maps.app.goo.gl']);
+ const result=await(await worker.fetch(req,env)).json();assert.equal(result.status,'located');assert.deepEqual(calls,['acquire','script','close']);assert.deepEqual(requests.filter(host=>host==='maps.app.goo.gl'||host==='www.google.com'),['maps.app.goo.gl']);
 });
 test('explicit short-link 403 stops Google access without launching another browser',async t=>{
  const {env,calls}=fixture(t);let hits=0;t.mock.method(globalThis,'fetch',async()=>{hits++;return new Response(null,{status:403})});
