@@ -1405,3 +1405,64 @@ jobs:
               alias,aliaspoint=normal_resolve('https://maps.app.goo.gl/uvh6kiBPbUgLNeSW9')
               print('PUBLIC_ALIAS_RESULT',bool(identity),bool(alias),bool(identity and identity==alias),bool(aliaspoint),'source point',bool(point))
           PY
+
+  ordinary-browser-audit:
+    if: "github.event_name == 'push' && startsWith(github.event.head_commit.message, 'QA: ordinary browser open')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: python -m pip install --disable-pip-version-check playwright==1.51.0 && python -m playwright install --with-deps chromium
+      - name: Ordinary browser navigation only, no coordinate collection or persistent map extraction
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,time
+          token=os.environ['CF_QA_TOKEN']
+          base='https://api.cloudflare.com/client/v4'
+          db='99366358-c715-4ebb-bd0a-361367fc685b'
+          def api(path,body=None):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              assert data['success']
+              return data['result']
+          accounts=[]
+          for a in api('/accounts?per_page=50'):
+              aid=a['id']
+              try: d=api('/accounts/'+aid+'/d1/database/'+db)
+              except urllib.error.HTTPError: continue
+              if d.get('name')=='voyage-location': accounts.append(aid)
+          assert len(accounts)==1
+          root='/accounts/'+accounts[0]+'/d1/database/'+db
+          def select(sql,params=[]):
+              return api(root+'/query',{'sql':sql,'params':params})[0]['results']
+          import hashlib
+          from playwright.sync_api import sync_playwright
+          targets=['b3495b27910fae40e6b45eb52e96b014396d5d707d8ed537f3556445081be716','82bb787b490e55426a208d31292d6263823fe176ccfd0a114c98af66402228db']
+          rows=select("SELECT url FROM location_queue LIMIT 20000")
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              for i,h in enumerate(targets,1):
+                  urls=list(set(row['url'] for row in rows if hashlib.sha256(row['url'].split('?')[0].encode()).hexdigest()==h))
+                  if not urls: print('BROWSER_CASE',i,'NO_QUEUE_URL');continue
+                  page=browser.new_page(locale='en-US',viewport={'width':1280,'height':900})
+                  try:
+                      response=page.goto(urls[0],wait_until='domcontentloaded',timeout=30000)
+                      page.wait_for_timeout(6500)
+                      from urllib.parse import urlsplit,unquote,parse_qs
+                      u=urlsplit(page.url)
+                      body=page.locator('body').inner_text(timeout=5000)
+                      blocked='/sorry' in u.path or bool(re.search(r'unusual traffic|verify you are human|not a robot',body,re.I))
+                      heading=page.locator('h1').all_inner_texts()
+                      expected=['smoothies drink healthy','auntie mhoo']
+                      matched=any(expected[i-1] in h.lower() for h in heading)
+                      path=unquote(u.path);q=parse_qs(u.query)
+                      point=bool(re.search(r'!3d-?\d+(?:\.\d+)?!4d-?\d+(?:\.\d+)?',path+' '+ ' '.join(q.get('data',[]))))
+                      camera=bool(re.search(r'@-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?',path))
+                      print('BROWSER_CASE',i,'HTTP',response.status if response else None,'host',u.hostname,'blocked',blocked,'matched_business_heading',matched,'explicit_place_point_in_visible_url',point,'camera_center_in_visible_url',camera,'consent_page',u.hostname=='consent.google.com',flush=True)
+                      # This is a one-off feasibility check, not an automated extraction service.
+                      # No copying or storage of coordinates, no challenge bypass or arbitrary map click.
+                  except Exception as e:print('BROWSER_CASE',i,type(e).__name__,flush=True)
+                  finally:page.close()
+              browser.close()
+          PY
