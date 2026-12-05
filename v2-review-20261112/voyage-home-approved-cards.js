@@ -95,6 +95,7 @@ const COUNTRY_RULES={
  TH:{name:'泰國',items:[
  ['passport','確認護照效期及泰國簽證／免簽資格','https://www.thaievisa.go.th/'],
  ['tdac','於抵達前 3 天內確認及辦理 TDAC 入境卡','https://tdac.immigration.go.th/arrival-card/#/home'],
+ ['cash-entry','備妥每人至少 20,000 泰銖或等值外幣現金（入境可能抽查）','https://www.taiwanembassy.org/th/post/11266.html'],
  ['transit','確認 BTS／MRT 車票及機場交通',''],
  ['network','準備泰國 eSIM 及叫車方式',''],
  ['money','準備泰銖及付款方式','']]},
@@ -147,7 +148,7 @@ const modalStyle=el('style');
 modalStyle.textContent='dialog.voyage-country-tasks{box-sizing:border-box;width:min(90vw,580px);max-height:82dvh;overflow:auto;padding:20px;border:2px solid #253148;border-radius:20px;background:#fffefa;color:#253148}dialog.voyage-country-tasks::backdrop{background:#17284688}.voyage-country-tasks h2{font-size:19px;margin:0 0 12px}.voyage-country-tasks p{font-size:12px;line-height:1.5;color:#5c6373}.voyage-country-tasks label{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #e6e3dd;font-size:14px}.voyage-country-tasks label span{flex:1}.voyage-country-tasks input{width:20px;height:20px;flex:none;accent-color:#8cb89c}.voyage-country-tasks a{font-size:12px;color:#385ab9}.voyage-country-tasks button{margin-top:16px;padding:11px;border-radius:12px;width:100%;background:#edf1ff;border:1px solid #b1b8ca;font-weight:750}';
 modalStyle.textContent+='.voyage-reminder-names{display:block;font-size:11px;line-height:1.45;color:#63728b;margin-top:4px;overflow-wrap:anywhere}.voyage-reminder-count{flex:none;font-size:10px;color:#56657d;font-weight:700;white-space:nowrap}#v2Home .voyage-story-checklist label:has(.voyage-reminder-count){gap:4px}';modalStyle.textContent+='#v2Home .voyage-story-reminder:has(.voyage-tdac-row){height:auto}#v2Home .voyage-story-reminder:has(.voyage-tdac-row) .voyage-story-checklist{margin-bottom:0}.voyage-tdac-row{min-width:0}.voyage-tdac-row .voyage-tdac-link{display:inline-flex;align-items:center;min-height:30px;box-sizing:border-box;max-width:calc(100% - 25px);margin:3px 0 0 25px;padding:4px 8px;background:#f5e7bd;color:#66532c;border-radius:8px;font-size:12px;font-weight:700;line-height:1.35;text-decoration:underline;overflow-wrap:anywhere}.voyage-tdac-link:focus-visible{outline:2px solid #3769c0;outline-offset:2px}dialog.voyage-country-tasks .voyage-tdac-row{border-bottom:1px solid #e6e3dd;padding-bottom:8px}dialog.voyage-country-tasks .voyage-tdac-row label{border-bottom:0;padding-bottom:2px}dialog.voyage-country-tasks .voyage-tdac-link{margin-left:30px}';document.head.append(modalStyle);
 function tdacLink(item){
- const link=el('a','voyage-tdac-link','↗ TDAC 官方填寫入口');
+ const link=el('a','voyage-tdac-link',item.id==='cash-entry'?'↗ 外交部入境規定':'↗ TDAC 官方填寫入口');
  link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
  return link;
 }
@@ -171,7 +172,7 @@ function showAllReminders(){
   updateNames();if(reminderIdentity(t))txt.append(names);refreshers.push(()=>{input.checked=!!doneStates(U.current?.(),r.code)[item.id];updateNames()});
   input.addEventListener('change',()=>{saveDone(item.id,input.checked);summary();updateNames();});
   line.append(input,txt);
-  if(r.code==='TH'&&item.id==='tdac'){dlg.append(tdacRow(line,item));continue;}
+  if(r.code==='TH'&&['tdac','cash-entry'].includes(item.id)){dlg.append(tdacRow(line,item));continue;}
   if(item.url){const link=el('a','','官方查核');link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';link.addEventListener('click',e=>e.stopPropagation());line.append(link);}
   dlg.append(line);
  }
@@ -197,13 +198,13 @@ function render(){
  else detail.textContent=next?'尚未新增航班，點此編排行程':'點此新增旅行或行程';
  const list=pair.querySelector('.voyage-story-checklist');list.replaceChildren();
  const cfg=countryInfo(t),status=doneStates(t,cfg.code);
- const items=cfg.items.slice(0,3);
+ const items=cfg.items.slice(0,cfg.code==='TH'?4:3);
  pair.querySelector('.voyage-story-reminder .voyage-story-head').title=cfg.name+' · 已確認 '+cfg.items.filter(x=>status[x.id]).length+'/'+cfg.items.length+'，點此查看所有提醒';
  for(const item of items){
   const line=el('label'),input=el('input'),label=el('span','',item.label);
   input.type='checkbox';input.checked=!!status[item.id];input.setAttribute('aria-label',cfg.name+'：'+item.label);
   input.addEventListener('change',()=>saveDone(item.id,input.checked));
-  if(reminderIdentity(t)){const total=(t.people||[]).length;const count=el('small','voyage-reminder-count',reminderCount(t,cfg.code,item.id)+'/'+total);count.title='已確認人數，點選旅行小提醒可查看姓名';line.append(input,label,count);}else line.append(input,label);list.append(cfg.code==='TH'&&item.id==='tdac'?tdacRow(line,item):line);
+  if(reminderIdentity(t)){const total=(t.people||[]).length;const count=el('small','voyage-reminder-count',reminderCount(t,cfg.code,item.id)+'/'+total);count.title='已確認人數，點選旅行小提醒可查看姓名';line.append(input,label,count);}else line.append(input,label);list.append(cfg.code==='TH'&&['tdac','cash-entry'].includes(item.id)?tdacRow(line,item):line);
  }
 }
 let scheduled=false;
