@@ -95,7 +95,7 @@ const COUNTRY_RULES={
  TH:{name:'泰國',items:[
  ['passport','確認護照效期及泰國簽證／免簽資格','https://www.thaievisa.go.th/'],
  ['tdac','於抵達前 3 天內確認及辦理 TDAC 入境卡','https://tdac.immigration.go.th/arrival-card/#/home'],
- ['cash-entry','備妥每人至少 20,000 泰銖或等值外幣現金（入境可能抽查）','https://www.taiwanembassy.org/th/post/11266.html'],
+ ['cash-entry','備妥每人至少 20,000 泰銖或等值外幣現金（入境可能抽查）','https://www.mofa.gov.tw/CountryInfo.aspx?CASN=5&n=5&s=186&sms=33&tabs=FB09C9C041E34414'],
  ['transit','確認 BTS／MRT 車票及機場交通',''],
  ['network','準備泰國 eSIM 及叫車方式',''],
  ['money','準備泰銖及付款方式','']]},
