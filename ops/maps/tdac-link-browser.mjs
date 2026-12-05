@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 const origin='http://127.0.0.1:8465',app=origin+'/voyage-travel-app/',official='https://tdac.immigration.go.th/arrival-card/#/home';
-const cashURL='https://www.taiwanembassy.org/th/post/11266.html';
+const cashURL='https://www.mofa.gov.tw/CountryInfo.aspx?CASN=5&n=5&s=186&sms=33&tabs=FB09C9C041E34414';
 const trip={id:'qa-tdac',name:'QA Thailand',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:[[]],people:['A','B'],packing:[],wishlist:[],foodWishlist:[],ideaPlaces:[],expenses:[],documents:[],archived:false,budget:0,currency:'THB',countryReminderChecks:{TH:{passport:true,tdac:false,transit:true}}};
 for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  const browser=await engine.launch({headless:true});
@@ -9,7 +9,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
   for(const width of [320,390]){
    const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
    try{
-    await ctx.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin?route.continue():['tdac.immigration.go.th','www.taiwanembassy.org'].includes(u.hostname)?route.fulfill({contentType:'text/html',body:'<title>QA official URL intercept</title>'}):route.abort()});
+    await ctx.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin?route.continue():['tdac.immigration.go.th','www.mofa.gov.tw'].includes(u.hostname)?route.fulfill({contentType:'text/html',body:'<title>QA official URL intercept</title>'}):route.abort()});
     await ctx.addInitScript(t=>{localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id)},trip);
     const page=await ctx.newPage();
     await page.goto(app,{waitUntil:'domcontentloaded'});
