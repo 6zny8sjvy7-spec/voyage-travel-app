@@ -53,6 +53,11 @@ jobs:
               assert r[0].get('success',True);return r[0]['results']
           def revs():return {(v['trip_id'],v['version']):v['digest'] for v in rows('SELECT trip_id,version,digest FROM voyage_backup')}
           before=revs();assert len(before)>=95
+          def photos():return {(v['trip_id'],v['photo_id']):v['digest'] for v in rows('SELECT trip_id,photo_id,digest FROM voyage_wishlist_photo_backup')}
+          before_photos=photos()
+          probe_meta=j(account+'/d1/database/'+db+'/query','POST',{'sql':'SELECT 1 AS capacity_probe'})[0].get('meta',{})
+          assert isinstance(probe_meta.get('size_after'),int),'D1 capacity metadata not confirmed'
+          print('D1 capacity probe bytes:',probe_meta['size_after'])
           assert len(rows("SELECT name FROM sqlite_master WHERE name='voyage_wishlist_photo_backup' AND type='table'"))==1
           main=subprocess.check_output(['git','show','origin/main:ops/cloudflare-backup/worker.js']).strip()
           candidate=pathlib.Path('ops/cloudflare-backup/worker.js').read_bytes()
@@ -67,7 +72,7 @@ jobs:
           live=modules()
           srcs=[c for n,v in live.items() if n.endswith('.map') for c in json.loads(v).get('sourcesContent',[]) if isinstance(c,str)]
           already=live.get('worker.js',b'').strip()==candidate.strip() and live.get('wishlist-photo-route.mjs',b'').strip()==route.strip()
-          prior_route=subprocess.check_output(['git','show','7a0bb4cb8ea33f0f67b4aa0ff3ed2dea08d4718e:ops/cloudflare-backup/wishlist-photo-route.mjs'])
+          prior_route=subprocess.check_output(['git','show','c0cd0ab51bbde732fa62af26859f45c5ce25eda9:ops/cloudflare-backup/wishlist-photo-route.mjs'])
           prior=live.get('worker.js',b'').strip()==candidate.strip() and live.get('wishlist-photo-route.mjs',b'').strip()==prior_route.strip()
           assert already or prior or any(c.encode().strip()==main for c in srcs),'Deployed code drift'
           def unauth(path):
@@ -101,6 +106,8 @@ jobs:
           assert any(b['name']=='BACKUP_DB' and b['id']==db for b in post['bindings'])
           assert j(base+'/schedules')==schedules,'Worker schedules differ'
           after=revs();assert all(after.get(k)==v for k,v in before.items())
+          after_photos=photos();assert all(after_photos.get(k)==v for k,v in before_photos.items())
+          print('Existing photos preserved:',len(before_photos),'of',len(before_photos))
           assert unauth(probe)==prev
           assert unauth('/v1/wishlist-photo/aaaaaaaa-0000-4000-8000-000000000001/probe') in (401,403)
           print('Worker settings, secret binding names and cron unchanged')
