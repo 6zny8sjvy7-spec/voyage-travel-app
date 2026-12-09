@@ -17,6 +17,7 @@ jobs:
       - name: Regression
         run: |
           node --check v2-review-20261112/voyage-friends-v1.js
+          node --test ops/wishlist/photo-backup.test.mjs
           node --test ops/maps/collection-ui.test.mjs ops/maps/itinerary-single-map.test.mjs ops/maps/offline-shell.test.mjs ops/maps/current-hero.test.mjs ops/maps/rc4-lifecycle.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/thai-worker/browser-location-native.test.mjs
       - name: Isolated local wishlist browser acceptance
         run: |
