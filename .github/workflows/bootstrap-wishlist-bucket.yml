@@ -30,6 +30,10 @@ jobs:
           req=urllib.request.Request(os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']+'&audience='+urllib.parse.quote('voyage-wishlist-bucket-bootstrap'),headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
           with urllib.request.urlopen(req,timeout=15) as r: token=json.load(r)['value']
           print('::add-mask::'+token)
+          import base64
+          segment=token.split('.')[1]
+          claims=json.loads(base64.urlsafe_b64decode(segment+'='*(-len(segment)%4)))
+          print('OIDC scope metadata:',json.dumps({k:claims.get(k) for k in ['repository','ref','workflow_ref','job_workflow_ref','event_name','sub']}))
           code,b=invoke(token)
           print('Bootstrap HTTP:',code)
           if code!=200: print('Safe error:',b.get('error'),b.get('status'));raise SystemExit(1)
