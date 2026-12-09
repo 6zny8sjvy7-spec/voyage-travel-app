@@ -1,0 +1,47 @@
+name: VOYAGE full release regression and live browser acceptance
+on:
+  push:
+    branches: [qa/wishlist-photos-20261209]
+    paths: ['.github/workflows/qa-wishlist-full-release.yml','ops/qa/wishlist-whole-app-differential.mjs','ops/qa/wishlist-real-browser.mjs']
+permissions:
+  contents: read
+jobs:
+  differential:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Full existing map regression and wishlist tests
+        run: node --test ops/maps/*.test.mjs ops/wishlist/*.test.mjs
+      - name: Compare candidate with exact formal base
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+          VOYAGE_QA_FX_FIXTURE=1 VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/wish-diff.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/wish-diff.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/qa/wishlist-whole-app-differential.mjs
+  real-browser:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Real synthetic two-device cloud and cache acceptance
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+          VOYAGE_QA_FX_FIXTURE=1 VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/wish-real.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/wish-real.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/qa/wishlist-real-browser.mjs
