@@ -43,6 +43,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
     const rows={};
     for(const page of baselinePages){
      await p.evaluate(id=>VoyageUI.showPage(id),page);
+     if(page==='expenses')await p.locator('#v1Content').getByText('目前無法取得有效參考匯率；新增費用時可手動輸入。',{exact:true}).waitFor({timeout:20000});
      if(page==='foods'||page==='ideas'){
       const map=p.locator('#v1Content .voyage-map-canvas');
       await map.scrollIntoViewIfNeeded();
