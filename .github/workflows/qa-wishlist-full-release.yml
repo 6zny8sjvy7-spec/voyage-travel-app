@@ -53,6 +53,8 @@ jobs:
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
           node ops/qa/wishlist-whole-app-differential.mjs
   real-browser:
+    # Explicit opt-in prevents repeated live QA trip creation when only differential tests change.
+    if: ${{ contains(github.event.head_commit.message, '[live-browser-qa]') }}
     runs-on: ubuntu-24.04
     container: mcr.microsoft.com/playwright:v1.65.1-noble
     timeout-minutes: 10

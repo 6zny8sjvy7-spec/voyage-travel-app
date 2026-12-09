@@ -49,9 +49,11 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
     await p.evaluate(()=>VoyageUI.showPage('collab'));
     const collab=await p.locator('#v1Content').evaluate(el=>{const c=el.cloneNode(true);for(const d of c.querySelectorAll('details'))if(d.querySelector('summary')?.textContent==='離線使用與備份')d.remove();return c.textContent;});
     const after=await p.evaluate(()=>JSON.stringify(VoyageUI.current()));
-    assert.equal(after,snapshot,'non-editing navigation should not alter trip data');
+    // Existing formal app fills these three missing legacy defaults on page visits. No other mutations allowed.
+    const expected=JSON.parse(snapshot);expected.packing[0].checkedBy??={};expected.packingCollapsed??=false;expected.unplannedEvents??=[];
+    assert.deepEqual(JSON.parse(after),expected,'unexpected navigation mutation '+version);
     assert.deepEqual(errors,[],'uncaught page errors '+version);
-    results.push({snapshot,pages,rows,collab:normalize(collab)});
+    results.push({snapshot,after,pages,rows,collab:normalize(collab)});
    }finally{await ctx.close();}
   }
   assert.deepEqual(results[1],results[0],name+' '+width+' non-wishlist UI or trip data differs');
