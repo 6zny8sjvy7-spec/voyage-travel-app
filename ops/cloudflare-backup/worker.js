@@ -1,3 +1,4 @@
+import {photoBackupRoute} from "./wishlist-photo-route.mjs";
 // Staging only. Administrative encrypted backup, not a live collaboration API.
 // BACKUP_TOKEN: server-only secret. BACKUP_DB: D1 binding.
 const MAX=1500000, UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -17,6 +18,7 @@ function validEnvelope(e){return e&&Object.keys(e).sort().join(",")==="alg,ciphe
 async function handle(req,env){
  if(!env.BACKUP_DB||typeof env.BACKUP_TOKEN!=="string"||env.BACKUP_TOKEN.length<32)return json(503,{error:"not_configured"});
  if(!await authorized(req,env))return json(401,{error:"unauthorized"});
+ if(new URL(req.url).pathname.startsWith("/v1/wishlist-photo/"))return photoBackupRoute(req,env.BACKUP_DB);
  const u=new URL(req.url),m=u.pathname.match(/^\/v1\/snapshot\/([^/]+)\/([1-9][0-9]{0,14})$/);
  if(!m||!UUID.test(m[1])||u.search)return json(404,{error:"not_found"});
  const id=m[1],v=Number(m[2]);if(!Number.isSafeInteger(v))return json(400,{error:"invalid_version"});
