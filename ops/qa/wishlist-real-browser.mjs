@@ -23,12 +23,12 @@ async function user(role){
 const A=await user('browserA'),B=await user('browserB');
 const id=randomUUID(),an=A.voyageIdentity.nickname,bn=B.voyageIdentity.nickname;
 console.log('Synthetic browser QA trip:',id);
-const t={id:'browser-wish-'+suffix,name:'[PRIVATE QA] wishlist browser '+suffix,country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.73,lon:100.55,startDate:'2027-03-19',days:[[{id:'keep-day',name:'原行程',type:'food',time:'12:00',duration:60}]],people:[an,bn],friendsOwnerNickname:an,packing:[{id:'keep-packing',name:'護照',owner:an,checked:true}],wishlist:[{id:'keep-wish',name:'原商品',category:'shopping',cost:20,notes:'原備註',bought:false}],foodWishlist:[],ideaPlaces:[],expenses:[],documents:[],journal:[],budget:0,currency:'THB',archived:false};
+const t={id:'browser-wish-'+suffix,name:'[PRIVATE QA] wishlist browser '+suffix,country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.73,lon:100.55,startDate:'2027-03-19',days:[[{id:'keep-day',name:'原行程',type:'food',time:'12:00',duration:60}]],people:[an],friendsOwnerNickname:an,packing:[{id:'keep-packing',name:'護照',owner:an,checked:true}],wishlist:[{id:'keep-wish',name:'原商品',category:'shopping',cost:20,notes:'原備註',bought:false}],foodWishlist:[],ideaPlaces:[],expenses:[],documents:[],journal:[],budget:0,currency:'THB',archived:false};
 const aToken=A.access_token,bToken=B.access_token;
 const rows=await api('/rest/v1/voyage_trips',{id,owner:A.voyageIdentity.id,payload:t},aToken);assert.equal(rows[0].id,id);
 const pwd=randomBytes(16).toString('hex');await rpc('voyage_trip_password_set',{p_trip_id:id,p_password:pwd},aToken);
 const invitation=await rpc('voyage_create_invite',{p_trip_id:id,p_role:'editor'},aToken);
-assert.equal((await rpc('voyage_accept_password_invite',{p_token:invitation,p_password:pwd},bToken)).tripId,id);
+const joined=await rpc('voyage_accept_password_invite',{p_token:invitation,p_password:pwd},bToken);assert.equal(joined.tripId,id,joined.error||'join failed');
 const row=()=>api('/rest/v1/voyage_trips?id=eq.'+id+'&select=id,version,payload',undefined,aToken).then(x=>x[0]);
 const browsers=[];
 try{
