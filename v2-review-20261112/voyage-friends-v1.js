@@ -65,10 +65,29 @@ const wishBucket="voyage-wishlist-private";
 function wishPhotoPath(t,id){if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t?.cloudId||"")||!/^[a-zA-Z0-9_-]{1,100}$/.test(id||""))throw Error("照片識別碼無效");return encodeURIComponent(t.cloudId)+"/"+encodeURIComponent(id)+".jpg"}
 async function wishPhotoRequest(t,id,blob){const path=wishPhotoPath(t,id),session=await token();const headers={apikey:KEY,Authorization:"Bearer "+session};if(blob){if(!(blob instanceof Blob)||blob.type!=="image/jpeg"||!blob.size||blob.size>204800)throw Error("照片格式或大小不符");headers["Content-Type"]="image/jpeg";headers["x-upsert"]="false"}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(URL_BASE+"/storage/v1/object/"+(blob?"":"authenticated/")+wishBucket+"/"+path,{method:blob?"POST":"GET",headers,...(blob?{body:blob}:{}),cache:"no-store",signal:controller.signal});if(!response.ok)throw Error("照片雲端操作失敗（"+response.status+"）");if(blob)return;const result=await response.blob();if(result.type!=="image/jpeg"||!result.size||result.size>204800)throw Error("雲端照片驗證失敗");return result}finally{clearTimeout(timer)}}
 async function wishPhotoDigest(blob){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),x=>x.toString(16).padStart(2,"0")).join("")}
-async function wishVerifiedPut(t,id,blob){const sha256=await wishPhotoDigest(blob);try{await wishPhotoRequest(t,id,blob)}catch(original){let existing;try{existing=await wishPhotoRequest(t,id)}catch{throw original}if(await wishPhotoDigest(existing)!==sha256)throw Error("照片識別碼衝突，原檔案保留")}
-const session=await token(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
+async function wishConfirmBackup(t,id,sha256){const session=await token(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
 try{const response=await fetch(URL_BASE+"/functions/v1/voyage-wishlist-photo",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+session,"Content-Type":"application/json"},body:JSON.stringify({tripId:t.cloudId,photoId:id,sha256}),cache:"no-store",signal:controller.signal});if(!response.ok)throw Error("照片獨立備份未確認，原資料保留，可重試");const ack=await response.json();if(ack.state!=="verified"||ack.sha256!==sha256)throw Error("照片備份驗證不符，未儲存圖片參照")}finally{clearTimeout(timer)}}
+async function wishVerifiedPut(t,id,blob){const sha256=await wishPhotoDigest(blob);try{await wishPhotoRequest(t,id,blob)}catch(original){let existing;try{existing=await wishPhotoRequest(t,id)}catch{throw original}if(await wishPhotoDigest(existing)!==sha256)throw Error("照片識別碼衝突，原檔案保留")}
+await wishConfirmBackup(t,id,sha256);verifiedPhotoRefs.add(wishRefKey(t,id))}
 const wishlistPhotoCandidate={get:(t,id)=>wishPhotoRequest(t,id),put:wishVerifiedPut};
+const verifiedPhotoRefs=new Set();
+const wishRefs=p=>[...new Set((p?.wishlist||[]).flatMap(x=>Array.isArray(x.photoIds)?x.photoIds:[]))];
+const wishRefKey=(t,id)=>wishPhotoPath(t,id);
+const wishWithoutPhotos=p=>({...p,wishlist:(p.wishlist||[]).map(x=>{const row={...x};delete row.photoIds;return row})});
+async function wishPrepareRefs(t,result,remote,{localMigration=false}={}){
+ const old=new Set(wishRefs(remote)),added=wishRefs(result).filter(id=>!old.has(id));
+ if(!added.length)return;
+ if(window.VOYAGE_WISHLIST_PHOTOS_READY!==true)throw Error("圖片同步尚未啟用；本機照片保留");
+ for(const id of added){
+  const ref=wishRefKey(t,id);if(verifiedPhotoRefs.has(ref))continue;
+  // Only explicit share creation/retry is allowed to upload local-only files.
+  // Ordinary sync may verify an existing primary image, never blindly re-upload.
+  if(localMigration){const local=await window.VoyageWishlistLocalPhotos?.read(t,id);if(!local)throw Error("尚有本機照片無法讀取，原旅行保留");await wishVerifiedPut(t,id,local);try{await window.VoyageWishlistLocalPhotos?.cache(t,id,local)}catch{}}
+  else{let blob;try{blob=await wishPhotoRequest(t,id)}catch{throw Error("尚有照片未完成共編，請在朋友共編重試建立邀請；本機資料保留")}await wishConfirmBackup(t,id,await wishPhotoDigest(blob))}
+  verifiedPhotoRefs.add(ref);
+ }
+}
+
 // Explicit release-only switch, kept OFF until live backend and cross-device tests are complete.
 if(window.VOYAGE_WISHLIST_PHOTOS_READY===true)window.VoyageWishlistPhotoStore=Object.freeze(wishlistPhotoCandidate);
 async function resolveIdentity(){const v=await rpc("voyage_identity",{});if(!v?.id||!validName(v.nickname))throw Error("無法確認原旅行身分");if(auth.voyageIdentity?.id&&auth.voyageIdentity.id!==v.id)throw Error("此裝置的配對已取消，雲端同步停止；本機紀錄仍保留");auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));return v}
@@ -105,6 +124,7 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflictFor(t))retu
  if(!changed){if(Number(row.version)!==st.version)replace(t,row);clearCompletedDeletes(t,row.payload);uiStatus("已同步");return}
  let result=local;
  if(Number(row.version)!==st.version){try{result=merge(st.base,local,row.payload)}catch(e){markConflict(t,true);uiStatus(e.message+"。本機修改已保留，請到朋友共編處理。");toast(status);return}}
+ await wishPrepareRefs(t,result,row.payload);
  const confirmed=pendingConfirmedDeletes(t,row.payload,local,result);
  const args={p_trip_id:row.id,p_expected_version:Number(row.version),p_payload:result};
  const version=confirmed.length?await rpc("voyage_save_confirmed_deletions",{...args,p_deletions:confirmed}):await rpc("voyage_save",args);
@@ -125,7 +145,8 @@ async function sync(force=false){if(!auth||running||uiBusy||document.hidden)retu
 async function createShare(name,password=""){const t=current();if(!t.cloudId&&!confirm("分享「"+t.name+"」整趟旅行內容（包含行程、清單、費用、訂房與備註）給收到邀請連結的朋友？"))return;
  if(!t.cloudId&&(!validPassword(password)))throw Error("新共編旅行請先設定至少 8 字元的旅行密碼");await login(name);await resolveIdentity();
  if(t.cloudId&&!state[t.cloudId])throw Error("此旅行使用舊共編設定，請先備份，不會覆蓋舊資料");
- if(!t.cloudId){t.friendsOwnerNickname=member();normalizeOwner(t,member());withName(t);const rows=await request("/rest/v1/voyage_trips",{owner:identityId(),payload:payload(t)},await token());const row=rows[0];bind(t,row);state[row.id].name=member();keep()}
+ if(!t.cloudId){t.friendsOwnerNickname=member();normalizeOwner(t,member());withName(t);const initial=payload(t);if(wishRefs(initial).length&&window.VOYAGE_WISHLIST_PHOTOS_READY!==true)throw Error("本機照片尚不能同步，未建立雲端旅行");const rows=await request("/rest/v1/voyage_trips",{owner:identityId(),payload:wishRefs(initial).length?wishWithoutPhotos(initial):initial},await token());const row=rows[0];bind(t,row);state[row.id].name=member();keep()}
+ await wishPrepareRefs(t,payload(t),state[t.cloudId].base,{localMigration:true});
  let config=await rpc("voyage_trip_password_status",{p_trip_id:t.cloudId});if(!config.configured){if(!config.owner)throw Error("請旅行建立者先設定旅行密碼");if(!validPassword(password))throw Error("請先設定旅行密碼");await rpc("voyage_trip_password_set",{p_trip_id:t.cloudId,p_password:password});passwordStatus[t.cloudId]={owner:true,configured:true};}const invitation=await rpc("voyage_create_invite",{p_trip_id:t.cloudId,p_role:"editor"});
  if(!/^[0-9a-f]{64}$/.test(invitation))throw Error("邀請連結未建立，請重試");
  const link=new URL(location.origin+"/voyage-travel-app/");link.hash="invite="+encodeURIComponent(invitation);lastLink=link.toString();lastLinkTrip=t.cloudId;
