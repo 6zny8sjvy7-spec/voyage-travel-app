@@ -16,7 +16,7 @@ for(const line of changed){
 }
 assert.ok(!currentHTML.includes('window.VOYAGE_WISHLIST_PHOTOS_READY=true'),'candidate must not enable before release');
 const trip={id:'regression-qa',name:'全站安全驗收',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:[[{id:'keep-day',name:'原行程',type:'food',time:'12:00',duration:60,notes:'原行程備註',lat:13.73,lon:100.55}]],people:['A','B'],packing:[{id:'keep-pack',name:'護照',checked:true}],wishlist:[{id:'old-wish',name:'舊商品',category:'food',cost:88,notes:'原始備註',url:'https://example.com/product',bought:true,boughtBy:'A',unknownField:'preserve'}],foodWishlist:[{id:'keep-food',name:'原餐廳',kind:'restaurant',notes:'原備註',url:'https://maps.google.com/?q=13.73,100.55',lat:13.73,lon:100.55}],ideaPlaces:[{id:'keep-place',name:'原景點',notes:'原景點備註'}],expenses:[{id:'keep-expense',title:'原費用',amount:80,paidBy:'A',sharedWith:['A','B']}],documents:[{id:'keep-doc',title:'原文件',url:'https://example.com/document'}],journal:[{id:'keep-note',title:'原回憶',day:0,body:'原內容'}],archived:false,budget:0,currency:'THB'};
-const baselinePages=['overview','expenses','personalExpenses','personalSettlement','packing','documents','history','import','translation','diary','foods'];
+const baselinePages=['overview','expenses','personalExpenses','personalSettlement','packing','documents','history','import','translation','diary','foods','ideas'];
 const normalize=s=>s.replace(/\s+/g,' ').trim();
 for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  const browser=await engine.launch();
@@ -43,6 +43,13 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
     const rows={};
     for(const page of baselinePages){
      await p.evaluate(id=>VoyageUI.showPage(id),page);
+     if(page==='foods'||page==='ideas'){
+      const map=p.locator('#v1Content .voyage-map-canvas');
+      await map.scrollIntoViewIfNeeded();
+      // Blocked external tiles force the same existing Leaflet fallback in both versions.
+      await p.locator('#v1Content .voyage-map-canvas[data-basemap="fallback"]').waitFor({timeout:20000});
+      await p.locator('#v1Content .leaflet-control-zoom').waitFor({timeout:20000});
+     }
      const result=await p.locator('#v1Content').evaluate(el=>({text:el.innerText,buttons:[...el.querySelectorAll('button')].map(b=>b.textContent),fields:[...el.querySelectorAll('input,select,textarea')].map(f=>[f.id,f.type,f.value])}));
      rows[page]={text:normalize(result.text),buttons:result.buttons.map(normalize),fields:result.fields};
     }
