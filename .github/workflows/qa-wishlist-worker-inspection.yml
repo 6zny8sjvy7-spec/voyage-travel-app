@@ -1,0 +1,59 @@
+name: VOYAGE inspect live Worker before photo release
+on:
+  push:
+    branches: [qa/wishlist-photos-20261209]
+    paths: ['.github/workflows/qa-wishlist-worker-inspection.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Inspect deployed source and settings without outputting code or secrets
+        env:
+          CF_TOKEN: ${{ secrets.VOYAGE_DEPLOY_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re,subprocess,hashlib,email,email.policy
+          token=os.environ['CF_TOKEN']
+          root='https://api.cloudflare.com/client/v4'
+          def get(path):
+              req=urllib.request.Request(root+path,headers={'Authorization':'Bearer '+token})
+              with urllib.request.urlopen(req,timeout=20) as r:
+                  return r.headers.get('Content-Type',''),r.read()
+          def j(path):
+              return json.loads(get(path)[1])['result']
+          db='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
+          matches=[]
+          for a in j('/accounts?per_page=50'):
+              aid=a['id']
+              if not re.fullmatch('[0-9a-f]{32}',aid): continue
+              try:
+                  if j('/accounts/'+aid+'/d1/database/'+db)['name']=='voyage-backup': matches.append(aid)
+              except urllib.error.HTTPError: pass
+          assert len(matches)==1
+          base='/accounts/'+matches[0]+'/workers/scripts/muddy-haze-dafc'
+          settings=j(base+'/settings')
+          bindings=settings.get('bindings',[])
+          print('Binding names and types:',json.dumps(sorted((b.get('name'),b.get('type')) for b in bindings)))
+          print('D1 binding correct:',any(b.get('name')=='BACKUP_DB' and b.get('id')==db for b in bindings))
+          print('Compatibility date:',settings.get('compatibility_date'))
+          print('Compatibility flags:',json.dumps(settings.get('compatibility_flags',[])))
+          print('Observability enabled:',settings.get('observability',{}).get('enabled'))
+          print('Settings keys:',sorted(settings))
+          print('Cron intact:',any(s.get('cron')=='*/15 * * * *' for s in j(base+'/schedules').get('schedules',[])))
+          ctype,data=get(base+'/content')
+          src=subprocess.check_output(['git','show','origin/main:ops/cloudflare-backup/worker.js'])
+          if 'multipart/' in ctype:
+              m=email.message_from_bytes(('Content-Type: '+ctype+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+data,policy=email.policy.default)
+              modules=[(p.get_filename() or p.get_param('name',header='content-disposition'),p.get_payload(decode=True) or b'') for p in m.iter_parts()]
+          else: modules=[('raw',data)]
+          print('Module sizes and hashes:',json.dumps([(str(n),len(v),hashlib.sha256(v).hexdigest()) for n,v in modules]))
+          print('Source matches main exactly:',any(v.strip()==src.strip() for _,v in modules))
+          print('Main source SHA256:',hashlib.sha256(src).hexdigest())
+          print('READ ONLY COMPLETE')
+          PY
