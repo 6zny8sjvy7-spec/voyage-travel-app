@@ -55,5 +55,9 @@ jobs:
           print('Module sizes and hashes:',json.dumps([(str(n),len(v),hashlib.sha256(v).hexdigest()) for n,v in modules]))
           print('Source matches main exactly:',any(v.strip()==src.strip() for _,v in modules))
           print('Main source SHA256:',hashlib.sha256(src).hexdigest())
+          maps=[json.loads(v) for n,v in modules if str(n).endswith('.map')]
+          sources=[(n,c) for mp in maps for n,c in zip(mp.get('sources',[]),mp.get('sourcesContent',[])) if isinstance(c,str)]
+          print('Original source map entries:',[(n,len(c)) for n,c in sources])
+          print('Source map matches main:',any(c.encode().strip()==src.strip() for n,c in sources))
           print('READ ONLY COMPLETE')
           PY
