@@ -32,6 +32,15 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await content.getByRole('button',{name:'＋ 新增購物願望',exact:true}).click();
    await dialog.locator('#vWishTitle').fill('測試商品');
    await dialog.locator('#vWishNotes').fill('完整備註\n第二行');
+   // An unsupported or damaged HEIC must leave every field and previous trip record intact.
+   const previous=await p.evaluate(()=>JSON.stringify(VoyageUI.current()));
+   await dialog.locator('input[type=file]').setInputFiles({name:'unsupported.heic',mimeType:'image/heic',buffer:Buffer.from('not-a-decodable-heic')});
+   await p.waitForFunction(()=>document.querySelector('#v1Notice')?.textContent.includes('瀏覽器無法解碼此照片，請改用 JPG 或 PNG'));
+   assert.equal(await dialog.locator('#vWishTitle').inputValue(),'測試商品');
+   assert.equal(await dialog.locator('#vWishNotes').inputValue(),'完整備註\n第二行');
+   assert.equal(await p.evaluate(()=>JSON.stringify(VoyageUI.current())),previous);
+   assert.equal(await dialog.isVisible(),true);
+   console.log('UNSUPPORTED_IMAGE_FORM_PRESERVED',name,width);
    const data=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=2200;c.height=1600;const x=c.getContext('2d');const a=x.createImageData(c.width,c.height);let n=20261209;for(let i=0;i<a.data.length;i+=4){n=(Math.imul(n,1664525)+1013904223)>>>0;a.data[i]=n>>>24;a.data[i+1]=n>>>16;a.data[i+2]=n>>>8;a.data[i+3]=255;}x.putImageData(a,0,0);x.fillStyle='white';x.fillRect(300,300,1000,240);x.font='70px sans-serif';x.fillStyle='black';x.fillText('MODEL QA 500',340,450);return c.toDataURL('image/png').split(',')[1]});
    assert.ok(Buffer.from(data,'base64').length>512000);
    await dialog.locator('input[type=file]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')});
