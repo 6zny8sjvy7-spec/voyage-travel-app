@@ -34,7 +34,7 @@ try{a=await chromium.launch();b=await webkit.launch();
     return json({message:'missing'},404);
    }
    if(u.pathname==='/functions/v1/voyage-wishlist-photo'){
-    const p=req.postDataJSON();if(failBackup)return json({error:'backup_unavailable'},503);
+    const p=req.postDataJSON();if(p.action==='read'){assert.equal(p.tripId,cloud);return photos.has(p.photoId)?route.fulfill({status:200,headers,contentType:'image/jpeg',body:photos.get(p.photoId)}):json({error:'missing'},404)}if(failBackup)return json({error:'backup_unavailable'},503);
     assert.equal(p.tripId,cloud);assert.equal(hash(photos.get(p.photoId)),p.sha256);backups.add(p.photoId);return json({state:'verified',sha256:p.sha256});
    }
    return json([],200);

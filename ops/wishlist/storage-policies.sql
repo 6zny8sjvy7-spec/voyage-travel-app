@@ -3,13 +3,8 @@
 -- Existing voyage_trips / voyage_members RLS and current effective_user / trip_password_access are reused.
 -- No UPDATE/DELETE policy: all image objects immutable. Never remove historic references.
 BEGIN;
-CREATE POLICY voyage_wishlist_photo_read ON storage.objects FOR SELECT TO authenticated
-USING (
- bucket_id='voyage-wishlist-private'
- AND name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9_-]{1,100}[.]jpg$'
- AND (SELECT voyage_internal.effective_user()) IS NOT NULL
- AND EXISTS (SELECT 1 FROM public.voyage_trips t WHERE t.id::text=split_part(storage.objects.name,'/',1))
-);
+-- Direct client SELECT intentionally absent: CDN can retain revoked JWT access.
+-- All photo reads use the dedicated Edge Function with current trip RLS.
 CREATE POLICY voyage_wishlist_photo_insert ON storage.objects FOR INSERT TO authenticated
 WITH CHECK (
  bucket_id='voyage-wishlist-private'

@@ -28,8 +28,8 @@ INSERT INTO storage.objects VALUES('voyage-wishlist-private','aaaaaaaa-0000-4000
 CREATE FUNCTION public.qa_access(expected_read int, expected_write bool, suffix text) RETURNS void LANGUAGE plpgsql SECURITY INVOKER AS $$
 DECLARE n int; written bool:=false;
 BEGIN
- SELECT count(*) INTO n FROM storage.objects WHERE name LIKE '%/original.jpg' AND bucket_id='voyage-wishlist-private';
- IF n<>expected_read THEN RAISE EXCEPTION 'read mismatch % %',n,expected_read; END IF;
+ IF current_user<>'anon' THEN SELECT count(*) INTO n FROM public.voyage_trips WHERE id='aaaaaaaa-0000-4000-8000-000000000001'; IF n<>expected_read THEN RAISE EXCEPTION 'trip authorization mismatch % %',n,expected_read; END IF; END IF;
+ SELECT count(*) INTO n FROM storage.objects WHERE bucket_id='voyage-wishlist-private'; IF n<>0 THEN RAISE EXCEPTION 'direct photo read allowed'; END IF;
  SELECT count(*) INTO n FROM storage.objects WHERE name LIKE '%/other.jpg' OR bucket_id='unrelated';
  IF n<>0 THEN RAISE EXCEPTION 'cross-trip or cross-bucket exposure'; END IF;
  BEGIN
