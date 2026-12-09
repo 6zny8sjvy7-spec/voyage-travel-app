@@ -12,8 +12,9 @@ try{a=await chromium.launch();b=await webkit.launch();
   const userId=name==='A'?server.owner:'aaaaaaaa-0000-4000-8000-000000000003';
   await ctx.route('**/*',async route=>{
    const req=route.request(),u=new URL(req.url()),m=req.method();
-   if(u.origin===origin)return route.continue();
-   if(u.hostname!=='jebxjyxpuxgnmowndhqb.supabase.co')return route.abort();
+   if(u.origin!==origin)return route.abort();
+   if(u.pathname.endsWith('/voyage-friends-v1.js')){const response=await route.fetch();const source=await response.text();assert.ok(source.includes('https://jebxjyxpuxgnmowndhqb.supabase.co'));return route.fulfill({response,body:source.replaceAll('https://jebxjyxpuxgnmowndhqb.supabase.co',origin)})}
+   if(!/^\/(rest|storage|functions)\/v1\//.test(u.pathname))return route.continue();
    const headers={'access-control-allow-origin':'*','access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'authorization,apikey,content-type,x-upsert,prefer'};
    const json=(data,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(data)});
    if(m==='OPTIONS')return route.fulfill({status:204,headers});
@@ -47,7 +48,7 @@ try{a=await chromium.launch();b=await webkit.launch();
  const png=await pa.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=100;c.getContext('2d').fillRect(0,0,100,100);return c.toDataURL('image/png').split(',')[1]});
  await d.locator('input[type=file]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
  await d.getByRole('button',{name:'重試未完成照片',exact:true}).waitFor({timeout:15000});
- assert.equal(await pa.evaluate(()=>VoyageUI.current().wishlist.length),1);assert.equal(server.payload.wishlist.length,1);assert.equal(photos.size,1);assert.equal(backups.size,0);
+ assert.equal(await pa.evaluate(()=>VoyageUI.current().wishlist.length),1);assert.equal(server.payload.wishlist.length,1);assert.equal(photos.size,1,await pa.locator('#v1Notice').innerText());assert.equal(backups.size,0);
  await d.getByRole('button',{name:'儲存',exact:true}).click();assert.equal(await d.isVisible(),true);assert.equal(server.payload.wishlist.length,1);
  failBackup=false;await d.getByRole('button',{name:'重試未完成照片',exact:true}).click();
  await d.getByText('1 / 3 張（選填）',{exact:true}).waitFor({timeout:15000});assert.equal(photos.size,1);assert.equal(backups.size,1);
