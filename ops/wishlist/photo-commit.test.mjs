@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {commitPhoto} from './photo-commit.mjs';
+const tripId='a0000000-0000-4000-8000-000000000001',photoId='photo-a',bytes=Uint8Array.of(255,216,1,2,255,217),key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join(''),input={tripId,photoId,sha256};
+test('authorize primary bytes before credentials; exact independent readback required before success',async()=>{let keys=0;const store=new Map();const deps={download:async(t,p)=>{assert.equal(t,tripId);assert.equal(p,photoId);return bytes},backupKey:async()=>{keys++;return key},keyId:'test-key',transport:async(m,p,b)=>{if(m==='GET')return store.has(p)?{status:200,body:store.get(p)}:{status:404};store.set(p,b);return{status:200}}};
+ await assert.rejects(commitPhoto(input,{...deps,download:async()=>{throw Error('denied')}}),/denied/);assert.equal(keys,0);
+ await assert.rejects(commitPhoto({...input,sha256:'0'.repeat(64)},deps),/digest_mismatch/);assert.equal(keys,0);
+ await assert.rejects(commitPhoto(input,{...deps,transport:async()=>({status:503})}),/unavailable/);
+ assert.deepEqual(await commitPhoto(input,deps),{state:'verified',sha256});assert.deepEqual(await commitPhoto(input,deps),{state:'verified',sha256});assert.equal(store.size,1);
+ const path=[...store.keys()][0];store.set(path,{...store.get(path),sha256:'0'.repeat(64)});await assert.rejects(commitPhoto(input,deps));
+});
