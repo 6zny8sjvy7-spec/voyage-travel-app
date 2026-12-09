@@ -48,9 +48,11 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await dialog.getByRole('button',{name:'儲存',exact:true}).click();
    const item=await p.evaluate(()=>VoyageUI.current().wishlist[1]);assert.equal(item.name,'測試商品');assert.equal(item.photoIds.length,1);assert.equal(item.cost,undefined);assert.equal(item.notes,'完整備註\n第二行');
    assert.ok(!JSON.stringify(item).includes('data:image'));
+   const cards=content.locator(".voyage-wish-card");assert.equal(await cards.count(),2);const rects=await cards.evaluateAll(es=>es.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,w:e.getBoundingClientRect().width,b:e.getBoundingClientRect().bottom})));assert.ok(Math.abs(rects[0].x-rects[1].x)<1&&Math.abs(rects[0].w-rects[1].w)<1&&rects[1].y>=rects[0].b,"cards must be full-width and vertically stacked");assert.equal(await content.locator(".v1-notice").count(),1);
    await content.getByRole('button',{name:'放大商品照片'}).click();
    const viewer=p.getByRole('dialog',{name:'商品照片',exact:true});
    await viewer.locator('img').waitFor();
+   const bounds=await viewer.evaluate(d=>{const stage=d.querySelector(".voyage-wish-stage").getBoundingClientRect(),controls=d.querySelector(".voyage-wish-controls").getBoundingClientRect();return {stageBottom:stage.bottom,controlsTop:controls.top,controlsBottom:controls.bottom,height:innerHeight,buttons:[...d.querySelectorAll("button")].map(b=>({label:b.textContent,h:b.getBoundingClientRect().height,y:b.getBoundingClientRect().y}))}});assert.ok(bounds.controlsTop>=bounds.stageBottom&&bounds.controlsBottom<=bounds.height+1,"controls must stay under image and within viewport");assert.equal(bounds.buttons.length,5);assert.ok(bounds.buttons.every(b=>b.h>=44&&b.y>=bounds.controlsTop));console.log("WISH_LAYOUT_BOTTOM_CONTROLS_PASS",name,width);
    await viewer.getByRole('button',{name:'＋',exact:true}).click();
    assert.equal(await viewer.locator('img').evaluate(e=>e.style.width),'150%');
    await viewer.getByRole('button',{name:'關閉',exact:true}).click();
