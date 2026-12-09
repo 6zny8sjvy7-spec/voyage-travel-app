@@ -23,9 +23,9 @@ jobs:
           base_dir="$RUNNER_TEMP/voyage-base"
           git worktree add --detach "$base_dir" 81a24a5afc9f4da86f33f274f9132afeb0f2601d
           set +e
-          (cd "$base_dir" && node --test --test-reporter=tap ops/maps/*.test.mjs) > "$RUNNER_TEMP/base-tap.txt" 2>&1
+          (cd "$base_dir" && node --test --test-concurrency=1 --test-reporter=tap ops/maps/*.test.mjs) > "$RUNNER_TEMP/base-tap.txt" 2>&1
           base_status=$?
-          node --test --test-reporter=tap ops/maps/*.test.mjs > "$RUNNER_TEMP/candidate-tap.txt" 2>&1
+          node --test --test-concurrency=1 --test-reporter=tap ops/maps/*.test.mjs > "$RUNNER_TEMP/candidate-tap.txt" 2>&1
           candidate_status=$?
           set -e
           BASE_STATUS="$base_status" CANDIDATE_STATUS="$candidate_status" node --input-type=module <<'JS'
