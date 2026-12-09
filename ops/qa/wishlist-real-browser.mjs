@@ -75,5 +75,25 @@ try{
  await pa.waitForFunction(()=>VoyageUI.current().wishlist.some(x=>x.name==='真實雙裝置商品'&&x.bought),null,{timeout:60000});
  const final=await row();assert.equal(final.payload.wishlist.find(x=>x.id===item.id).boughtBy,bn);
  for(const k of ['days','expenses','packing','foodWishlist','ideaPlaces','documents','journal'])assert.deepEqual(final.payload[k],t[k]);
+ // Verify the actual Storage RLS and final Edge Function with a fresh unpaired, paired, and revoked identity.
+ const C=await user('paired'),cToken=C.access_token,photo=item.photoIds[0];
+ const photoPath='/storage/v1/object/authenticated/voyage-wishlist-private/'+id+'/'+photo+'.jpg';
+ const download=async token=>fetch(base+photoPath,{headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(20000)});
+ const original=await download(aToken);assert.equal(original.status,200);
+ const originalBytes=Buffer.from(await original.arrayBuffer()),sha256=createHash('sha256').update(originalBytes).digest('hex');
+ const input={tripId:id,photoId:photo,sha256};
+ const edge=async token=>fetch(base+'/functions/v1/voyage-wishlist-photo',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(60000)});
+ const denied=async token=>{const r=await download(token);assert.ok(r.status===400||r.status===403||r.status===404,'unexpected Storage denial '+r.status);const e=await edge(token);assert.ok(e.status===401||e.status===403,'unexpected Edge denial '+e.status);};
+ await denied(cToken);
+ const pair=await rpc('voyage_pair_issue',{},aToken);console.log('::add-mask::'+pair);
+ const pairResult=await rpc('voyage_pair_redeem',{p_code:pair},cToken);assert.equal(pairResult.id,A.voyageIdentity.id);
+ const paired=await download(cToken);assert.equal(paired.status,200);assert.equal(createHash('sha256').update(Buffer.from(await paired.arrayBuffer())).digest('hex'),sha256);
+ const pairedAck=await edge(cToken);assert.equal(pairedAck.status,200);assert.equal((await pairedAck.json()).sha256,sha256);
+ assert.equal(await rpc('voyage_pair_revoke_all',{},aToken),true);
+ await denied(cToken);
+ const stillOwner=await download(aToken);assert.equal(stillOwner.status,200);assert.equal(createHash('sha256').update(Buffer.from(await stillOwner.arrayBuffer())).digest('hex'),sha256);
+ const stillEditor=await download(bToken);assert.equal(stillEditor.status,200);assert.equal(createHash('sha256').update(Buffer.from(await stillEditor.arrayBuffer())).digest('hex'),sha256);
+ const afterRevoke=await row();assert.deepEqual(afterRevoke,final);
+ console.log('REAL_PAIR_REVOKE_PASS unpaired denied, paired exact bytes and backup, revoked denied, original owner and editor unchanged');
  console.log('REAL_BROWSER_WISHLIST_PASS two real identities, real UI upload and backup, cached photo reload with API blocked, reconnect purchase author, unchanged existing collections');
 }finally{for(const b of browsers)await b.close();}
