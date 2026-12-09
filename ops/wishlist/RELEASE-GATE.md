@@ -30,3 +30,5 @@ Use synthetic isolated trips and synthetic JPEGs; never alter or delete existing
 - 48310335502: capacity guard deployed; existing 100/100 revision and 3/3 photo digests preserved; settings unchanged. Original nine travel records unchanged. Existing hourly monitor includes photo capacity thresholds.
 - This candidate stages the new release identifier and cache-busting URLs while shared photo switch remains OFF. HEIC actual device support remains unverified; damaged/unsupported format form-preservation test added, not a claim of actual HEIC decoding.
 - Remaining: verify candidate version offline shell and failure test; decide release activation only with explicit documented limitations and test results. Do not publish if tests fail. No production front-end change in this commit.
+
+- 48313465939 passed staged release identifiers, offline shell/hero, unsupported format preserves unsaved fields in all four browser configurations, isolated RLS and sync. Actual HEIC on iPhone remains unverified; app reports unsupported decode and offers JPG/PNG. Final candidate activation is QA branch only until release checks complete.

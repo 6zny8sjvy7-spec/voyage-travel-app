@@ -14,7 +14,7 @@ for(const line of changed){
  if(status==='M')assert.ok(['index.html','v2-review-20261112/voyage-friends-v1.js','ops/cloudflare-backup/worker.js'].includes(path),'unexpected existing file change: '+path);
  else assert.equal(status,'A','no deletion or rename of existing files');
 }
-assert.ok(!currentHTML.includes('window.VOYAGE_WISHLIST_PHOTOS_READY=true'),'candidate must not enable before release');
+assert.ok(currentHTML.includes('window.VOYAGE_WISHLIST_PHOTOS_READY=true'),'final candidate must use actual release switch');
 const trip={id:'regression-qa',name:'全站安全驗收',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:[[{id:'keep-day',name:'原行程',type:'food',time:'12:00',duration:60,notes:'原行程備註',lat:13.73,lon:100.55}]],people:['A','B'],packing:[{id:'keep-pack',name:'護照',checked:true}],wishlist:[{id:'old-wish',name:'舊商品',category:'food',cost:88,notes:'原始備註',url:'https://example.com/product',bought:true,boughtBy:'A',unknownField:'preserve'}],foodWishlist:[{id:'keep-food',name:'原餐廳',kind:'restaurant',notes:'原備註',url:'https://maps.google.com/?q=13.73,100.55',lat:13.73,lon:100.55}],ideaPlaces:[{id:'keep-place',name:'原景點',notes:'原景點備註'}],expenses:[{id:'keep-expense',title:'原費用',amount:80,paidBy:'A',sharedWith:['A','B']}],documents:[{id:'keep-doc',title:'原文件',url:'https://example.com/document'}],journal:[{id:'keep-note',title:'原回憶',day:0,body:'原內容'}],archived:false,budget:0,currency:'THB'};
 const baselinePages=['overview','expenses','personalExpenses','personalSettlement','packing','documents','history','import','translation','diary','foods','ideas'];
 const normalize=s=>s.replace(/\s+/g,' ').trim();
