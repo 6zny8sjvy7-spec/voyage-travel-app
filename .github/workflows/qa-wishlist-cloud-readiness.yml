@@ -12,7 +12,7 @@ jobs:
     steps:
       - name: Inspect existing backup without changing resources
         env:
-          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+          CF_QA_TOKEN: ${{ secrets.VOYAGE_DEPLOY_TOKEN }}
         run: |
           python3 - <<'PY'
           import os,json,urllib.request,urllib.error,re
@@ -35,14 +35,14 @@ jobs:
           print('Existing backup unauthenticated HTTP:',status)
           token=os.environ.get('CF_QA_TOKEN','')
           if not token:
-              print('READINESS: existing QA credential unavailable; no production writes performed')
+              print('READINESS: deployment credential unavailable; no production writes performed')
               return_code=1
           else:
               root='https://api.cloudflare.com/client/v4'
               status,obj=request(root+'/user/tokens/verify',token)
               active=status==200 and obj.get('result',{}).get('status')=='active'
-              print('Existing QA credential active:',active,'HTTP',status)
-              if not active: raise SystemExit('READINESS BLOCKED: existing QA credential unavailable or expired')
+              print('Deployment credential active:',active,'HTTP',status)
+              if not active: raise SystemExit('READINESS BLOCKED: deployment credential unavailable or expired')
               status,obj=request(root+'/accounts?per_page=50',token)
               db='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
               matches=[]
