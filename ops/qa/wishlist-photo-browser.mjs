@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 const origin='http://127.0.0.1:8465',app=origin+'/voyage-travel-app/';
 const legacy={id:'old-wish',name:'舊商品',category:'food',cost:88,notes:'原始備註',url:'https://example.com/product',bought:true,boughtBy:'A',unknownField:'preserve'};
-const trip={id:'qa-wish',name:'QA Thailand',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:[[]],people:['A','B'],packing:[],wishlist:[legacy],foodWishlist:[],ideaPlaces:[],expenses:[],documents:[],archived:false,budget:0,currency:'THB'};
+const trip={id:'qa-wish',name:'QA Thailand',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:[[{id:'keep-day',name:'原行程',type:'food',time:'12:00',duration:60,notes:'原行程備註'}]],people:['A','B'],packing:[{id:'keep-pack',name:'護照',checked:true}],wishlist:[legacy],foodWishlist:[{id:'keep-food',name:'原餐廳',kind:'restaurant',notes:'原備註'}],ideaPlaces:[{id:'keep-place',name:'原景點',notes:'原景點備註'}],expenses:[{id:'keep-expense',title:'原費用',amount:80,paidBy:'A',sharedWith:['A','B']}],documents:[{id:'keep-doc',title:'原文件',url:'https://example.com/document'}],journal:[{id:'keep-note',title:'原回憶',day:0,body:'原內容'}],archived:false,budget:0,currency:'THB'};
 for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  const browser=await engine.launch();
  try{for(const width of [320,390]){
@@ -17,6 +17,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await content.getByText('舊商品',{exact:true}).waitFor();
    assert.equal(await content.getByText('88',{exact:false}).count(),0);
    const before=await p.evaluate(()=>JSON.stringify(VoyageUI.current()));
+   const outside=await p.evaluate(()=>{const {wishlist,...other}=VoyageUI.current();return JSON.stringify(other)}); const verifyOutside=async()=>assert.equal(await p.evaluate(()=>{const {wishlist,...other}=VoyageUI.current();return JSON.stringify(other)}),outside,'all other trip data must remain byte-for-byte unchanged');
    await content.getByRole('button',{name:'編輯',exact:true}).click();
    assert.equal(await dialog.locator('#vWishCost').count(),0);
    assert.equal(await dialog.locator('#vWishCategory').inputValue(),'food');
@@ -31,7 +32,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await dialog.locator('#vWishNotes').fill('完整備註\n第二行');
    const data=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=120;c.height=120;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,120,120);return c.toDataURL('image/png').split(',')[1]});
    await dialog.locator('input[type=file]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')});
-   await dialog.getByText('1 / 3 張（選填）',{exact:true}).waitFor();
+   try{await dialog.getByText('1 / 3 張（選填）',{exact:true}).waitFor({timeout:8000})}catch(e){console.log('PHOTO_DIAGNOSTIC',await dialog.innerText(),await p.locator('#v1Notice').innerText());throw e}
    await dialog.getByRole('button',{name:'儲存',exact:true}).click();
    const item=await p.evaluate(()=>VoyageUI.current().wishlist[1]);assert.equal(item.name,'測試商品');assert.equal(item.photoIds.length,1);assert.equal(item.cost,undefined);assert.equal(item.notes,'完整備註\n第二行');
    assert.ok(!JSON.stringify(item).includes('data:image'));
@@ -43,14 +44,14 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await viewer.getByRole('button',{name:'關閉',exact:true}).click();
    await p.reload({waitUntil:'domcontentloaded'});await open();
    await content.getByRole('button',{name:'放大商品照片'}).locator('img').waitFor();
-   assert.equal(await p.evaluate(()=>VoyageUI.current().expenses.length),0);
+   await verifyOutside();
    const row=content.locator('.v1-item').filter({hasText:'測試商品'});
    await row.getByRole('checkbox').check();
    assert.equal(await p.evaluate(()=>VoyageUI.current().wishlist[1].bought),true);
    p.once('dialog',d=>d.dismiss());await row.getByRole('button',{name:'刪除',exact:true}).click();assert.equal(await p.evaluate(()=>VoyageUI.current().wishlist.length),2);
    p.once('dialog',d=>d.accept());await row.getByRole('button',{name:'刪除',exact:true}).click();assert.equal(await p.evaluate(()=>VoyageUI.current().wishlist.length),1);
    assert.deepEqual(await p.evaluate(()=>VoyageUI.current().wishlist[0]),{...legacy,notes:'新備註'});
-   console.log('WISHLIST_LOCAL_PASS',name,width);
+   await verifyOutside(); console.log('WISHLIST_LOCAL_PASS',name,width,'all non-wishlist data unchanged');
   }finally{await ctx.close()}
  }}finally{await browser.close()}
 }
