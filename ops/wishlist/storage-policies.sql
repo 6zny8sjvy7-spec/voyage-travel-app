@@ -1,5 +1,5 @@
 -- CANDIDATE ONLY. Create private bucket using Storage API separately:
--- name voyage-wishlist-private, public=false, file_size_limit=204800, allowed_mime_types=['image/jpeg'].
+-- name voyage-wishlist-private, public=false, file_size_limit=512000, allowed_mime_types=['image/jpeg'].
 -- Existing voyage_trips / voyage_members RLS and current effective_user / trip_password_access are reused.
 -- No UPDATE/DELETE policy: all image objects immutable. Never remove historic references.
 BEGIN;

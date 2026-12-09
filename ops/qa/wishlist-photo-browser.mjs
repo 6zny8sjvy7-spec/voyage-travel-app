@@ -32,9 +32,10 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await content.getByRole('button',{name:'＋ 新增購物願望',exact:true}).click();
    await dialog.locator('#vWishTitle').fill('測試商品');
    await dialog.locator('#vWishNotes').fill('完整備註\n第二行');
-   const data=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=120;c.height=120;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,120,120);return c.toDataURL('image/png').split(',')[1]});
+   const data=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=2200;c.height=1600;const x=c.getContext('2d');const a=x.createImageData(c.width,c.height);let n=20261209;for(let i=0;i<a.data.length;i+=4){n=(Math.imul(n,1664525)+1013904223)>>>0;a.data[i]=n>>>24;a.data[i+1]=n>>>16;a.data[i+2]=n>>>8;a.data[i+3]=255;}x.putImageData(a,0,0);x.fillStyle='white';x.fillRect(300,300,1000,240);x.font='70px sans-serif';x.fillStyle='black';x.fillText('MODEL QA 500',340,450);return c.toDataURL('image/png').split(',')[1]});
+   assert.ok(Buffer.from(data,'base64').length>512000);
    await dialog.locator('input[type=file]').setInputFiles({name:'photo.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')});
-   try{await dialog.getByText('1 / 3 張（選填）',{exact:true}).waitFor({timeout:8000})}catch(e){console.log('PHOTO_DIAGNOSTIC',await dialog.innerText(),await p.locator('#v1Notice').innerText());throw e}
+   try{await dialog.getByText('1 / 3 張（選填）',{exact:true}).waitFor({timeout:25000})}catch(e){console.log('PHOTO_DIAGNOSTIC',await dialog.innerText(),await p.locator('#v1Notice').innerText());throw e}
    await dialog.getByRole('button',{name:'儲存',exact:true}).click();
    const item=await p.evaluate(()=>VoyageUI.current().wishlist[1]);assert.equal(item.name,'測試商品');assert.equal(item.photoIds.length,1);assert.equal(item.cost,undefined);assert.equal(item.notes,'完整備註\n第二行');
    assert.ok(!JSON.stringify(item).includes('data:image'));
@@ -53,7 +54,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    const downloaded=p.waitForEvent('download');await backup.getByRole('button',{name:'匯出購物照片備份',exact:true}).click();
    const archive=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
    assert.equal(archive.format,'voyage-wishlist-photo-archive-v1');assert.equal(archive.tripId,trip.id);assert.equal(archive.photos.length,1);assert.equal(archive.photos[0].id,item.photoIds[0]);
-   const originalBytes=Buffer.from(archive.photos[0].data,'base64');assert.equal(createHash('sha256').update(originalBytes).digest('hex'),archive.photos[0].sha256);
+   const originalBytes=Buffer.from(archive.photos[0].data,'base64');assert.ok(originalBytes.length<=512000&&originalBytes.length>204800,'detailed photo should use adaptive headroom');assert.equal(createHash('sha256').update(originalBytes).digest('hex'),archive.photos[0].sha256);
    const input=backup.locator('input[type=file][aria-label="選擇購物照片備份檔"]');
    const altered=JSON.parse(JSON.stringify(archive));const newBytes=Buffer.concat([originalBytes.subarray(0,-2),Buffer.from([1]),originalBytes.subarray(-2)]);altered.photos[0].data=newBytes.toString('base64');altered.photos[0].sha256=createHash('sha256').update(newBytes).digest('hex');
    await input.setInputFiles({name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(altered))});

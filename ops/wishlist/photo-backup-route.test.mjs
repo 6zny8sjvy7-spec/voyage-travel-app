@@ -25,6 +25,11 @@ test('real SQLite isolated route: existing revisions preserved; photos encrypted
  assert.equal((await request('DELETE',path)).status,405);
  assert.equal((await request('PUT',path,{format:'plaintext'})).status,400);
  assert.equal((await request('PUT',path,await sealPhoto(trip,id,Uint8Array.of(255,216,5,255,217),key,kid))).status,409);
+ const large=new Uint8Array(512000);large.fill(42);large.set([255,216]);large.set([255,217],large.length-2);
+ const maxId='max-size';await replicatePhoto(trip,maxId,large,key,kid,transport);
+ assert.deepEqual(await restorePhoto(trip,maxId,(await transport('GET','/v1/wishlist-photo/'+trip+'/'+maxId)).body,key,kid),large);
+ const oversized=new Uint8Array(512001);oversized.set([255,216]);oversized.set([255,217],oversized.length-2);
+ await assert.rejects(sealPhoto(trip,'oversized',oversized,key,kid));
  assert.deepEqual(db.prepare('SELECT * FROM voyage_backup').all(),before);
  const restored=await transport('GET','/v1/snapshot/'+trip+'/1');
  assert.equal((await recoverRevision(trip,1,restored.body.envelope,key,kid)).row_json,rev.row_json);

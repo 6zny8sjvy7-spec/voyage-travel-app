@@ -32,7 +32,7 @@ Deno.serve(async req=>{
     if(!response.ok)throw Error("source_access_denied");
     if(!response.body)throw Error("source_missing");
     const reader=response.body.getReader();const blocks:Uint8Array[]=[];let n=0;
-    try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>204800){await reader.cancel();throw Error("oversize_source")}blocks.push(value)}}finally{reader.releaseLock()}
+    try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>512000){await reader.cancel();throw Error("oversize_source")}blocks.push(value)}}finally{reader.releaseLock()}
     const bytes=new Uint8Array(n);let offset=0;for(const b of blocks){bytes.set(b,offset);offset+=b.length}return bytes;
    },
    backupKey:async()=>{
