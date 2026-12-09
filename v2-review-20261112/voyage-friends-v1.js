@@ -59,6 +59,15 @@ async function request(path,body,token,method="POST"){const controller=new Abort
 async function token(){if(!auth)throw Error("請先輸入暱稱");if(auth.expires_at>Date.now()/1000+90)return auth.access_token;return persistAuth(await request("/auth/v1/token?grant_type=refresh_token",{refresh_token:auth.refresh_token})).access_token}
 async function login(nickname){if(auth)return token();if(!validName(nickname))throw Error("請輸入 1～30 字的暱稱");return persistAuth(await request("/auth/v1/signup",{data:{nickname:nickname.trim()}})).access_token}
 async function rpc(name,args){return request("/rest/v1/rpc/"+name,args,await token())}
+// Candidate only: do not expose the adapter unless storage and backup release gates pass.
+// Reuses the current token refresh and never exposes a service-role key.
+const wishBucket="voyage-wishlist-private";
+function wishPhotoPath(t,id){if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t?.cloudId||"")||!/^[a-zA-Z0-9_-]{1,100}$/.test(id||""))throw Error("照片識別碼無效");return encodeURIComponent(t.cloudId)+"/"+encodeURIComponent(id)+".jpg"}
+async function wishPhotoRequest(t,id,blob){const path=wishPhotoPath(t,id),session=await token();const headers={apikey:KEY,Authorization:"Bearer "+session};if(blob){if(!(blob instanceof Blob)||blob.type!=="image/jpeg"||!blob.size||blob.size>204800)throw Error("照片格式或大小不符");headers["Content-Type"]="image/jpeg";headers["x-upsert"]="false"}const response=await fetch(URL_BASE+"/storage/v1/object/"+(blob?"":"authenticated/")+wishBucket+"/"+path,{method:blob?"POST":"GET",headers,...(blob?{body:blob}:{}),cache:"no-store",signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error("照片雲端操作失敗（"+response.status+"）");if(blob)return;const result=await response.blob();if(result.type!=="image/jpeg"||!result.size||result.size>204800)throw Error("雲端照片驗證失敗");return result}
+const wishlistPhotoCandidate={get:(t,id)=>wishPhotoRequest(t,id),put:(t,id,b)=>wishPhotoRequest(t,id,b)};
+// Activation intentionally absent: no shared upload until independent backup, policies,
+// old-client safety, and cross-device acceptance are verified.
+
 async function resolveIdentity(){const v=await rpc("voyage_identity",{});if(!v?.id||!validName(v.nickname))throw Error("無法確認原旅行身分");if(auth.voyageIdentity?.id&&auth.voyageIdentity.id!==v.id)throw Error("此裝置的配對已取消，雲端同步停止；本機紀錄仍保留");auth.voyageIdentity=v;localStorage.setItem(AUTH,JSON.stringify(auth));return v}
 async function getVersion(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,version",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return Number(rows[0].version)}
 async function getRow(id){const rows=await request("/rest/v1/voyage_trips?id=eq."+encodeURIComponent(id)+"&select=id,owner,version,payload",null,await token(),"GET");if(!rows?.length)throw Error("無法讀取這趟旅行，請確認邀請有效");return rows[0]}
