@@ -1,7 +1,7 @@
 // Candidate separate Edge Function: not deployed. Never modifies travel rows.
 import postgres from "npm:postgres@3.4.7";
 import {commitPhoto} from "./photo-commit.mjs";
-import {importRecoveryKey} from "./revision-replication.mjs";
+import {importRecoveryKey} from "../backup-continuous/revision-replication.mjs";
 const ORIGIN="https://6zny8sjvy7-spec.github.io";
 const BACKUP="https://muddy-haze-dafc.kngb2sjjd7.workers.dev";
 const KEY_ID="recovery-v1";
