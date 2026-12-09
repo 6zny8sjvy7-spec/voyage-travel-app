@@ -33,7 +33,8 @@ jobs:
           import base64
           segment=token.split('.')[1]
           claims=json.loads(base64.urlsafe_b64decode(segment+'='*(-len(segment)%4)))
-          print('OIDC scope metadata:',json.dumps({k:claims.get(k) for k in ['repository','ref','workflow_ref','job_workflow_ref','event_name','sub']}))
+          assert claims.get('sub')=='repo:6zny8sjvy7-spec@344333036/voyage-travel-app@1454045009:ref:refs/heads/qa/wishlist-photos-20261209'
+          print('Immutable repository and owner ID scope verified')
           code,b=invoke(token)
           print('Bootstrap HTTP:',code)
           if code!=200: print('Safe error:',b.get('error'),b.get('status'));raise SystemExit(1)
