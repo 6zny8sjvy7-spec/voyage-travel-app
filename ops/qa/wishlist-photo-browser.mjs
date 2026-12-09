@@ -48,8 +48,8 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    await content.getByRole('button',{name:'放大商品照片'}).locator('img').waitFor();
    await verifyOutside();
    await p.evaluate(()=>VoyageUI.showPage('collab'));
-   const backup=p.locator('details').filter({has:p.getByRole('button',{name:'匯出購物照片備份',exact:true})});
-   await backup.locator('summary').click();
+   const summary=p.locator('details > summary').filter({hasText:'離線使用與備份'});
+   await summary.click();const backup=summary.locator('..');
    const downloaded=p.waitForEvent('download');await backup.getByRole('button',{name:'匯出購物照片備份',exact:true}).click();
    const archive=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
    assert.equal(archive.format,'voyage-wishlist-photo-archive-v1');assert.equal(archive.tripId,trip.id);assert.equal(archive.photos.length,1);assert.equal(archive.photos[0].id,item.photoIds[0]);
@@ -57,11 +57,11 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
    const input=backup.locator('input[type=file][aria-label="選擇購物照片備份檔"]');
    const altered=JSON.parse(JSON.stringify(archive));const newBytes=Buffer.concat([originalBytes.subarray(0,-2),Buffer.from([1]),originalBytes.subarray(-2)]);altered.photos[0].data=newBytes.toString('base64');altered.photos[0].sha256=createHash('sha256').update(newBytes).digest('hex');
    await input.setInputFiles({name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(altered))});
-   await p.locator('#v1Notice').getByText(/原照片未變更/).waitFor();
+   await p.waitForFunction(()=>document.querySelector('#v1Notice')?.textContent.includes('原照片未變更'));
    // Remove ONLY the synthetic photo from the isolated cache, then restore from the actual downloaded file.
    await p.evaluate(({tripId,id})=>new Promise((resolve,reject)=>{const r=indexedDB.open("voyage-wishlist-photos-v1",1);r.onsuccess=()=>{const db=r.result,tx=db.transaction("photos","readwrite");tx.objectStore("photos").delete(tripId+"/"+id);tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>reject(tx.error)}}),{tripId:trip.id,id:item.photoIds[0]});
    await input.setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(archive))});
-   await p.locator('#v1Notice').getByText(/已核對並復原 1 張照片/).waitFor();
+   await p.waitForFunction(()=>document.querySelector('#v1Notice')?.textContent.includes('已核對並復原 1 張照片'));
    const recovered=await p.evaluate(async({tripId,id})=>{const b=await window.VoyageWishlistLocalPhotos.read({id:tripId},id);return Array.from(new Uint8Array(await b.arrayBuffer()))},{tripId:trip.id,id:item.photoIds[0]});
    assert.deepEqual(Buffer.from(recovered),originalBytes);
    await open();await content.getByRole('button',{name:'放大商品照片'}).locator('img').waitFor();await verifyOutside();
