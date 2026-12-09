@@ -1,0 +1,103 @@
+name: VOYAGE deploy additive photo route only
+on:
+  push:
+    branches: [qa/wishlist-photos-20261209]
+    paths: ['.github/workflows/deploy-wishlist-worker-content.yml']
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Content-only deployment preserving all Worker configuration
+        env:
+          CF_TOKEN: ${{ secrets.VOYAGE_DEPLOY_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,re,urllib.request,urllib.error,email,email.policy,subprocess,pathlib,uuid
+          token=os.environ['CF_TOKEN']; root='https://api.cloudflare.com/client/v4'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def call(path,method='GET',body=None,ctype='application/json'):
+              req=urllib.request.Request(root+path,data=body,method=method,headers={'Authorization':'Bearer '+token,'Content-Type':ctype})
+              try:
+                  with opener.open(req,timeout=30) as r: return r.headers.get('Content-Type',''),r.read()
+              except urllib.error.HTTPError as e: raise SystemExit('Cloudflare API HTTP '+str(e.code))
+          def j(path,method='GET',body=None):
+              result=json.loads(call(path,method,None if body is None else json.dumps(body).encode())[1])
+              assert result['success'];return result['result']
+          db='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
+          matches=[]
+          for a in j('/accounts?per_page=50'):
+              aid=a['id']
+              if not re.fullmatch('[0-9a-f]{32}',aid):continue
+              d=j('/accounts/'+aid+'/d1/database/'+db)
+              if d['name']=='voyage-backup':matches.append(aid)
+          assert len(matches)==1
+          account='/accounts/'+matches[0]
+          base=account+'/workers/scripts/muddy-haze-dafc'
+          settings=j(base+'/settings')
+          bindings=sorted((b['name'],b['type']) for b in settings['bindings'])
+          assert bindings==[('BACKUP_DB','d1'),('BACKUP_TOKEN','secret_text'),('REPLICATION_INVOKE_TOKEN','secret_text')]
+          assert any(b['name']=='BACKUP_DB' and b['id']==db for b in settings['bindings'])
+          assert settings['compatibility_date']=='2026-11-28' and settings['observability']['enabled']
+          schedules=j(base+'/schedules')
+          assert any(s['cron']=='*/15 * * * *' for s in schedules['schedules'])
+          def rows(sql):
+              r=j(account+'/d1/database/'+db+'/query','POST',{'sql':sql})
+              assert r[0].get('success',True);return r[0]['results']
+          def revs():return {(v['trip_id'],v['version']):v['digest'] for v in rows('SELECT trip_id,version,digest FROM voyage_backup')}
+          before=revs();assert len(before)>=95
+          assert len(rows("SELECT name FROM sqlite_master WHERE name='voyage_wishlist_photo_backup' AND type='table'"))==1
+          main=subprocess.check_output(['git','show','origin/main:ops/cloudflare-backup/worker.js']).strip()
+          candidate=pathlib.Path('ops/cloudflare-backup/worker.js').read_bytes()
+          route=pathlib.Path('ops/cloudflare-backup/wishlist-photo-route.mjs').read_bytes()
+          old=candidate.replace(b'import {photoBackupRoute} from "./wishlist-photo-route.mjs";\n',b'').replace(b' if(new URL(req.url).pathname.startsWith("/v1/wishlist-photo/"))return photoBackupRoute(req,env.BACKUP_DB);\n',b'').strip()
+          assert old==main,'Non-photo route changed'
+          def modules():
+              ctype,content=call(base+'/content/v2')
+              assert 'multipart/' in ctype
+              m=email.message_from_bytes(('Content-Type: '+ctype+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+content,policy=email.policy.default)
+              return {p.get_filename() or p.get_param('name',header='content-disposition'):p.get_payload(decode=True) for p in m.iter_parts()}
+          live=modules()
+          srcs=[c for n,v in live.items() if n.endswith('.map') for c in json.loads(v).get('sourcesContent',[]) if isinstance(c,str)]
+          already=live.get('worker.js',b'').strip()==candidate.strip() and live.get('wishlist-photo-route.mjs',b'').strip()==route.strip()
+          assert already or any(c.encode().strip()==main for c in srcs),'Deployed code drift'
+          def unauth(path):
+              try:
+                  with opener.open('https://muddy-haze-dafc.kngb2sjjd7.workers.dev'+path,timeout=10) as r:return r.status
+              except urllib.error.HTTPError as e:return e.code
+          probe='/v1/snapshot/aaaaaaaa-0000-4000-8000-000000000001/1'
+          prev=unauth(probe);assert prev in (401,403)
+          if not already:
+              boundary='voyage'+uuid.uuid4().hex
+              parts=[]
+              def part(name,data,typ,filename=None):
+                  head='--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"'+(';'+' filename="'+filename+'"' if filename else '')+'\r\nContent-Type: '+typ+'\r\n\r\n'
+                  parts.append(head.encode()+data+b'\r\n')
+              part('metadata',json.dumps({'main_module':'worker.js'}).encode(),'application/json')
+              part('worker.js',candidate,'application/javascript+module','worker.js')
+              part('wishlist-photo-route.mjs',route,'application/javascript+module','wishlist-photo-route.mjs')
+              body=b''.join(parts)+('--'+boundary+'--\r\n').encode()
+              res=json.loads(call(base+'/content','PUT',body,'multipart/form-data; boundary='+boundary)[1])
+              assert res['success'],'Content-only upload failed'
+          print('PHOTO_ROUTE_CONTENT_UPLOADED')
+          new=modules()
+          assert new.get('worker.js',b'').strip()==candidate.strip()
+          assert new.get('wishlist-photo-route.mjs',b'').strip()==route.strip()
+          print('Live modules verified byte-for-byte')
+          post=j(base+'/settings')
+          assert post==settings,'Worker settings differ'
+          assert j(base+'/schedules')==schedules,'Worker schedules differ'
+          after=revs();assert all(after.get(k)==v for k,v in before.items())
+          assert unauth(probe)==prev
+          assert unauth('/v1/wishlist-photo/aaaaaaaa-0000-4000-8000-000000000001/probe') in (401,403)
+          print('Worker settings, secret binding names and cron unchanged')
+          print('Existing revisions preserved:',len(before),'of',len(before))
+          print('Anonymous requests denied on both routes')
+          PY
