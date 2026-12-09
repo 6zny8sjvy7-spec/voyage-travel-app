@@ -1494,7 +1494,8 @@ field("vFoodRemark","安排備註","textarea",x.notes||"",{full:true})
 ],()=>{const d=+get("vFoodDay"),time=get("vFoodTime"),duration=+get("vFoodMinutes");if(!Number.isInteger(d)||!t.days[d]||!D.validTime(time)||!Number.isInteger(duration)||duration<1||duration>1440)throw Error("請填入合法日期、時間與分鐘");const entry={id:D.uid(),type:"food",name:x.name,time,duration,notes:[x.address,get("vFoodRemark")].filter(Boolean).join(" · "),cost:x.cost||0,url:x.url,sourceCollection:"foodWishlist",sourceItemId:x.id,address:x.address||""};const conflicts=D.conflicts([...t.days[d],entry]);if(conflicts.length&&!confirm("與現有活動時間重疊，仍要加入嗎？"))return false;t.days[d].push(entry);day=d;return true})}),button(x.visited?"標記未吃":"✓ 已吃過",()=>{x.visited=!x.visited;save();render()}),button("移除收藏",()=>{if(!confirm("移除「"+x.name+"」收藏？已排入行程的紀錄會保留。"))return;if(t.cloudId&&!window.VoyageDeleteIntent?.record(t,[{collection:"foodWishlist",item:x}]))return;t.foodWishlist=t.foodWishlist.filter(v=>v.id!==x.id);save();render()})]));foodGrid.append(card)}
 if(!t.foodWishlist.length)box.append(E("div",{class:"v1-notice",text:"還沒有想吃的食物。先收藏一間烤肉店、咖啡店或街頭小吃，再安排用餐時間。"}));
 };
-// Wishlist introduction is rendered once by the wishlist page.
+const originalWishlist=pages.wishlist;
+pages.wishlist=box=>{originalWishlist(box)};
 U.renderMore();
 })();
 
