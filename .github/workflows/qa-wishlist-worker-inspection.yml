@@ -46,6 +46,22 @@ jobs:
           print('Observability enabled:',settings.get('observability',{}).get('enabled'))
           print('Settings keys:',sorted(settings))
           print('Cron intact:',any(s.get('cron')=='*/15 * * * *' for s in j(base+'/schedules').get('schedules',[])))
+          # Print non-sensitive comparison metadata, never binding values or version content.
+          print('Safe current settings:',json.dumps({k:settings[k] for k in ['compatibility_date','compatibility_flags','observability','logpush','placement','usage_model','tags','tail_consumers'] if k in settings},sort_keys=True))
+          print('Settings annotation keys:',sorted((settings.get('annotations') or {}).keys()))
+          deployments=j(base+'/deployments')
+          ds=deployments.get('deployments',[]) if isinstance(deployments,dict) else deployments
+          print('Recent deployment version counts:',[len(d.get('versions',[])) for d in ds[:3]])
+          for d in ds[:2]:
+              for v in d.get('versions',[]):
+                  vid=v.get('version_id')
+                  if not vid:continue
+                  detail=j(base+'/versions/'+vid)
+                  resources=detail.get('resources',{})
+                  print('Version resource keys:',sorted(resources))
+                  print('Version bindings:',sorted((b.get('name'),b.get('type'),b.get('id')==db if b.get('type')=='d1' else None) for b in resources.get('bindings',[])))
+                  print('Version runtime:',json.dumps(resources.get('script_runtime'),sort_keys=True))
+          code,data=get(base+'/content/v2')
           ctype,data=get(base+'/content/v2')
           src=subprocess.check_output(['git','show','origin/main:ops/cloudflare-backup/worker.js'])
           if 'multipart/' in ctype:
