@@ -1,0 +1,78 @@
+name: VOYAGE photo backup additive migration
+on:
+  push:
+    branches: [qa/wishlist-photos-20261209]
+    paths: ['.github/workflows/deploy-wishlist-d1.yml']
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add independent photo table only and verify previous revisions
+        env:
+          CF_DEPLOY_TOKEN: ${{ secrets.VOYAGE_DEPLOY_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json,os,re,urllib.request,urllib.error,pathlib
+          token=os.environ.get('CF_DEPLOY_TOKEN','')
+          if not token: raise SystemExit('Missing deployment secret')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          root='https://api.cloudflare.com/client/v4'
+          def api(path, body=None, optional=False):
+              data=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request(root+path,data=data,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              try:
+                  with opener.open(req,timeout=20) as res: obj=json.load(res)
+              except urllib.error.HTTPError as e:
+                  if optional: return None
+                  raise SystemExit('API request denied: HTTP '+str(e.code))
+              if not obj.get('success'):
+                  if optional: return None
+                  raise SystemExit('API request unsuccessful')
+              return obj['result']
+          assert api('/user/tokens/verify')['status']=='active'
+          db='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
+          matches=[]
+          for item in api('/accounts?per_page=50'):
+              aid=item.get('id','')
+              if not re.fullmatch('[0-9a-f]{32}',aid): continue
+              d=api('/accounts/'+aid+'/d1/database/'+db,optional=True)
+              if d and d.get('name')=='voyage-backup': matches.append(aid)
+          assert len(matches)==1,'Expected exactly one existing backup DB'
+          base='/accounts/'+matches[0]+'/d1/database/'+db+'/query'
+          def query(sql):
+              r=api(base,{'sql':sql})
+              assert len(r)==1 and r[0].get('success',True),'D1 query failed'
+              return r[0].get('results',[])
+          def revisions():
+              return { (x['trip_id'],x['version']):x['digest'] for x in query("SELECT trip_id,version,digest FROM voyage_backup ORDER BY trip_id,version") }
+          before=revisions()
+          assert len(before)>=95,'Existing revision inventory unexpectedly smaller'
+          cron=api('/accounts/'+matches[0]+'/workers/scripts/muddy-haze-dafc/schedules')
+          assert any(s.get('cron')=='*/15 * * * *' for s in cron.get('schedules',[]))
+          sql=pathlib.Path('ops/wishlist/photo-backup-d1.sql').read_text()
+          expected="""CREATE TABLE IF NOT EXISTS voyage_wishlist_photo_backup (
+           trip_id TEXT NOT NULL, photo_id TEXT NOT NULL, envelope TEXT NOT NULL, digest TEXT NOT NULL,
+           received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+           PRIMARY KEY(trip_id,photo_id)
+          );"""
+          normalize=lambda s:re.sub(r'\s+',' ',re.sub(r'--[^\n]*','',s)).strip()
+          assert normalize(sql)==normalize(expected),'Unexpected SQL; stop'
+          query(expected)
+          cols=query("PRAGMA table_info(voyage_wishlist_photo_backup)")
+          assert [c['name'] for c in cols]==['trip_id','photo_id','envelope','digest','received_at']
+          assert [c['pk'] for c in cols]==[1,2,0,0,0]
+          after=revisions()
+          assert all(after.get(k)==v for k,v in before.items()),'Existing revision changed'
+          count=query('SELECT count(*) AS n FROM voyage_wishlist_photo_backup')[0]['n']
+          print('D1_PHOTO_TABLE_READY')
+          print('Existing revision records preserved:',len(before),'of',len(before))
+          print('Total revision records after:',len(after))
+          print('Photo records:',count)
+          print('No existing row or schedule modified.')
+          PY
