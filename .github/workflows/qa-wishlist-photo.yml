@@ -27,6 +27,7 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/wish.log"' EXIT
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
           node ops/qa/wishlist-photo-browser.mjs
+          node ops/qa/wishlist-shared-mock-browser.mjs
 
   storage-policy:
     runs-on: ubuntu-24.04
