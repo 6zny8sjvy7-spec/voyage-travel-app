@@ -95,6 +95,6 @@ try{
  const stillOwner=await download(aToken);assert.equal(stillOwner.status,200);assert.equal(createHash('sha256').update(Buffer.from(await stillOwner.arrayBuffer())).digest('hex'),sha256);
  const stillEditor=await download(bToken);assert.equal(stillEditor.status,200);assert.equal(createHash('sha256').update(Buffer.from(await stillEditor.arrayBuffer())).digest('hex'),sha256);
  const afterRevoke=await row();assert.deepEqual(afterRevoke,final);
- console.log('REAL_PAIR_REVOKE_PASS unpaired denied, paired exact bytes and backup, revoked denied, original owner and editor unchanged');
+ console.log('REAL_PAIR_REVOKE_PASS current-RLS POST read, direct Storage denied, no-store, paired access then immediate revocation using same JWT; original owner/editor unchanged');
  console.log('REAL_BROWSER_WISHLIST_PASS two real identities, real UI upload and backup, cached photo reload with API blocked, reconnect purchase author, unchanged existing collections');
 }finally{for(const b of browsers)await b.close();}
