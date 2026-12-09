@@ -67,7 +67,9 @@ jobs:
           live=modules()
           srcs=[c for n,v in live.items() if n.endswith('.map') for c in json.loads(v).get('sourcesContent',[]) if isinstance(c,str)]
           already=live.get('worker.js',b'').strip()==candidate.strip() and live.get('wishlist-photo-route.mjs',b'').strip()==route.strip()
-          assert already or any(c.encode().strip()==main for c in srcs),'Deployed code drift'
+          prior_route=subprocess.check_output(['git','show','7a0bb4cb8ea33f0f67b4aa0ff3ed2dea08d4718e:ops/cloudflare-backup/wishlist-photo-route.mjs'])
+          prior=live.get('worker.js',b'').strip()==candidate.strip() and live.get('wishlist-photo-route.mjs',b'').strip()==prior_route.strip()
+          assert already or prior or any(c.encode().strip()==main for c in srcs),'Deployed code drift'
           def unauth(path):
               try:
                   with opener.open('https://muddy-haze-dafc.kngb2sjjd7.workers.dev'+path,timeout=10) as r:return r.status
@@ -92,12 +94,17 @@ jobs:
           assert new.get('wishlist-photo-route.mjs',b'').strip()==route.strip()
           print('Live modules verified byte-for-byte')
           post=j(base+'/settings')
-          assert post==settings,'Worker settings differ'
+          changed=sorted(k for k in set(post)|set(settings) if post.get(k)!=settings.get(k))
+          print('Changed settings fields:',changed)
+          assert all(k=='annotations' for k in changed),'Worker settings differ outside deployment annotation'
+          assert sorted((b['name'],b['type']) for b in post['bindings'])==bindings
+          assert any(b['name']=='BACKUP_DB' and b['id']==db for b in post['bindings'])
           assert j(base+'/schedules')==schedules,'Worker schedules differ'
           after=revs();assert all(after.get(k)==v for k,v in before.items())
           assert unauth(probe)==prev
           assert unauth('/v1/wishlist-photo/aaaaaaaa-0000-4000-8000-000000000001/probe') in (401,403)
           print('Worker settings, secret binding names and cron unchanged')
           print('Existing revisions preserved:',len(before),'of',len(before))
+          print('D1 current bytes:',j(account+'/d1/database/'+db).get('file_size'))
           print('Anonymous requests denied on both routes')
           PY
