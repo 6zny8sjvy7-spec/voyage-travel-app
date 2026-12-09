@@ -17,7 +17,7 @@ jobs:
       - name: Regression
         run: |
           node --check v2-review-20261112/voyage-friends-v1.js
-          node --test ops/wishlist/photo-backup.test.mjs
+          node --test ops/wishlist/*.test.mjs
           node --test ops/maps/collection-ui.test.mjs ops/maps/itinerary-single-map.test.mjs ops/maps/offline-shell.test.mjs ops/maps/current-hero.test.mjs ops/maps/rc4-lifecycle.test.mjs ops/maps/rc5-bookmark.test.mjs ops/maps/thai-worker/browser-location-native.test.mjs
       - name: Isolated local wishlist browser acceptance
         run: |
@@ -27,3 +27,17 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/wish.log"' EXIT
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
           node ops/qa/wishlist-photo-browser.mjs
+
+  storage-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolated PostgreSQL RLS and revocation acceptance
+        run: |
+          docker run --name wish-policy-qa -e POSTGRES_PASSWORD=synthetic-only -d postgres:16
+          trap 'docker rm -f wish-policy-qa >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do docker exec wish-policy-qa pg_isready -U postgres && break; sleep 1; done
+          for f in storage-policy-fixture.sql storage-policies.sql storage-policy-qa.sql; do
+            docker exec -i wish-policy-qa psql -U postgres -v ON_ERROR_STOP=1 < "ops/wishlist/$f"
+          done
