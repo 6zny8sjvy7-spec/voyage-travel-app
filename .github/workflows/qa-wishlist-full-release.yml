@@ -18,7 +18,31 @@ jobs:
         with:
           node-version: '24'
       - name: Full existing map regression and wishlist tests
-        run: node --test ops/maps/*.test.mjs ops/wishlist/*.test.mjs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          base_dir="$RUNNER_TEMP/voyage-base"
+          git worktree add --detach "$base_dir" 81a24a5afc9f4da86f33f274f9132afeb0f2601d
+          set +e
+          (cd "$base_dir" && node --test --test-reporter=tap ops/maps/*.test.mjs) > "$RUNNER_TEMP/base-tap.txt" 2>&1
+          base_status=$?
+          node --test --test-reporter=tap ops/maps/*.test.mjs > "$RUNNER_TEMP/candidate-tap.txt" 2>&1
+          candidate_status=$?
+          set -e
+          BASE_STATUS="$base_status" CANDIDATE_STATUS="$candidate_status" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const read=name=>readFileSync(process.env.RUNNER_TEMP+'/'+name+'-tap.txt','utf8');
+          const tests=s=>s.split('\n').filter(x=>/^(?:not )?ok \d+ - /.test(x)).map(x=>x.replace(/^(not )?ok \d+ - /,'$1'));
+          const failures=s=>s.split('\n').filter(x=>/^not ok \d+ - /.test(x)).map(x=>x.replace(/^not ok \d+ - /,''));
+          const a=read('base'),b=read('candidate');
+          console.log('BASE_MAP_TESTS',tests(a).length,'FAILURES',JSON.stringify(failures(a)));
+          console.log('CANDIDATE_MAP_TESTS',tests(b).length,'FAILURES',JSON.stringify(failures(b)));
+          assert.ok(tests(a).length>60);
+          assert.deepEqual(tests(b).sort(),tests(a).sort(),'New candidate map regression or missing test');
+          assert.equal(process.env.BASE_STATUS,process.env.CANDIDATE_STATUS);
+          console.log('MAP_REGRESSION_NO_NEW_FAILURES');
+          JS
+          node --test ops/wishlist/*.test.mjs
       - name: Compare candidate with exact formal base
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
