@@ -1,0 +1,68 @@
+name: Wishlist cloud deployment readiness (read only)
+on:
+  push:
+    branches: [qa/wishlist-photos-20261209]
+    paths: ['.github/workflows/qa-wishlist-cloud-readiness.yml']
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inspect existing backup without changing resources
+        env:
+          CF_QA_TOKEN: ${{ secrets.CLOUDFLARE_RC5_QA_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,re
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def request(url,token=None,query=None):
+              h={'Accept':'application/json'}
+              if token: h['Authorization']='Bearer '+token
+              data=None
+              if query is not None:
+                  h['Content-Type']='application/json'
+                  data=json.dumps({'sql':query}).encode()
+              try:
+                  with opener.open(urllib.request.Request(url,headers=h,data=data),timeout=15) as res:
+                      return res.status,json.load(res)
+              except urllib.error.HTTPError as e: return e.code,{}
+              except Exception: return 0,{}
+          status,_=request('https://muddy-haze-dafc.kngb2sjjd7.workers.dev/v1/snapshot/aaaaaaaa-0000-4000-8000-000000000001/1')
+          print('Existing backup unauthenticated HTTP:',status)
+          token=os.environ.get('CF_QA_TOKEN','')
+          if not token:
+              print('READINESS: existing QA credential unavailable; no production writes performed')
+              return_code=1
+          else:
+              root='https://api.cloudflare.com/client/v4'
+              status,obj=request(root+'/user/tokens/verify',token)
+              active=status==200 and obj.get('result',{}).get('status')=='active'
+              print('Existing QA credential active:',active,'HTTP',status)
+              if not active: raise SystemExit('READINESS BLOCKED: existing QA credential unavailable or expired')
+              status,obj=request(root+'/accounts?per_page=50',token)
+              db='0f8e8ca9-d5bc-40c2-9745-c25996bcb2f4'
+              matches=[]
+              for item in obj.get('result',[]) if status==200 else []:
+                  aid=item.get('id','')
+                  if not re.fullmatch('[0-9a-f]{32}',aid): continue
+                  code,data=request(root+'/accounts/'+aid+'/d1/database/'+db,token)
+                  if code==200 and data.get('result',{}).get('name')=='voyage-backup': matches.append(aid)
+              print('Existing backup D1 unique:',len(matches)==1)
+              if len(matches)!=1: raise SystemExit('READINESS BLOCKED: backup database not readable')
+              account=root+'/accounts/'+matches[0]
+              code,data=request(account+'/workers/scripts/muddy-haze-dafc/schedules',token)
+              print('Existing 15-minute replication schedule:',code==200 and any(s.get('cron')=='*/15 * * * *' for s in data.get('result',{}).get('schedules',[])))
+              code,data=request(account+'/d1/database/'+db+'/query',token,"SELECT count(*) AS revision_rows FROM voyage_backup")
+              print('Original revision count read:',code==200)
+              if code==200: print('Revision rows:',data.get('result',[{}])[0].get('results',[{}])[0].get('revision_rows'))
+              code,data=request(account+'/d1/database/'+db+'/query',token,"SELECT count(*) AS photo_tables FROM sqlite_master WHERE type='table' AND name='voyage_wishlist_photo_backup'")
+              print('Photo table check HTTP:',code)
+              if code==200: print('Photo tables:',data.get('result',[{}])[0].get('results',[{}])[0].get('photo_tables'))
+              print('READ ONLY: this credential check never establishes write permission.')
+              return_code=0 if code==200 else 1
+          raise SystemExit(return_code)
+          PY
