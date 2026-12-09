@@ -46,7 +46,7 @@ jobs:
           print('Observability enabled:',settings.get('observability',{}).get('enabled'))
           print('Settings keys:',sorted(settings))
           print('Cron intact:',any(s.get('cron')=='*/15 * * * *' for s in j(base+'/schedules').get('schedules',[])))
-          ctype,data=get(base+'/content')
+          ctype,data=get(base+'/content/v2')
           src=subprocess.check_output(['git','show','origin/main:ops/cloudflare-backup/worker.js'])
           if 'multipart/' in ctype:
               m=email.message_from_bytes(('Content-Type: '+ctype+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+data,policy=email.policy.default)
