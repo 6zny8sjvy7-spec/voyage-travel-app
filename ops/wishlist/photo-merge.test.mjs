@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const source=readFileSync(new URL('../../v2-review-20261112/voyage-friends-v1.js',import.meta.url),'utf8');
+const start=source.indexOf('function merge('),end=source.indexOf('function personName',start),ordered=source.slice(source.indexOf('const ordered='),source.indexOf('let tripProfiles='));
+assert.ok(start>=0&&end>start&&ordered.includes('const eq='));
+const merge=vm.runInNewContext(ordered+'\n'+source.slice(start,end)+'\nmerge');
+const copy=x=>JSON.parse(JSON.stringify(x)),clean=x=>JSON.parse(JSON.stringify(x));
+const baseline={wishlist:[{id:'a',name:'old',bought:false,photoIds:['p1'],cost:20},{id:'b',name:'keep',notes:'x'}],days:[[{id:'d',name:'day'}]],expenses:[{id:'e',amount:100}],foodWishlist:[{id:'f',name:'food'}],packing:[{id:'p',name:'passport'}],documents:[{id:'doc',name:'keep'}],journal:[{id:'j',body:'memory'}],people:['A','B']};
+test('concurrent add/delete/edit of different items preserve every unrelated collection',()=>{const l=copy(baseline),r=copy(baseline);l.wishlist=l.wishlist.filter(x=>x.id!=='a');l.wishlist.push({id:'c',photoIds:['p3']});r.wishlist[1].notes='changed';r.wishlist.push({id:'d',photoIds:['p4']});r.expenses[0].amount=120;const m=clean(merge(baseline,l,r));assert.deepEqual(m.wishlist,[{id:'b',name:'keep',notes:'changed'},{id:'c',photoIds:['p3']},{id:'d',photoIds:['p4']}]);assert.deepEqual(m.expenses,r.expenses);for(const k of ['days','foodWishlist','packing','documents','journal','people'])assert.deepEqual(m[k],baseline[k]);});
+test('older client checking purchase while new client adds photos preserves both',()=>{const base=copy(baseline);delete base.wishlist[0].photoIds;const l=copy(base),r=copy(base);l.wishlist[0].bought=true;l.wishlist[0].boughtBy='A';r.wishlist[0].photoIds=['p1','p2'];const m=clean(merge(base,l,r));assert.equal(m.wishlist[0].bought,true);assert.equal(m.wishlist[0].boughtBy,'A');assert.deepEqual(m.wishlist[0].photoIds,['p1','p2']);assert.equal(m.wishlist[0].cost,20);});
+test('same item conflicting photos or concurrent edit/delete must stop rather than silently overwrite',()=>{const l=copy(baseline),r=copy(baseline);l.wishlist[0].photoIds=['p2'];r.wishlist[0].photoIds=['p3'];assert.throws(()=>merge(baseline,l,r),/同一欄位/);l.wishlist.shift();assert.throws(()=>merge(baseline,l,r),/同一欄位/);assert.deepEqual(baseline.wishlist[0].photoIds,['p1']);});
