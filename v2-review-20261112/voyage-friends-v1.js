@@ -137,7 +137,25 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflictFor(t))retu
  }
  uiStatus("已同步");
  }catch(e){if(/DELETE_GUARD_ACTIVE|DELETE_INTENT|UNCONFIRMED_DELETE/.test(String(e.message))){uiStatus("刪除未獲安全確認；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
-async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,version&order=updated_at.desc",null,await token(),"GET");let added=0;for(const summary of rows){if(trips.some(t=>t.cloudId===summary.id))continue;const row=await getRow(summary.id);if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}if(added){save();redraw()}lastDiscovery=Date.now();return added}
+// Only replace the built-in demo selection after an authenticated discovery.
+// Never auto-select a different real trip or guess among multiple real trips.
+function recoveredTripIndex(list,selected,profiles,baselines,rememberedId,isDemo){
+ const shown=list[selected];
+ if(!isDemo(shown))return -1;
+ const matches=list.map((t,i)=>({t,i})).filter(({t})=>t.cloudId&&t.archived!==true&&t.archived!=="true"&&Object.prototype.hasOwnProperty.call(profiles||{},t.cloudId)&&baselines[t.cloudId]);
+ const remembered=matches.filter(({t})=>rememberedId&&rememberedId!=="seoul-2026"&&[t.id,t.friendsOriginalId,t.cloudId].some(x=>x!=null&&String(x)===rememberedId));
+ if(remembered.length===1)return remembered[0].i;
+ return (!rememberedId||rememberedId==="seoul-2026")&&matches.length===1?matches[0].i:-1;
+}
+function recoverDemoSelection(){
+ if(localStorage.getItem("voyage-first-run-choice")==="demo")return false;
+ const isDemo=window.VoyageIsDemoTrip;if(typeof isDemo!=="function")return false;
+ const next=recoveredTripIndex(trips,active,tripProfiles,state,localStorage.getItem("voyage-v02-active-id"),isDemo);
+ if(next<0)return false;
+ active=next;day=0;localStorage.setItem("voyage-v02-active-id",String(trips[next].id));
+ save();redraw();return true;
+}
+async function discover(){tripProfiles=await rpc("voyage_trip_password_profiles",{});const rows=await request("/rest/v1/voyage_trips?select=id,version&order=updated_at.desc",null,await token(),"GET");let added=0;for(const summary of rows){if(trips.some(t=>t.cloudId===summary.id))continue;const row=await getRow(summary.id);if(trips.some(t=>t.cloudId===row.id))continue;const p=row.payload;if(!p||!Array.isArray(p.days)||!p.days.length)continue;const t=copy(p);if(trips.some(x=>x.id===t.id))t.id=D.uid();trips.push(t);bind(t,row);added++}if(localStorage.getItem("voyage-restore-pending")==="1"){const preferred=localStorage.getItem("voyage-restore-trip");const restored=trips.find(t=>t.cloudId&&state[t.cloudId]&&(!preferred||t.cloudId===preferred));if(restored){localStorage.removeItem("voyage-restore-trip");active=trips.indexOf(restored);day=0;localStorage.setItem("voyage-v02-active-id",String(restored.id));localStorage.removeItem("voyage-restore-pending");localStorage.setItem("voyage-first-run-choice","restored");save();redraw();try{setTab("trips")}catch{}}}const recovered=recoverDemoSelection();if(added&&!recovered){save();redraw()}lastDiscovery=Date.now();return added}
 function syncHealth(){let pending=0,missing=0;for(const t of trips){if(!t.cloudId)continue;if(!state[t.cloudId]){missing++;continue}if(!eq(state[t.cloudId].base,payload(t)))pending++}return {pending,missing,conflict:anyConflict(),running,connected:navigator.onLine!==false,status}}
 window.VoyageSyncHealth={snapshot:syncHealth,retry:()=>sync(true)};
 async function sync(force=false){if(!auth||running||uiBusy||document.hidden)return;if(navigator.onLine===false){uiStatus("目前離線；已儲存的本機修改待恢復連線後同步。");return}if(!force&&editingNow())return;running=true;try{if(force||Date.now()-lastDiscovery>30000){await resolveIdentity();await discover();}for(const t of [...trips])if(t.cloudId&&state[t.cloudId])await syncOne(t);await pollActivity()}catch(e){uiStatus("雲端讀取暫停："+e.message+"；本機資料保留。")}finally{running=false}}
@@ -401,14 +419,15 @@ function pairFields(box){
   box.append(E("h3",{text:"恢復既有旅行"}),E("p",{class:"v1-sub",text:"從原本已登入的瀏覽器取得裝置配對碼，不用重設暱稱或重新加入朋友旅行。"}),input,button("恢復我的旅行",()=>action(()=>restorePair(input.value)),"primary"));
  }
 }
-function firstRun(){
- if(invite||(!restoreLinkId&&(auth||localStorage.getItem("voyage-first-run-choice")||trips.length!==1||trips[0].id!=="seoul-2026"||trips[0].cloudId)))return;
+function firstRun(force=false){
+ if(invite||(!force&&(!restoreLinkId&&(auth||["demo","new"].includes(localStorage.getItem("voyage-first-run-choice"))||trips.length!==1||!window.VoyageIsDemoTrip?.(trips[0])))))return;
  document.getElementById("voyageFirstRun")?.remove();const d=document.createElement("dialog");d.id="voyageFirstRun";d.className="voyage-collab-stack";d.style.cssText="width:min(420px,calc(100% - 36px));max-height:85vh;border:1px solid #dedbe8;border-radius:20px;padding:22px;color:#27334f;background:#fff;box-sizing:border-box";const css=document.createElement("style");css.textContent="#voyageFirstRun::backdrop{background:#f8f5ef}#voyageFirstRun button{width:100%;margin-top:9px;white-space:normal}#voyageFirstRun input{width:100%;box-sizing:border-box;font-size:16px}";document.head.append(css);
  
  
- d.append(E("h2",{text:"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？輸入原本的暱稱及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});d.append(button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
+ d.append(E("h2",{text:force?"恢復既有旅行":"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？輸入原本的暱稱及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});if(!restoreLinkId){const existing=trips.map((t,i)=>({t,i})).filter(({t})=>!window.VoyageIsDemoTrip?.(t)&&t.archived!==true&&t.archived!=="true");if(existing.length){d.append(E("p",{text:"也可開啟本機已保留的旅行"}));for(const {t,i} of existing)d.append(button(t.name,()=>{active=i;day=0;localStorage.setItem("voyage-first-run-choice","restored");localStorage.setItem("voyage-v02-active-id",String(t.id));d.close();redraw();},"secondary"));}}d.append(button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");window.VoyageTripRecoveryGate?.();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
  d.addEventListener("cancel",e=>e.preventDefault());document.body.append(d);d.showModal();
 }
+window.VoyageTripRecovery={open:()=>firstRun(true)};
 let uiBusy=false;
 async function action(fn){if(uiBusy){toast("正在處理，請勿重複點擊");return}uiBusy=true;try{uiStatus(running?"正在完成背景同步，接著執行你的操作…":"處理中…");const until=Date.now()+45000;while(running&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,100));if(running)throw Error("背景同步尚未完成，請再試一次");await fn()}catch(e){uiStatus("未完成："+passwordError(e.message));toast(status)}finally{uiBusy=false;U.renderMore();sync()}}
 const collabCss=document.createElement("style");collabCss.textContent=".voyage-collab-stack{display:flex;flex-direction:column;gap:9px;min-width:0}.voyage-collab-stack input,.voyage-collab-stack select,.voyage-collab-stack button{box-sizing:border-box;width:100%;max-width:100%;font-size:16px;white-space:normal}.voyage-collab-stack [hidden],dialog.voyage-collab-stack:not([open]){display:none!important}.voyage-collab-stack h3,.voyage-collab-stack h4,.voyage-collab-stack p{margin:0}.voyage-collab-stack details{padding:9px 0}.voyage-collab-stack details[open]>summary{margin-bottom:9px}.voyage-collab-stack summary{cursor:pointer}.voyage-collab-stack .v1-notice{overflow-wrap:anywhere}.voyage-invite-ready{padding:12px;border:1px solid #d6dfed;border-radius:14px;background:#f5f7fc}";document.head.append(collabCss);
@@ -477,5 +496,5 @@ async function applyRelease(){
 setTimeout(checkRelease,2000);setInterval(checkRelease,45000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkRelease()});
 window.addEventListener("online",()=>{if(!editingNow()&&!document.hidden&&!uiBusy)sync(true);checkRelease()});window.addEventListener("offline",()=>uiStatus("目前離線；已儲存的本機修改待恢復連線後同步。"));
-setInterval(()=>{if(!uiBusy)sync()},5000);if(auth&&!invite)setTimeout(()=>sync(true),800);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!uiBusy)sync()});if(invite)setTimeout(()=>U.showPage("collab"),700);else if(!auth||restoreLinkId)setTimeout(firstRun,300);window.addEventListener("hashchange",()=>{const id=tripCode(location.href);if(UUID_RE.test(id)){restoreLinkId=id;firstRun()}});U.renderMore();
+setInterval(()=>{if(!uiBusy)sync()},5000);if(auth&&!invite)setTimeout(()=>sync(true),800);document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!uiBusy)sync()});if(invite)setTimeout(()=>U.showPage("collab"),700);else if(!auth||restoreLinkId)setTimeout(()=>firstRun(),300);window.addEventListener("hashchange",()=>{const id=tripCode(location.href);if(UUID_RE.test(id)){restoreLinkId=id;firstRun()}});U.renderMore();
 })();
