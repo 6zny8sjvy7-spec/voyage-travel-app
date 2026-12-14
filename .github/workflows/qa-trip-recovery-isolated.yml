@@ -1,0 +1,68 @@
+name: VOYAGE isolated trip recovery gate QA
+on:
+  push:
+    branches: [qa/trip-recovery-browser-20261214]
+    paths: ['.github/workflows/qa-trip-recovery-isolated.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install isolated dependencies
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+      - name: Actual application Chromium and WebKit, no production data
+        run: |
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/recovery.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/recovery.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/recovery.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium,webkit} from 'playwright';
+          const origin='http://127.0.0.1:8465',url=origin+'/voyage-travel-app/';
+          const th={id:'qa-th',name:'QA 泰國',country:'泰國',city:'曼谷',countryCode:'TH',tz:'Asia/Bangkok',lat:13.75,lon:100.5,days:[[{id:'a',name:'QA place',type:'place',time:'10:00',lat:13.75,lon:100.5}]],people:['QA'],packing:[],expenses:[],documents:[],wishlist:[],foodWishlist:[],ideaPlaces:[],currency:'THB'};
+          for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
+            const b=await engine.launch({headless:true,...(name==='Chromium'?{args:['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{})});
+            try {
+              const make=async(seed,selected,choice,offline=false)=>{
+                const c=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+                await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+                await c.addInitScript(({seed,selected,choice,offline})=>{if(offline)Object.defineProperty(navigator,'onLine',{get:()=>false});if(!sessionStorage.getItem('qa-seeded')){if(seed)localStorage.setItem('voyage-v02',JSON.stringify(seed));if(selected)localStorage.setItem('voyage-v02-active-id',selected);if(choice)localStorage.setItem('voyage-first-run-choice',choice);sessionStorage.setItem('qa-seeded','1')}},{seed,selected,choice,offline});
+                const p=await c.newPage();await p.goto(url,{waitUntil:'domcontentloaded',timeout:45000});
+                await p.waitForFunction(()=>window.VoyageTripRecovery?.open&&window.VoyageUI,null,{timeout:15000});return {p,c};
+              };
+              const fresh=await make(null,null,'restored');
+              await fresh.p.locator('#voyageTripRecoveryGate').waitFor({state:'visible'});
+              await fresh.p.locator('#voyageFirstRun').waitFor({state:'visible'});
+              const demo=await fresh.p.evaluate(()=>JSON.parse(JSON.stringify(trip())));
+              assert.equal(demo.id,'seoul-2026');assert.equal(await fresh.p.evaluate(()=>localStorage.getItem('voyage-v02-active-id')),null);
+              await fresh.c.close();
+              const old=await make([demo,th],'seoul-2026','restored',true);
+              assert.equal(await old.p.evaluate(()=>trip().id),th.id);assert.equal(await old.p.locator('#voyageTripRecoveryGate').count(),0);
+              const before=await old.p.evaluate(()=>JSON.stringify(trip()));
+              await old.p.reload({waitUntil:'domcontentloaded'});await old.p.waitForFunction(()=>window.VoyageTripRecovery?.open);
+              assert.equal(await old.p.evaluate(()=>trip().id),th.id);
+              assert.equal(await old.p.evaluate(()=>JSON.stringify(trip())),before);
+              await old.c.close();
+              const chosen=await make([demo,th],th.id,'restored');
+              assert.equal(await chosen.p.evaluate(()=>trip().id),th.id);
+              assert.equal(await chosen.p.locator('#voyageTripRecoveryGate').count(),0);
+              await chosen.c.close();
+              const edited=structuredClone(demo);edited.startDate='2027-01-01';edited.days[0][0].notes='real local trip';
+              const kr=await make([edited,th],edited.id,'restored');
+              assert.equal(await kr.p.evaluate(()=>trip().id),edited.id);assert.equal(await kr.p.locator('#voyageTripRecoveryGate').count(),0);
+              await kr.c.close();
+              console.log(name+' PASS: neutral missing-data screen, offline recovery, reload, remembered Thailand, edited Korea preserved');
+            }finally{await b.close()}
+          }
+          JS
+          node ops/maps/itinerary-single-map-browser.mjs
