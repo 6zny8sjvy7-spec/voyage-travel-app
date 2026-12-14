@@ -1,0 +1,56 @@
+name: VOYAGE weather preview visual QA
+on:
+  push:
+    branches: [qa/weather-preview-20261214]
+    paths: ['.github/workflows/qa-weather-preview.yml']
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1
+      - name: Render actual background and animated frames
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {chromium,webkit} from 'playwright';
+          import assert from 'node:assert/strict';
+          const data=name=>'data:image/webp;base64,'+fs.readFileSync('v2-review-20261112/assets/'+name).toString('base64');
+          const html=fs.readFileSync('qa-previews/weather-20261214.html','utf8').replace('__BG__',data('voyage-thai-clean-v5.webp')).replace('__PLANE__',data('voyage-thai-airplane-v5.webp'));
+          for(const [name,engine,width] of [['desktop',chromium,760],['mobile',webkit,390]]){
+            const browser=await engine.launch({headless:true});
+            try{
+              const p=await browser.newPage({viewport:{width,height:600}});
+              const errors=[];p.on('pageerror',e=>errors.push(e.message));
+              await p.setContent(html,{waitUntil:'load'});await p.locator('.bg').evaluate(i=>i.decode());
+              assert.equal(await p.locator('.bg').evaluate(i=>i.naturalWidth),1672);
+              assert.equal(await p.locator('.drop').count(),215);
+              assert.equal(await p.locator('.ripple').count(),35);
+              const frames=name==='desktop'?['calm','strike','strike2']:['strike'];
+              for(const frame of frames){
+                await p.locator('.scene').evaluate((el,f)=>el.dataset.qa=f,frame);
+                await p.waitForTimeout(120);
+                const jpg=await p.locator('.scene').screenshot({type:'jpeg',quality:70});
+                const encoded=jpg.toString('base64');
+                for(let offset=0;offset<encoded.length;offset+=6000)console.log('FRAME_'+name+'_'+frame+'_'+String(offset).padStart(6,'0')+' '+encoded.slice(offset,offset+6000));
+              }
+              await p.locator('.scene').evaluate(el=>delete el.dataset.qa);
+              await p.locator('#restart').click();
+              await p.waitForTimeout(1650);
+              const opacity=await p.locator('.flash.a').evaluate(e=>Number(getComputedStyle(e).opacity));
+              assert(opacity>.3,'timed flash missing '+opacity);
+              await p.waitForTimeout(1000);
+              assert.equal(await p.locator('.flash.a').evaluate(e=>Number(getComputedStyle(e).opacity)),0);
+              assert.deepEqual(errors,[]);console.log(name+' PASS actual images, 215 drops, 35 ripples, flash timing and replay');
+            }finally{await browser.close()}
+          }
+          JS
