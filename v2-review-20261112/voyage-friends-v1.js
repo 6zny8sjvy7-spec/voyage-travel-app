@@ -139,15 +139,18 @@ async function syncOne(t){if(!t?.cloudId||!state[t.cloudId]||conflictFor(t))retu
  }catch(e){if(/DELETE_GUARD_ACTIVE|DELETE_INTENT|UNCONFIRMED_DELETE/.test(String(e.message))){uiStatus("刪除未獲安全確認；本機修改保留，請勿清除網站資料。")}else uiStatus("同步暫停："+e.message+"；本機資料保留，將自動重試。")}}
 // Only replace the built-in demo selection after an authenticated discovery.
 // Never auto-select a different real trip or guess among multiple real trips.
-function recoveredTripIndex(list,selected,profiles,baselines){
+function recoveredTripIndex(list,selected,profiles,baselines,rememberedId,isDemo){
  const shown=list[selected];
- if(!shown||shown.id!=="seoul-2026"||shown.cloudId)return -1;
+ if(!isDemo(shown))return -1;
  const matches=list.map((t,i)=>({t,i})).filter(({t})=>t.cloudId&&t.archived!==true&&t.archived!=="true"&&Object.prototype.hasOwnProperty.call(profiles||{},t.cloudId)&&baselines[t.cloudId]);
- return matches.length===1?matches[0].i:-1;
+ const remembered=matches.filter(({t})=>rememberedId&&rememberedId!=="seoul-2026"&&[t.id,t.friendsOriginalId,t.cloudId].some(x=>x!=null&&String(x)===rememberedId));
+ if(remembered.length===1)return remembered[0].i;
+ return (!rememberedId||rememberedId==="seoul-2026")&&matches.length===1?matches[0].i:-1;
 }
 function recoverDemoSelection(){
  if(localStorage.getItem("voyage-first-run-choice")==="demo")return false;
- const next=recoveredTripIndex(trips,active,tripProfiles,state);
+ const isDemo=window.VoyageIsDemoTrip;if(typeof isDemo!=="function")return false;
+ const next=recoveredTripIndex(trips,active,tripProfiles,state,localStorage.getItem("voyage-v02-active-id"),isDemo);
  if(next<0)return false;
  active=next;day=0;localStorage.setItem("voyage-v02-active-id",String(trips[next].id));
  save();redraw();return true;
@@ -417,11 +420,11 @@ function pairFields(box){
  }
 }
 function firstRun(force=false){
- if(invite||(!force&&(!restoreLinkId&&(auth||["demo","new"].includes(localStorage.getItem("voyage-first-run-choice"))||trips.length!==1||trips[0].id!=="seoul-2026"||trips[0].cloudId))))return;
+ if(invite||(!force&&(!restoreLinkId&&(auth||["demo","new"].includes(localStorage.getItem("voyage-first-run-choice"))||trips.length!==1||!window.VoyageIsDemoTrip?.(trips[0])))))return;
  document.getElementById("voyageFirstRun")?.remove();const d=document.createElement("dialog");d.id="voyageFirstRun";d.className="voyage-collab-stack";d.style.cssText="width:min(420px,calc(100% - 36px));max-height:85vh;border:1px solid #dedbe8;border-radius:20px;padding:22px;color:#27334f;background:#fff;box-sizing:border-box";const css=document.createElement("style");css.textContent="#voyageFirstRun::backdrop{background:#f8f5ef}#voyageFirstRun button{width:100%;margin-top:9px;white-space:normal}#voyageFirstRun input{width:100%;box-sizing:border-box;font-size:16px}";document.head.append(css);
  
  
- d.append(E("h2",{text:force?"恢復既有旅行":"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？輸入原本的暱稱及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});if(!restoreLinkId){const existing=trips.map((t,i)=>({t,i})).filter(({t})=>!(t.id==="seoul-2026"&&!t.cloudId)&&t.archived!==true&&t.archived!=="true");if(existing.length){d.append(E("p",{text:"也可開啟本機已保留的旅行"}));for(const {t,i} of existing)d.append(button(t.name,()=>{active=i;day=0;localStorage.setItem("voyage-first-run-choice","restored");localStorage.setItem("voyage-v02-active-id",String(t.id));d.close();redraw();},"secondary"));}}d.append(button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");window.VoyageTripRecoveryGate?.();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
+ d.append(E("h2",{text:force?"恢復既有旅行":"歡迎使用 VOYAGE"}),E("p",{text:restoreLinkId?"輸入旅行密碼，選擇原本的暱稱即可進入。":"已有旅行？輸入原本的暱稱及旅行密碼。"}));recoveryForm(d,{first:true,linkedId:restoreLinkId});if(!restoreLinkId){const existing=trips.map((t,i)=>({t,i})).filter(({t})=>!window.VoyageIsDemoTrip?.(t)&&t.archived!==true&&t.archived!=="true");if(existing.length){d.append(E("p",{text:"也可開啟本機已保留的旅行"}));for(const {t,i} of existing)d.append(button(t.name,()=>{active=i;day=0;localStorage.setItem("voyage-first-run-choice","restored");localStorage.setItem("voyage-v02-active-id",String(t.id));d.close();redraw();},"secondary"));}}d.append(button("規劃新旅行",()=>{d.close();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}localStorage.setItem("voyage-first-run-choice","new");document.getElementById("newTrip")?.click()},"secondary"),button("先看看示範旅行",()=>{localStorage.setItem("voyage-first-run-choice","demo");window.VoyageTripRecoveryGate?.();if(restoreLinkId){restoreLinkId="";history.replaceState(null,"",location.pathname+location.search)}d.close()},"secondary"));
  d.addEventListener("cancel",e=>e.preventDefault());document.body.append(d);d.showModal();
 }
 window.VoyageTripRecovery={open:()=>firstRun(true)};
