@@ -1,0 +1,65 @@
+name: VOYAGE Thailand rain release gate
+on:
+  push:
+    branches: [qa/thai-weather-verify-20261214]
+    paths: ['.github/workflows/qa-thai-rain-release.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.65.1-noble
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Syntax and offline shell
+        run: |
+          node --check v2-review-20261112/voyage-thai-hero-current.js
+          node --test ops/maps/offline-shell.test.mjs
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.65.1 leaflet@1.9.4
+      - name: Real full application isolated browser verification
+        run: |
+          VOYAGE_QA_PORT=8465 VOYAGE_LOCATION_DB="$RUNNER_TEMP/weather.sqlite" VOYAGE_QA_OFFLINE_ASSETS="$PWD/node_modules/leaflet/dist" node ops/maps/isolated-server.mjs > "$RUNNER_TEMP/weather-server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat "$RUNNER_TEMP/weather-server.log"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8465/voyage-travel-app/ -o /dev/null && break; sleep 1; done
+          node ops/maps/current-hero-browser.mjs
+          node ops/maps/itinerary-single-map-browser.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium,webkit} from 'playwright';
+          const origin='http://127.0.0.1:8465',url=origin+'/voyage-travel-app/';
+          const t={id:'qa-weather-th',name:'QA Thai',country:'泰國',countryCode:'TH',city:'曼谷',tz:'Asia/Bangkok',lat:13.7385,lon:100.559,startDate:'2027-03-19',days:Array.from({length:8},()=>[]),people:['QA'],packing:[{id:'p',name:'Keep'}],wishlist:[{id:'w',name:'Keep',bought:false}],foodWishlist:[],ideaPlaces:[],expenses:[],documents:[],currency:'THB'};
+          for(const [name,engine,width] of [['Chromium',chromium,1280],['WebKit',webkit,390]]){
+            const b=await engine.launch({headless:true,...(name==='Chromium'?{args:['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{})});
+            try{
+              const c=await b.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390,serviceWorkers:'block'});
+              await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+              await c.addInitScript(t=>{Object.defineProperty(navigator,'onLine',{get:()=>false});localStorage.setItem('voyage-v02',JSON.stringify([t]));localStorage.setItem('voyage-v02-active-id',t.id)},t);
+              const p=await c.newPage(),errs=[];p.on('pageerror',e=>errs.push(e.message));
+              await p.goto(url,{waitUntil:'domcontentloaded'});const hero=p.locator('#v2Home .v4-th-hero');await hero.waitFor({state:'visible'});await hero.locator('.v4-image').evaluate(i=>i.decode());
+              const before=await p.evaluate(()=>JSON.stringify(localStorage.getItem('voyage-v02')));
+              const set=async(code,expected,valid=true,night=false)=>{
+                await p.evaluate(({code,valid,night})=>{const t=window.VoyageUI.current();window.VoyageCurrentWeather={tripId:valid?t.id:'unrelated',city:t.city,locationKey:JSON.stringify([t.country,t.city,t.lat,t.lon,t.tz]),code,isDay:!night,observedAt:'2026-12-14T19:00'};document.dispatchEvent(new CustomEvent('voyage-weather',{detail:window.VoyageCurrentWeather}));window.VoyageThailandHeroV5.refresh()},{code,valid,night});
+                await p.waitForFunction(expected=>document.querySelector('#v2Home .v4-th-hero')?.dataset.v5Weather===expected,expected);
+                assert.equal(await hero.locator('.v4-rain').evaluate(e=>getComputedStyle(e).display==='none'),expected==='none');
+                if(expected!=='none'){assert.equal(await hero.locator('.v5-rain-drop').count(),215);assert.equal(await hero.locator('.v5-ripple').count(),35);assert.equal(await hero.locator('.v5-electrical').evaluate(e=>getComputedStyle(e).display==='none'),expected!=='storm');}
+              };
+              await set(0,'none');await set(61,'rain');await set(80,'rain');await set(95,'storm');await set(99,'storm');await set(61,'none',false);await set(3,'none');await set(63,'rain',true,true);await set(95,'storm');
+              const g=await hero.evaluate(n=>{const image=n.querySelector('.v4-image'),r=image.getBoundingClientRect(),p=n.querySelector('.v5-weather-projection').getBoundingClientRect(),k=Math.max(r.width/1672,r.height/941);return {w:p.width,h:p.height,ew:1672*k,eh:941*k,x:p.left-r.left,y:p.top-r.top}});
+              assert(Math.abs(g.w-g.ew)<2&&Math.abs(g.h-g.eh)<2,'projection mismatch '+JSON.stringify(g));
+              await hero.locator('.v5-flash.a').evaluate(e=>{e.style.animation='none';e.style.opacity='1'});
+              const jpg=await hero.screenshot({type:'jpeg',quality:55,scale:'css'});const encoded=jpg.toString('base64');for(let i=0;i<encoded.length;i+=6000)console.log('RAINFRAME_'+name+'_'+String(i).padStart(6,'0')+' '+encoded.slice(i,i+6000));
+              await hero.locator('.v5-flash.a').evaluate(e=>{e.style.animation='';e.style.opacity=''});
+              await p.emulateMedia({reducedMotion:'reduce'});assert.equal(await hero.locator('.v5-electrical').evaluate(e=>getComputedStyle(e).display),'none');
+              await set(0,'none');assert.equal(await p.evaluate(()=>JSON.stringify(localStorage.getItem('voyage-v02'))),before);
+              assert.equal(await hero.locator('.v5-plane-flight').count(),1);assert.deepEqual(errs,[]);
+              console.log('RAIN_PASS '+name+' '+width+' rain/storm/shower/clear/invalid/reduced motion, exact image crop, 215/35, preserved payload');
+            }finally{await b.close()}
+          }
+          JS
