@@ -25,12 +25,27 @@ style.textContent=`
 #v2Home .v4-th-hero .v4-nightshade{position:absolute;inset:0;z-index:3;opacity:0;transition:opacity 1.2s;
   background:linear-gradient(125deg,#172e6277,#14235d9e 65%,#213c7388)}
 #v2Home .v4-th-hero[data-night="true"] .v4-nightshade{opacity:1}
-#v2Home .v4-th-hero .v4-rain{position:absolute;inset:0;z-index:4;opacity:0;transition:opacity .5s;
-  background:repeating-linear-gradient(114deg,transparent 0 27px,#f3faff8a 29px 30px,transparent 31px 56px);
-  background-size:112px 160px;animation:v4-rain .83s linear infinite}
-#v2Home .v4-th-hero[data-condition="rain"] .v4-rain,
-#v2Home .v4-th-hero[data-condition="storm"] .v4-rain{opacity:.68}
-@keyframes v4-rain{to{background-position:-15px 160px}}
+#v2Home .v4-th-hero .v4-rain{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden;display:none;container-type:size;isolation:isolate}
+#v2Home .v4-th-hero[data-v5-weather="rain"] .v4-rain,
+#v2Home .v4-th-hero[data-v5-weather="storm"] .v4-rain{display:block}
+#v2Home .v4-th-hero .v5-rain-veil{position:absolute;inset:0;background:linear-gradient(180deg,#405c8428,transparent 65%)}
+#v2Home .v4-th-hero .v5-rain-drop{position:absolute;top:-14%;width:var(--th);height:var(--h);border-radius:6px;background:linear-gradient(transparent,#eafaff);animation:voyage-v5-rain-fall var(--t) linear infinite;animation-delay:var(--d);opacity:var(--a)}
+#v2Home .v4-th-hero .v5-weather-projection{position:absolute;left:50%;top:43%;width:max(100%,calc(100cqh * 1.7768331562));height:max(100%,calc(100cqw * .5627990431));transform:translate(-50%,-43%)}
+#v2Home .v4-th-hero .v5-ripple{position:absolute;width:var(--w);aspect-ratio:3.5;border:1px solid #e2faff;border-radius:50%;animation:voyage-v5-ripple 1.6s ease-out infinite;animation-delay:var(--d)}
+#v2Home .v4-th-hero .v5-electrical{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;mix-blend-mode:screen;display:none}
+#v2Home .v4-th-hero[data-v5-weather="storm"] .v5-electrical{display:block}
+#v2Home .v4-th-hero .v5-flash{opacity:0}
+#v2Home .v4-th-hero .v5-flash.a{animation:voyage-v5-flash-a 12s linear infinite}
+#v2Home .v4-th-hero .v5-flash.b{animation:voyage-v5-flash-b 12s linear infinite}
+#v2Home .v4-th-hero .v5-halo{stroke:#98b5ff;fill:none;filter:url(#voyage-v5-halo);stroke-linecap:round;stroke-linejoin:round}
+#v2Home .v4-th-hero .v5-middle{stroke:#b5d2ff;fill:none;filter:url(#voyage-v5-edge);stroke-linecap:round;stroke-linejoin:round}
+#v2Home .v4-th-hero .v5-core{stroke:#fffef8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+@keyframes voyage-v5-rain-fall{to{transform:translate(-9cqw,130cqh)}}
+@keyframes voyage-v5-ripple{0%{opacity:0;transform:scale(.12)}15%{opacity:.7}100%{opacity:0;transform:scale(1.5)}}
+@keyframes voyage-v5-flash-a{0%,13.3%,18%,100%{opacity:0}13.7%{opacity:1}14.4%{opacity:.84}15.7%{opacity:.28}17%{opacity:.06}}
+@keyframes voyage-v5-flash-b{0%,68.1%,72%,100%{opacity:0}68.5%{opacity:1}69.2%{opacity:.68}70.8%{opacity:.12}}
+@media(max-width:700px){#v2Home .v4-th-hero .v5-weather-projection{left:58%;top:50%;transform:translate(-58%,-50%)}}
+@media(prefers-reduced-motion:reduce){#v2Home .v4-th-hero .v5-electrical{display:none!important}#v2Home .v4-th-hero .v5-rain-drop,#v2Home .v4-th-hero .v5-ripple{animation-play-state:paused}}
 #v2Home .v4-th-hero .vw-copy{z-index:8!important;left:4.5%!important;top:10%!important;
   width:42%!important;max-width:570px!important;box-sizing:border-box;background:transparent!important;
   padding:0!important;text-align:left;color:#292b62!important;text-shadow:0 2px 7px #fff9}
@@ -184,6 +199,18 @@ function validWeather(t,w){return !!(t&&w&&!window.VoyageHomeGuard?.cityMismatch
  &&String(w.tripId)===String(t.id)&&w.city===t.city
  &&w.locationKey===JSON.stringify([t.country,t.city,t.lat,t.lon,t.tz])
  &&Number.isInteger(w.code)&&typeof w.isDay==='boolean')}
+function populateWeather(layer){
+ if(!layer||layer.dataset.ready==='1')return;
+ layer.dataset.ready='1';
+ const projection=document.createElement('div');projection.className='v5-weather-projection';
+ projection.innerHTML="<svg class=\"v5-electrical\" viewBox=\"0 0 1672 941\" aria-hidden=\"true\"><defs><filter id=\"voyage-v5-halo\" x=\"-100%\" y=\"-100%\" width=\"300%\" height=\"300%\"><feGaussianBlur stdDeviation=\"7\"/></filter><filter id=\"voyage-v5-edge\" x=\"-100%\" y=\"-100%\" width=\"300%\" height=\"300%\"><feGaussianBlur stdDeviation=\"1.9\"/></filter><radialGradient id=\"voyage-v5-cloudlit\"><stop offset=\"0\" stop-color=\"#e6f2ff\" stop-opacity=\".35\"/><stop offset=\".38\" stop-color=\"#cae0ff\" stop-opacity=\".15\"/><stop offset=\"1\" stop-color=\"#bbcfff\" stop-opacity=\"0\"/></radialGradient>\n<path id=\"voyage-v5-channel-a\" d=\"M789 309 L779 326 764 329 767 342 748 350 746 361 726 364 733 377 711 382 697 397 699 408 674 416 662 431 642 432 647 445 627 452 611 470 598 479\"/><path id=\"voyage-v5-branches-a\" d=\"M748 350 L720 341 706 346 688 331 673 335 M711 382 L739 390 743 403 762 412 770 425 M674 416 L649 407 637 413 616 403 599 407 M647 445 L668 457 672 475 M697 397 L682 386 674 370\"/><path id=\"voyage-v5-channel-b\" d=\"M277 412 L290 424 287 438 308 449 300 464 313 473 307 485 322 496 318 510 337 529 334 543\"/><path id=\"voyage-v5-branches-b\" d=\"M308 449 L324 441 338 445 350 435 M313 473 L290 478 280 493 264 495 M322 496 L343 492 354 509\"/></defs>\n<g class=\"v5-flash a\"><ellipse cx=\"793\" cy=\"316\" rx=\"193\" ry=\"126\" fill=\"url(#voyage-v5-cloudlit)\"/><use href=\"#voyage-v5-channel-a\" class=\"v5-halo\" stroke-width=\"22\" opacity=\".75\"/><use href=\"#voyage-v5-branches-a\" class=\"v5-halo\" stroke-width=\"11\" opacity=\".42\"/><use href=\"#voyage-v5-channel-a\" class=\"v5-middle\" stroke-width=\"10\" opacity=\".95\"/><use href=\"#voyage-v5-channel-a\" class=\"v5-core\" stroke-width=\"4.6\"/><use href=\"#voyage-v5-branches-a\" class=\"v5-middle\" stroke-width=\"4\" opacity=\".7\"/><use href=\"#voyage-v5-branches-a\" class=\"v5-core\" stroke-width=\"1.8\" opacity=\".82\"/></g>\n<g class=\"v5-flash b\"><ellipse cx=\"280\" cy=\"405\" rx=\"138\" ry=\"85\" fill=\"url(#voyage-v5-cloudlit)\"/><use href=\"#voyage-v5-channel-b\" class=\"v5-halo\" stroke-width=\"16\" opacity=\".65\"/><use href=\"#voyage-v5-channel-b\" class=\"v5-middle\" stroke-width=\"7\" opacity=\".95\"/><use href=\"#voyage-v5-channel-b\" class=\"v5-core\" stroke-width=\"3.3\"/><use href=\"#voyage-v5-branches-b\" class=\"v5-core\" stroke-width=\"1.3\" opacity=\".76\"/></g></svg>";
+ const veil=document.createElement('div');veil.className='v5-rain-veil';layer.append(veil,projection);
+ let n=23;const rand=()=>((n=Math.imul(1664525,n)+1013904223>>>0)/4294967296);
+ const drops=document.createDocumentFragment();
+ for(let i=0;i<215;i++){const e=document.createElement('i');e.className='v5-rain-drop';e.style.left=rand()*115+'%';e.style.setProperty('--th',.8+rand()*1.2+'px');e.style.setProperty('--h',10+rand()*24+'px');e.style.setProperty('--a',.22+rand()*.43);e.style.setProperty('--t',.65+rand()*.95+'s');e.style.setProperty('--d',-rand()*3+'s');drops.append(e)}
+ for(let i=0;i<35;i++){const e=document.createElement('i');e.className='v5-ripple';e.style.left=39+rand()*16+'%';e.style.top=68+rand()*12+'%';e.style.setProperty('--w',1+rand()*3.5+'%');e.style.setProperty('--d',-rand()*3+'s');projection.append(e)}
+ layer.append(drops);
+}
 function paint(){
  const t=currentTrip();if(!isThailand(t))return;
  const scene=HOME.querySelector('.vw-scene[data-country="TH"]');if(!scene)return;
@@ -204,9 +231,13 @@ function paint(){
  if(detail&&detail.textContent!==caption)detail.textContent=caption;
  const w=window.VoyageCurrentWeather,valid=validWeather(t,w),box=scene.querySelector('.v4-weather');
  if(!box)return;
+ // Weather artwork only: no payload, settings, persistence or API changes.
+ const wetKind=valid?(w.code>=95?'storm':((w.code>=51&&w.code<=67)||(w.code>=80&&w.code<=82))?'rain':'none'):'none';
+ if(wetKind!=='none')populateWeather(scene.querySelector('.v4-rain'));
+ if(scene.dataset.v5Weather!==wetKind)scene.dataset.v5Weather=wetKind;
  const icon=box.querySelector('.v4-icon'),temp=box.querySelector('.v4-temp'),meta=box.querySelector('.v4-meta');
  if(!valid){icon.textContent='◌';temp.textContent='天氣查詢中';meta.textContent='未取得可核對的當地天氣';return}
- const kind=scene.dataset.condition||'unknown',night=scene.dataset.night==='true';
+ const kind=wetKind!=='none'?wetKind:scene.dataset.condition||'unknown',night=scene.dataset.night==='true';
  icon.textContent=kind==='rain'?'🌧️':kind==='storm'?'⛈️':kind==='snow'?'❄️':
  kind==='cloud'?'☁️':night?'🌙':kind==='sun'?'☀️':'◌';
  const fromApp=document.getElementById('temp')?.textContent?.trim()||'';
